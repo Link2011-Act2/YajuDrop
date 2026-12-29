@@ -80,7 +80,7 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
     if (editing) {
         var draft by rememberSaveable { mutableStateOf(options.alias) }
         AlertDialog(onDismissRequest = { editing = false }, title = { Text("端末名") },
-            text = { OutlinedTextField(draft, { draft = it.take(32) }, singleLine = true) },
+            text = { OutlinedTextField(draft, { draft = it.aliasInput() }, singleLine = true) },
             confirmButton = { TextButton({
                 update(options.copy(alias = draft.displayName())); editing = false
             }, enabled = draft.isNotBlank()) { Text("保存") } },

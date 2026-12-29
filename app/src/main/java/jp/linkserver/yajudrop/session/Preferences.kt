@@ -6,7 +6,9 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import jp.linkserver.yajudrop.data.Preset
 import jp.linkserver.yajudrop.data.Saved
+import jp.linkserver.yajudrop.data.aliasInput
 import jp.linkserver.yajudrop.transfer.Route
+import jp.linkserver.yajudrop.transfer.displayName
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,7 +20,7 @@ data class Options(
     val theme: Appearance = Appearance.SYSTEM,
     val dynamic: Boolean = true,
     val reduced: Boolean = false,
-    val alias: String = Build.MODEL.take(32),
+    val alias: String = Build.MODEL.aliasInput().displayName(),
     val route: Route = Route.LAN,
     val history: Boolean = true,
     val retainPng: Boolean = false,
@@ -39,7 +41,7 @@ class Preferences(context: Context) {
         theme = Appearance.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: Appearance.SYSTEM,
         dynamic = prefs.getBoolean("dynamic", true),
         reduced = prefs.getBoolean("reduced", false),
-        alias = prefs.getString("alias", null) ?: Build.MODEL.take(32),
+        alias = (prefs.getString("alias", null) ?: Build.MODEL).aliasInput().displayName(),
         route = Route.entries.firstOrNull { route ->
             route.name == prefs.getString("route", null) &&
                 (route != Route.QUICK_SHARE || prefs.getBoolean("quickShare", false))

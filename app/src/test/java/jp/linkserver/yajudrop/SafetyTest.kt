@@ -1,6 +1,7 @@
 package jp.linkserver.yajudrop
 
 import jp.linkserver.yajudrop.data.safeName
+import jp.linkserver.yajudrop.data.aliasInput
 import jp.linkserver.yajudrop.data.displayFileName
 import jp.linkserver.yajudrop.session.Action
 import jp.linkserver.yajudrop.transfer.*
@@ -12,6 +13,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SafetyTest {
+    @Test fun deviceNamesKeepOneLineAndWholeEmojiBesideTheVerificationCode() {
+        val family = "👨‍👩‍👧"
+        assertEquals("端末$family", " \u061c端\u200e末\u2028$family\u2066 ".displayName())
+        assertEquals("名前のない端末", "\u200b\u200f\u2069".displayName())
+        assertEquals("a".repeat(31), ("a".repeat(31) + "🌐").aliasInput())
+        assertEquals("a".repeat(79), ("a".repeat(79) + "🌐").displayName())
+        assertEquals("a".repeat(78) + "🌐", ("a".repeat(78) + "🌐").displayName())
+    }
+
     @Test fun fileTypeUsesTheLastExtensionOrAPlainLabel() {
         assertEquals("XLSX ファイル", fileTypeLabel("売上.12月.xLsX"))
         assertEquals("7Z ファイル", fileTypeLabel("資料.7z"))

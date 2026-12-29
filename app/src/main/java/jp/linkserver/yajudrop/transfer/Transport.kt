@@ -2,6 +2,7 @@ package jp.linkserver.yajudrop.transfer
 
 import com.google.android.gms.nearby.connection.BandwidthInfo
 import jp.linkserver.yajudrop.container.Part
+import jp.linkserver.yajudrop.data.aliasInput
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -79,6 +80,6 @@ interface RadioTransport : Transport {
     fun stopDiscovery()
 }
 
-fun String.displayName(): String = filterNot {
-    it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069'
-}.trim().take(80).ifEmpty { "名前のない端末" }
+fun String.displayName(): String = trim().aliasInput(80).trim()
+    .takeIf { name -> name.any { !it.isWhitespace() && it.category != CharCategory.FORMAT } }
+    ?: "名前のない端末"

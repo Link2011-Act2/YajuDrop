@@ -17,10 +17,16 @@ internal fun String.utf8Prefix(max: Int): String {
     return substring(0, end)
 }
 
+private fun Char.isDisplayControl() = isISOControl() || this == '\u061c' || this in '\u200e'..'\u200f' ||
+    this in '\u2028'..'\u202e' || this in '\u2066'..'\u2069'
+
+/** Keep the alias on one line without breaking an emoji at the UI's UTF-16 limit. */
+internal fun String.aliasInput(limit: Int = 32) = filterNot { it.isDisplayControl() }
+    .take(limit).dropLastWhile { it.isHighSurrogate() }
+
 /** Show the same normalized name that we will use for a download. Preserve its suffix for review. */
 internal fun String.displayFileName() = map {
-    if (it in "\\/:*?\"<>|" || it.isISOControl() || it == '\u061c' || it in '\u200e'..'\u200f' ||
-        it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069') '_'
+    if (it in "\\/:*?\"<>|" || it.isDisplayControl()) '_'
     else it
 }.joinToString("").trim().trim('.').ifBlank { "file" }
 
