@@ -59,7 +59,7 @@ internal class Pipeline(
 
     override fun items(first: String, count: Int) {
         if (!job.isActive) return
-        frame.update { it?.copy(title = first.displayName(), count = count) }
+        frame.update { it?.copy(title = first.displayFileName(), count = count) }
     }
 
     private suspend fun settle(minimum: Long) {
@@ -128,7 +128,7 @@ internal class Pipeline(
         storage.checkSpace(parts.sumOf { it.entry.size })
         val base = preset.image(context)
         meter.phase(Phase.ENCODE) {
-            it.copy(original = preview, cover = base, title = parts.first().entry.name, count = parts.size)
+            it.copy(original = preview, cover = base, title = parts.first().entry.name.displayFileName(), count = parts.size)
         }
         file.outputStream().buffered(BLOCK).use { out ->
             preset.png(context).use { OpenYjtp.encode(it, preset.id, parts, out, progress) }
@@ -167,7 +167,7 @@ internal class Pipeline(
         }
         if (ordinary.isNotEmpty()) {
             originalOnWire = true
-            frame.update { it?.copy(title = ordinary.first().entry.name.displayName(), count = ordinary.size) }
+            frame.update { it?.copy(title = ordinary.first().entry.name.displayFileName(), count = ordinary.size) }
             // Keep the new PNG paired with the preview that just transformed into it.
             pngs.add(0, encode(ordinary, previews.part(ordinary.first())).file)
         }
@@ -188,7 +188,7 @@ internal class Pipeline(
             storage.checkSpace(if (entries.size > 1) 2 * content else content)
             if (restored.size + entries.size > MAX_FILES) throw InvalidContainer()
             meter.phase(Phase.VERIFY) {
-                it.copy(cover = actual, title = entries.first().name.displayName(), count = entries.size)
+                it.copy(cover = actual, title = entries.first().name.displayFileName(), count = entries.size)
             }
             val parts = file.inputStream().buffered(BLOCK).use {
                 OpenYjtp.decode(it, File(dir, "out-$i"), progress) { bytes, total ->
@@ -203,7 +203,8 @@ internal class Pipeline(
         }
         val preview = previews.part(restored.first())
         meter.phase(Phase.DECODE) {
-            it.copy(original = preview, cover = firstCover, title = restored.first().entry.name, count = restored.size)
+            it.copy(original = preview, cover = firstCover, title = restored.first().entry.name.displayFileName(),
+                count = restored.size)
         }
         // Read the staged files back from disk before publishing; the first pass checked the wire bytes.
         val total = restored.sumOf { it.entry.size }

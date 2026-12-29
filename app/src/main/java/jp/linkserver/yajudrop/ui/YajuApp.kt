@@ -20,6 +20,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.*
 import androidx.core.content.edit
@@ -30,6 +31,7 @@ import com.google.android.gms.common.GoogleApiAvailabilityLight
 import jp.linkserver.pyrite.screen.*
 import jp.linkserver.pyrite.theme.*
 import jp.linkserver.yajudrop.*
+import jp.linkserver.yajudrop.data.displayFileName
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
@@ -244,7 +246,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
 }
 
 @Composable
-private fun Approval(alias: String, digits: String?, names: List<String>, size: Long?, address: String?,
+internal fun Approval(alias: String, digits: String?, names: List<String>, size: Long?, address: String?,
     yes: () -> Unit, no: () -> Unit, sending: Boolean = false) {
     AlertDialog(onDismissRequest = no, title = { Text(if (sending) "相手を確認" else "受信しますか？") },
         text = {
@@ -256,10 +258,17 @@ private fun Approval(alias: String, digits: String?, names: List<String>, size: 
                     Text(digits, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp)
                 }
                 if (names.isNotEmpty()) {
-                    names.filterNot(String::isTransferPngName).take(3).forEach {
-                        Text(it.displayName(), maxLines = 3)
-                    }
+                    val files = remember(names) { names.filterNot(String::isTransferPngName).map { it.displayFileName() } }
+                    var expanded by remember(names) { mutableStateOf(false) }
                     Text("${names.size}個のファイル ・ ${amount(size ?: 0)}")
+                    (if (expanded) files else files.take(3)).forEach {
+                        Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    }
+                    if (files.size > 3) {
+                        TextButton({ expanded = !expanded }) {
+                            Text(if (expanded) "折りたたむ" else "残り${files.size - 3}件を表示")
+                        }
+                    }
                 }
             }
         }, confirmButton = { Button(yes) { Text(if (sending) "送信" else "受信") } },

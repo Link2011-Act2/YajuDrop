@@ -105,7 +105,7 @@ class YajuDrop : Application() {
         }
         val names = req.incoming?.names ?: req.sources.map { it.name }
         val first = if (req.action == Action.RECEIVE) {
-            names.firstOrNull { !it.isTransferPngName() }?.displayName().orEmpty()
+            names.firstOrNull { !it.isTransferPngName() }?.displayFileName().orEmpty()
         } else names.firstOrNull().orEmpty()
         frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias,
             names.size.coerceAtLeast(1), req.preview, route = req.peer?.route,

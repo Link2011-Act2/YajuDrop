@@ -17,12 +17,16 @@ internal fun String.utf8Prefix(max: Int): String {
     return substring(0, end)
 }
 
+/** Show the same normalized name that we will use for a download. Preserve its suffix for review. */
+internal fun String.displayFileName() = map {
+    if (it in "\\/:*?\"<>|" || it.isISOControl() || it == '\u061c' || it in '\u200e'..'\u200f' ||
+        it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069') '_'
+    else it
+}.joinToString("").trim().trim('.').ifBlank { "file" }
+
 /** Keep the extension while leaving space for MediaStore's pending prefix and numeric suffix. */
 internal fun safeName(original: String, used: MutableSet<String>): String {
-    val name = original.map {
-        if (it in "\\/:*?\"<>|" || it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069') '_'
-        else it
-    }.joinToString("").trim().trim('.').ifBlank { "file" }
+    val name = original.displayFileName()
     val extension = name.lastIndexOf('.').let { if (it > 0 && name.length - it <= 24) name.substring(it) else "" }
     var stem = name.removeSuffix(extension)
     var index = 0

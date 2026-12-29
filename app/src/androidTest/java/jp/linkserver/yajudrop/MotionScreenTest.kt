@@ -18,6 +18,7 @@ import jp.linkserver.yajudrop.data.FilePreview
 import jp.linkserver.yajudrop.data.Preset
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.Route
+import jp.linkserver.yajudrop.ui.Approval
 import jp.linkserver.yajudrop.ui.MotionStage
 import jp.linkserver.yajudrop.ui.PairButtons
 import jp.linkserver.yajudrop.ui.ProgressScreen
@@ -38,6 +39,26 @@ class MotionScreenTest {
                 MotionStage(frame, reduced, Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 170.dp).testTag("stage"))
             }
         }
+    }
+
+    @Test fun receiverCanReviewEveryAttachmentBeforeDeciding() {
+        val title = "手続き".repeat(45) + ".pdf\u202egnp.apk"
+        val files = listOf("a.xlsx", "b.pdf", "c.txt", title, "final.zip")
+        var decision: Boolean? = null
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                Approval("YajuDrop", "0321", files, 12345, "Quick Share",
+                    { decision = true }, { decision = false })
+            }
+        }
+        rule.onNodeWithText("0321").assertIsDisplayed()
+        rule.onNodeWithText("final.zip").assertDoesNotExist()
+        rule.onNodeWithText("残り2件を表示").performScrollTo().performClick()
+        rule.onNodeWithText(title.replace('\u202e', '_')).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("final.zip").performScrollTo().assertIsDisplayed()
+        assertNull(decision)
+        rule.onNodeWithText("拒否").performClick()
+        rule.runOnIdle { assertEquals(false, decision) }
     }
 
     @Test fun mosaicUsesBothSourcesAndDoesNotCrossfade() {

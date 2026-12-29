@@ -1,6 +1,7 @@
 package jp.linkserver.yajudrop
 
 import jp.linkserver.yajudrop.data.safeName
+import jp.linkserver.yajudrop.data.displayFileName
 import jp.linkserver.yajudrop.session.Action
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
@@ -31,6 +32,16 @@ class SafetyTest {
         assertEquals(long, String(long.toByteArray()))
         assertEquals("x_gnp.exe", safeName("x\u202egnp.exe", used))
         assertFalse(safeName("../x", used).contains('/'))
+    }
+
+    @Test fun incomingFileLabelsRetainTheRealExtensionAndRemoveDirectionalOverrides() {
+        val name = "旅行".repeat(65) + "📁.pdf\u202egnp.apk"
+        val label = name.displayFileName()
+        assertEquals("旅行".repeat(65) + "📁.pdf_gnp.apk", label)
+        assertTrue(safeName(name, mutableSetOf()).endsWith(".apk"))
+        val short = "試験\u2066\u2028\u200f.xlsx"
+        assertEquals("試験___.xlsx", short.displayFileName())
+        assertEquals(safeName(short, mutableSetOf()), short.displayFileName())
     }
 
     @Test fun nfcRequiresExactApplicationAndAReceiver() {
