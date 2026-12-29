@@ -1,10 +1,13 @@
 package jp.linkserver.yajudrop.transfer
 
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.nearby.connection.BandwidthInfo
 import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
+import com.google.android.gms.tasks.Task
 import jp.linkserver.yajudrop.container.Part
 import jp.linkserver.yajudrop.data.aliasInput
+import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -53,6 +56,15 @@ internal fun connectionFailure(status: Int): IOException = when (status) {
     ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED -> Rejected()
     CommonStatusCodes.TIMEOUT -> SocketTimeoutException()
     else -> TransferStopped()
+}
+
+/** A failed radio setup may finish the request Task before any lifecycle callback. */
+internal suspend fun Task<Void>.awaitConnectionRequest() {
+    try {
+        await()
+    } catch (e: ApiException) {
+        throw connectionFailure(e.statusCode)
+    }
 }
 
 /** A quality hint is never a byte count or a measured speed. */

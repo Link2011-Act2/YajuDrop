@@ -201,7 +201,7 @@ internal class QuickRadio(
             val mode = if (size > 1_000_000) ConnectionType.DISRUPTIVE else ConnectionType.BALANCED
             val options = ConnectionOptions.Builder().setConnectionType(mode)
                 .setLowPower(false).build()
-            withTimeout(60_000) { client.requestConnection(local, endpoint, lifecycle, options).await() }
+            withTimeout(60_000) { client.requestConnection(local, endpoint, lifecycle, options).awaitConnectionRequest() }
             send(directory, name)
         }
     }

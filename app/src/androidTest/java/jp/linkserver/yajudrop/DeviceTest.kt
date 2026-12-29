@@ -8,7 +8,12 @@ import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.gms.common.api.Status
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
 import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.tasks.Tasks
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.transfer.*
@@ -32,6 +37,17 @@ class DeviceTest {
     @After fun clean() {
         cleanup.forEach { context.contentResolver.delete(it.uri, null, null) }
         dir.deleteRecursively()
+    }
+
+    @Test fun radioRequestFailuresMatchConnectionCallbacks() {
+        fun request(status: Int) = runBlocking {
+            Tasks.forException<Void>(ApiException(Status(status))).awaitConnectionRequest()
+        }
+        assertThrows(TransferStopped::class.java) { request(ConnectionsStatusCodes.STATUS_ENDPOINT_UNKNOWN) }
+        assertThrows(Rejected::class.java) { request(ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED) }
+        assertThrows(java.net.SocketTimeoutException::class.java) { request(CommonStatusCodes.TIMEOUT) }
+        assertThrows(CancellationException::class.java) { runBlocking { Tasks.forCanceled<Void>().awaitConnectionRequest() } }
+        runBlocking { Tasks.forResult<Void>(null).awaitConnectionRequest() }
     }
 
     @Test fun unclaimedRadioPayloadsReleaseDescriptors() {

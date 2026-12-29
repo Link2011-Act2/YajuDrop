@@ -119,7 +119,7 @@ class NearbyTransport(
         stopDiscovery()
         try {
             withTimeout(90000) {
-                client.requestConnection(alias, peer.address, lifecycle).await()
+                client.requestConnection(alias, peer.address, lifecycle).awaitConnectionRequest()
                 val code = link.invitation.await()
                 if (!link.confirm(events, code)) {
                     client.rejectConnection(peer.address)
