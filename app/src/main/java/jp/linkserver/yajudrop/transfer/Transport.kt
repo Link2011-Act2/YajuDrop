@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop.transfer
 
+import com.google.android.gms.nearby.connection.BandwidthInfo
 import jp.linkserver.yajudrop.container.Part
 import java.io.File
 import java.io.IOException
@@ -38,8 +39,15 @@ class PinRequired : IOException()
 class TransferStopped : IOException()
 class NoSpace : IOException()
 
+/** A quality hint is never a byte count or a measured speed. */
+internal fun highBandwidth(quality: Int): Boolean? = when (quality) {
+    BandwidthInfo.Quality.HIGH -> true
+    BandwidthInfo.Quality.LOW, BandwidthInfo.Quality.MEDIUM -> false
+    else -> null
+}
+
 interface TransferEvents {
-    fun bytes(done: Long, total: Long)
+    fun bytes(done: Long, total: Long, highBandwidth: Boolean? = null)
     /** Only after the transport has reported success for every file. */
     fun verifying(done: Long, total: Long) {}
     fun preset(id: String)

@@ -26,7 +26,7 @@ class LocalSendTest {
     private val server = LocalServer(receiver, "Receive", InetAddress.getByName("127.0.0.1"),
         0, {}, { offer.complete(it) }, { throw it }).apply { start() }
     private val events = object : TransferEvents {
-        override fun bytes(done: Long, total: Long) { assertTrue(done in 0..total) }
+        override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) { assertTrue(done in 0..total) }
         override fun preset(id: String) {}
         override suspend fun confirm(alias: String, digits: String) = true
     }
@@ -111,7 +111,7 @@ class LocalSendTest {
             }
             val request = offer.await()
             val cancel = object : TransferEvents by events {
-                override fun bytes(done: Long, total: Long) {
+                override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {
                     if (done > 0) request.reject()
                 }
             }

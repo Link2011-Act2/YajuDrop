@@ -41,6 +41,7 @@ data class Frame(
     val total: Long = 0,
     val speed: Long = 0,
     val measuredAt: Long = 0,
+    val highBandwidth: Boolean? = null,
     val finished: Boolean = false,
     val interruptedTransfer: Boolean = false,
     val started: Long = SystemClock.elapsedRealtime(),
@@ -65,10 +66,13 @@ data class Frame(
     }
     val remainingSeconds: Long? get() {
         if (speed <= 0 || bytes >= total || finished || measuredAt - started < 2_000) return null
-        // Small BLE samples are a poor predictor while the radios negotiate Wi-Fi.
-        // Keep slow, Bluetooth-only links eligible once the initial window has passed.
-        if (phase == Phase.TRANSFER && route != Route.LAN &&
-            bytes < 1024 * 1024 && measuredAt - started < 30_000) return null
+        // A hotspot retry can take almost a minute, well past the first MiB on
+        // Bluetooth. Suppress only the prediction, never the measured speed.
+        if (phase == Phase.TRANSFER && route != Route.LAN) {
+            val elapsed = measuredAt - started
+            if (highBandwidth == false && total > 1_000_000 && elapsed < 60_000) return null
+            if (highBandwidth == null && bytes < 1024 * 1024 && elapsed < 30_000) return null
+        }
         return ((total - bytes + speed - 1) / speed).takeIf { it > 5 }
     }
     val receiving get() = action == Action.RECEIVE
@@ -100,7 +104,7 @@ internal class Meter(
     @Synchronized fun phase(phase: Phase, change: (Frame) -> Frame = { it }) {
         val now = clock()
         state.update { it?.let(change)?.copy(phase = phase, started = now, finished = false,
-            bytes = 0, total = 0, speed = 0, measuredAt = 0) }
+            bytes = 0, total = 0, speed = 0, measuredAt = 0, highBandwidth = null) }
         previous = 0
         previousTime = now
         speed = 0
@@ -124,11 +128,19 @@ internal class Meter(
         if (state.value?.phase == Phase.VERIFY) progress(done, total)
     }
 
-    @Synchronized fun progress(done: Long, total: Long) {
+    @Synchronized fun progress(done: Long, total: Long, highBandwidth: Boolean? = null) {
         val now = clock()
-        if (now - last < 65 && done != total) return
         val current = state.value ?: return
         if (current.finished || current.phase.ended || done < current.bytes) return
+        val hint = highBandwidth ?: current.highBandwidth
+        val upgraded = hint == true && current.highBandwidth != true && current.bytes > 0L
+        if (!upgraded && now - last < 65 && done != total) return
+        if (upgraded) {
+            // Do not mix the old medium's elapsed time with bytes on the new link.
+            previous = done
+            previousTime = now
+            speed = 0
+        }
         if (now - previousTime >= 350 && done > previous) {
             val sample = (done - previous) * 1000 / (now - previousTime)
             // Smooth normal packet bursts, but follow a change of medium immediately.
@@ -137,7 +149,8 @@ internal class Meter(
             previousTime = now
         }
         last = now
-        state.update { it?.copy(bytes = done, total = total, speed = speed, measuredAt = previousTime) }
+        state.update { it?.copy(bytes = done, total = total, speed = speed, measuredAt = previousTime,
+            highBandwidth = hint) }
     }
 
     fun finish() = state.update { it?.copy(finished = true, bytes = it.total) }

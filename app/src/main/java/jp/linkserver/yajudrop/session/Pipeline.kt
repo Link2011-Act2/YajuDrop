@@ -36,10 +36,10 @@ internal class Pipeline(
         meter.progress(n, total)
     }
 
-    override fun bytes(done: Long, total: Long) {
+    override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {
         if (!job.isActive) return
         if (frame.value?.phase == Phase.CONNECT) meter.phase(Phase.TRANSFER)
-        if (frame.value?.phase == Phase.TRANSFER) meter.progress(done, total)
+        if (frame.value?.phase == Phase.TRANSFER) meter.progress(done, total, highBandwidth)
     }
 
     override fun verifying(done: Long, total: Long) {

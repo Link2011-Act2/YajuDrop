@@ -100,6 +100,36 @@ class MeterTest {
         assertEquals(6, frame.percent)
     }
 
+    @Test fun bandwidthUpgradeStartsANewSpeedSampleWithoutChangingProgress() {
+        val total = 64L shl 20
+        now += 40_000
+        meter.progress(4L shl 20, total, highBandwidth = false)
+        assertTrue(frame.speed > 0)
+        assertNull(frame.remainingSeconds)
+        now += 1
+        meter.progress(4L shl 20, total, highBandwidth = true)
+        assertEquals(6, frame.percent)
+        assertEquals(0L, frame.speed)
+        assertNull(frame.remainingSeconds)
+        now += 500
+        meter.progress(6L shl 20, total, highBandwidth = true)
+        assertEquals(4L shl 20, frame.speed)
+        assertEquals(15L, frame.remainingSeconds)
+        meter.phase(Phase.VERIFY)
+        assertNull(frame.highBandwidth)
+    }
+
+    @Test fun lowBandwidthUsesMeasuredRateAfterNegotiationWindow() {
+        val total = 64L shl 20
+        now += 59_000
+        meter.progress(5_900_000, total, highBandwidth = false)
+        assertNull(frame.remainingSeconds)
+        now += 1_000
+        meter.progress(6_000_000, total)
+        assertEquals(100_000, frame.speed)
+        assertEquals(612L, frame.remainingSeconds)
+    }
+
     @Test fun sustainedBluetoothAndLocalWifiShowUsefulEstimates() {
         now += 30_000
         meter.progress(120_000, 1_200_000)

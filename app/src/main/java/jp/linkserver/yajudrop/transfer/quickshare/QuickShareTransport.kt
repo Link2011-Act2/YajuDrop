@@ -232,8 +232,8 @@ internal class QuickShareTransport(
             }
         }
 
-        override fun progress(session: Long, bytes: Long, total: Long) = dispatch {
-            active?.takeIf { it.id == session }?.events?.bytes(bytes, total)
+        override fun progress(session: Long, bytes: Long, total: Long, quality: Int) = dispatch {
+            active?.takeIf { it.id == session }?.events?.bytes(bytes, total, highBandwidth(quality))
         }
         override fun verifying(session: Long, bytes: Long, total: Long) = dispatch {
             active?.takeIf { it.id == session }?.events?.verifying(bytes, total)

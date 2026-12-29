@@ -139,12 +139,17 @@ class QuickShareInteropTest {
         val reportPhases = args.getString("reportPhases") == "true"
         val observer = app.scope.launch {
             var previous: Phase? = null
+            var high: Boolean? = null
             app.frame.collect { frame ->
                 if (frame?.route == route) {
                     samples.see(frame)
                     if (reportPhases && previous != frame.phase) {
                         status("phase ${frame.phase.name} at ${android.os.SystemClock.elapsedRealtime()}")
                         previous = frame.phase
+                    }
+                    if (reportPhases && frame.phase == Phase.TRANSFER && frame.highBandwidth != high) {
+                        high = frame.highBandwidth
+                        status("high bandwidth $high at ${frame.bytes} bytes")
                     }
                 }
             }
@@ -367,6 +372,8 @@ class QuickShareInteropTest {
                 copyUpdates++
             }
             if (frame.phase != Phase.TRANSFER || (frame.total == 0L && !frame.finished)) return
+            if (frame.highBandwidth == false && frame.total > 1_000_000 &&
+                frame.measuredAt - frame.started < 60_000 && frame.remainingSeconds != null) invalid = true
             if (frame.cover != null && frame.bytes < frame.total) {
                 early = true
                 if (firstCover == null) firstCover = frame.cover

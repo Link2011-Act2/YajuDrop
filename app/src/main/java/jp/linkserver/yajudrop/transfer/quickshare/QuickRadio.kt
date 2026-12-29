@@ -164,6 +164,10 @@ internal class QuickRadio(
             }
         }
 
+        override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
+            active?.takeIf { it.endpoint == id }?.quality = info.quality
+        }
+
         override fun onDisconnected(id: String) {
             active?.takeIf { it.endpoint == id }?.disconnected()
         }

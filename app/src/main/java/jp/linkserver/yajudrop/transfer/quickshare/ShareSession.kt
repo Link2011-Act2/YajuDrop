@@ -29,6 +29,7 @@ internal class ShareSession(
     val invited = CompletableDeferred<String>()
     val connected = CompletableDeferred<Unit>()
     val decision = CompletableDeferred<String?>()
+    var quality = BandwidthInfo.Quality.UNKNOWN
     private val control = Channel<ShareFrame>(8)
     private val delivered = CompletableDeferred<Unit>()
     private val ended = CompletableDeferred<Unit>()
@@ -106,7 +107,7 @@ internal class ShareSession(
         val files = FileLedger(ShareFrame.Introduction(listOf(meta)))
         files.file(payload.id)
         ledger = files
-        events.progress(token, 0, files.total)
+        events.progress(token, 0, files.total, quality)
         write(ShareProtocol.startTransfer())
         withTimeout(15_000) { client.sendPayload(endpoint, payload).await() }
         watch()
@@ -149,7 +150,7 @@ internal class ShareSession(
         val dir = withContext(Dispatchers.IO) { workspace.quickDirectory(directory) }
         firstId = intro.files.first().payloadId
         ledger = FileLedger(intro)
-        events.progress(token, 0, intro.size)
+        events.progress(token, 0, intro.size, quality)
         coroutineScope {
             val preview = launch(Dispatchers.IO) { probe(headerUri.await()) }
             try {
@@ -258,7 +259,7 @@ internal class ShareSession(
         val files = ledger ?: return
         val now = SystemClock.elapsedRealtime()
         if (now - lastReport >= 55 || files.complete) {
-            events.progress(token, files.transferred, files.total)
+            events.progress(token, files.transferred, files.total, quality)
             lastReport = now
         }
         if (files.complete) delivered.complete(Unit)

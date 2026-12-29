@@ -95,6 +95,10 @@ class NearbyTransport(
             }
         }
 
+        override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
+            active.get()?.takeIf { it.peer.address == id }?.high = highBandwidth(info.quality)
+        }
+
         override fun onDisconnected(id: String) {
             active.get()?.takeIf { it.peer.address == id }?.fail(TransferStopped())
         }
@@ -132,6 +136,7 @@ class NearbyTransport(
         private val pairing = Pairing()
         private val id = peer.address
         @Volatile var events: TransferEvents? = null
+        @Volatile var high: Boolean? = null
         @Volatile private var payload: Payload? = null
         @Volatile private var meta: Envelope? = null
         @Volatile private var ackId: Long? = null
@@ -201,7 +206,7 @@ class NearbyTransport(
                     fail(InvalidContainer())
                     return
                 }
-                if (total > 0) events?.bytes(done, total)
+                if (total > 0) events?.bytes(done, total, high)
                 if (update.status == PayloadTransferUpdate.Status.SUCCESS) {
                     fileComplete = true
                     if (digits == null) delivered.complete(Unit)
@@ -233,7 +238,7 @@ class NearbyTransport(
             val envelope = Envelope(out.id, file.id, out.file.length(), out.preset)
             meta = envelope
             client.sendPayload(id, Payload.fromBytes(envelope.bytes())).await()
-            events!!.bytes(0, envelope.size)
+            events!!.bytes(0, envelope.size, high)
             client.sendPayload(id, file).await()
             watch(delivered)
             withTimeout(300000) { ack.await() }

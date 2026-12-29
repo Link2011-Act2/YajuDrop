@@ -255,7 +255,7 @@ class ForegroundReceiverTest {
         val approved = CountDownLatch(1)
         val upload = CountDownLatch(1)
         val events = object : TransferEvents {
-            override fun bytes(done: Long, total: Long) {
+            override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {
                 if (done == 0L) {
                     approved.countDown()
                     check(upload.await(10, TimeUnit.SECONDS))
