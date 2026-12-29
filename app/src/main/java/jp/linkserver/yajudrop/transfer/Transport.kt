@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop.transfer
 
+import jp.linkserver.yajudrop.container.Part
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -19,7 +20,13 @@ data class Peer(
     val key get() = "$route/$address/$port"
 }
 
-data class WireFile(val file: File, val name: String, val mime: String, val containerOnly: Boolean = false)
+sealed interface WireFile {
+    /** YajuDrop Nearby always requires a valid container, even if its header is damaged. */
+    data class Container(val file: File) : WireFile
+    /** LocalSend and Quick Share may carry an original file or a container. */
+    data class Staged(val part: Part) : WireFile
+}
+
 data class Outgoing(
     val file: File, val preset: String, val name: String, val id: String = UUID.randomUUID().toString(),
 )
@@ -33,6 +40,8 @@ class NoSpace : IOException()
 
 interface TransferEvents {
     fun bytes(done: Long, total: Long)
+    /** Only after the transport has reported success for every file. */
+    fun verifying(done: Long, total: Long) {}
     fun preset(id: String)
     fun useLocalCover() {}
     fun items(first: String, count: Int) {}

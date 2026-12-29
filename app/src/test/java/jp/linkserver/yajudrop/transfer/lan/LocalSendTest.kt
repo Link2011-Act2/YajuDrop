@@ -43,8 +43,12 @@ class LocalSendTest {
             assertEquals(sender.fingerprint, request.peer.fingerprint)
             val incoming = request.receive(temp.newFolder(), events).single()
             send.await()
-            assertEquals("テスト.png", incoming.name)
-            assertArrayEquals(file.readBytes(), incoming.file.readBytes())
+            val part = (incoming as WireFile.Staged).part
+            assertEquals("テスト.png", part.entry.name)
+            val bytes = file.readBytes()
+            assertArrayEquals(bytes, part.file.readBytes())
+            assertArrayEquals(java.security.MessageDigest.getInstance("SHA-256").digest(bytes), part.entry.sha256)
+            assertEquals(java.util.zip.CRC32().apply { update(bytes) }.value, part.entry.crc)
         }
     }
 
@@ -58,7 +62,7 @@ class LocalSendTest {
             assertTrue(registration.exceptionOrNull() is Busy)
             val incoming = request.receive(temp.newFolder(), events).single()
             send.await()
-            assertEquals("active", incoming.file.readText())
+            assertEquals("active", (incoming as WireFile.Staged).part.file.readText())
         }
     }
 

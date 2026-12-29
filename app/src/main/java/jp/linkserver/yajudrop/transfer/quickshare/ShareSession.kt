@@ -7,7 +7,7 @@ import android.os.SystemClock
 import android.system.Os
 import com.google.android.gms.nearby.connection.*
 import jp.linkserver.yajudrop.container.OpenYjtp
-import jp.linkserver.yajudrop.container.pump
+import jp.linkserver.yajudrop.container.stage
 import jp.linkserver.yajudrop.data.transferSpace
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
@@ -161,18 +161,32 @@ internal class ShareSession(
         }
         val files = intro.files.map { incoming.getValue(it.payloadId) }
         withContext(Dispatchers.IO) {
+            // Hash the scoped-storage stream while copying it. The private copy can
+            // then be used as the input to OpenYJTP without staging it a second time.
+            var copied = 0L
+            var reported = SystemClock.elapsedRealtime()
+            events.verifying(token, 0, intro.size)
             intro.files.forEachIndexed { index, meta ->
                 ensureActive()
                 val source = files[index].asFile() ?: throw TransferStopped()
                 val input = source.asUri()?.let(context.contentResolver::openInputStream)
                     ?: ParcelFileDescriptor.AutoCloseInputStream(source.asParcelFileDescriptor())
-                val size = input.use { stream ->
-                    dir.quickFile(index).outputStream().use { output ->
-                        stream.pump(meta.size) { buffer, n, _ -> ensureActive(); output.write(buffer, 0, n) }
+                val part = input.use { stream ->
+                    stream.stage(dir.quickFile(index), meta.name, meta.mime, meta.size) { written ->
+                        ensureActive()
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - reported >= 70) {
+                            events.verifying(token, copied + written, intro.size)
+                            reported = now
+                        }
                     }
                 }
-                if (size != meta.size) throw TransferStopped()
+                val entry = part.entry
+                if (entry.size != meta.size) throw TransferStopped()
+                copied += entry.size
+                events.staged(token, index, entry.size, entry.sha256, entry.crc)
             }
+            events.verifying(token, copied, intro.size)
         }
         failure?.let { throw it }
     }

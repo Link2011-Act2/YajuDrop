@@ -247,6 +247,7 @@ class NearbyTransport(
                 if (available == 0L) throw NoSpace()
                 withTimeout(90000) { connect(events) }
                 val envelope = watch(received)
+                events.verifying(0, envelope.size)
                 val data = payload!!.asFile() ?: throw InvalidContainer()
                 val dest = File(dir, "nearby")
                 val job = currentCoroutineContext()
@@ -254,7 +255,11 @@ class NearbyTransport(
                     ?: ParcelFileDescriptor.AutoCloseInputStream(data.asParcelFileDescriptor())
                 val size = input.use { source ->
                     dest.outputStream().use { output ->
-                        source.pump(envelope.size) { b, n, _ -> job.ensureActive(); output.write(b, 0, n) }
+                        source.pump(envelope.size) { b, n, done ->
+                            job.ensureActive()
+                            output.write(b, 0, n)
+                            events.verifying(done, envelope.size)
+                        }
                     }
                 }
                 if (size != envelope.size || dest.inputStream().use { OpenYjtp.peek(it).preset } != envelope.preset)
@@ -263,7 +268,7 @@ class NearbyTransport(
                 ackId = response.id
                 client.sendPayload(id, response).await()
                 withTimeout(15000) { ackDelivered.await() }
-                return listOf(WireFile(dest, "YajuDrop.png", "image/png", true))
+                return listOf(WireFile.Container(dest))
             } finally {
                 release()
             }

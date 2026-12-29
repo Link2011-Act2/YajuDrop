@@ -75,7 +75,6 @@ internal class Upload(
         try {
             requireHttp(!saved.containsKey(f.id) && !complete.isCompleted, 409)
             val file = File(folder, "upload-$index")
-            val digest = sha()
             val stream = req.body.buffered(BLOCK)
             if (index == 0) {
                 stream.mark(256)
@@ -89,19 +88,17 @@ internal class Upload(
                     if (files.size == 1) events.items(entries.first().name, entries.size)
                 }
             }
-            val count = file.outputStream().use { out ->
-                stream.pump(f.length) { b, n, _ ->
-                    if (complete.isCompleted) throw TransferStopped()
-                    out.write(b, 0, n)
-                    digest.update(b, 0, n)
-                    lastByte.set(System.nanoTime())
-                    events.bytes(transferred.addAndGet(n.toLong()), size)
-                }
+            var previous = 0L
+            val part = stream.stage(file, f.name, f.mime, f.length) { written ->
+                if (complete.isCompleted) throw TransferStopped()
+                lastByte.set(System.nanoTime())
+                events.bytes(transferred.addAndGet(written - previous), size)
+                previous = written
             }
-            requireHttp(count == f.length, 422)
-            requireHttp(f.sha256 == null || digest.digest().hex().equals(f.sha256, true), 422)
+            requireHttp(part.entry.size == f.length, 422)
+            requireHttp(f.sha256 == null || part.entry.sha256.hex().equals(f.sha256, true), 422)
             socket.getOutputStream().reply(200)
-            saved[f.id] = WireFile(file, f.name, f.mime)
+            saved[f.id] = WireFile.Staged(part)
             if (saved.size == files.size) complete.complete(files.map { saved.getValue(it.id) })
         } catch (e: Exception) {
             if (e !is HttpError || e.status != 409) {

@@ -11,6 +11,8 @@ oneway interface IQuickEvents {
     void confirm(long session, String digits);
     void cover(long session, @nullable String preset);
     void progress(long session, long bytes, long total);
+    void verifying(long session, long bytes, long total);
+    void staged(long session, int index, long size, in byte[] sha256, long crc);
     void completed(long session);
     void failed(long session, int reason);
 }

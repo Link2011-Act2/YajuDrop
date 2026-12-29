@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
 const val MORPH_MS = 1200L
+internal const val LANDING_MS = 260L
 enum class Action(val label: String) {
     SEND("送信"), RECEIVE("受信"), ENCODE("PNGに変換"), EXTRACT("ファイルを復元")
 }
@@ -94,6 +95,7 @@ internal class Meter(
     private var previous = 0L
     private var previousTime = clock()
     private var speed = 0L
+    private var landingUntil = 0L
 
     @Synchronized fun phase(phase: Phase, change: (Frame) -> Frame = { it }) {
         val now = clock()
@@ -103,6 +105,23 @@ internal class Meter(
         previousTime = now
         speed = 0
         last = 0
+        landingUntil = 0
+    }
+
+    /** The last radio packet and the private copy can be seconds apart. Let the
+     * image land before reporting bytes read locally on a separate scale. */
+    @Synchronized fun verifying(done: Long, total: Long, motion: Boolean) {
+        val current = state.value ?: return
+        if (!current.receiving) return
+        if (current.phase == Phase.TRANSFER) {
+            if (!current.finished) {
+                finish()
+                if (motion) landingUntil = clock() + LANDING_MS
+            }
+            if (clock() < landingUntil) return
+            phase(Phase.VERIFY)
+        }
+        if (state.value?.phase == Phase.VERIFY) progress(done, total)
     }
 
     @Synchronized fun progress(done: Long, total: Long) {

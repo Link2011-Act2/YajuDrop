@@ -107,12 +107,20 @@ class QuickShareInteropTest {
         val saved = mutableListOf<Saved>()
         val counts = args.getString("blocks", "32").split(',').map(String::toInt)
         require(counts.size in 1..256 && counts.all { it in 0..32768 })
-        require(counts.sum() in 1..32768 && (!send || counts.size == 1))
+        require(counts.sum() <= 32768 && (!send || counts.size == 1))
         val expected = args.getString("expect", "done")
         val samples = TransferSamples()
+        val reportPhases = args.getString("reportPhases") == "true"
         val observer = app.scope.launch {
+            var previous: Phase? = null
             app.frame.collect { frame ->
-                if (frame?.route == route) samples.see(frame)
+                if (frame?.route == route) {
+                    samples.see(frame)
+                    if (reportPhases && previous != frame.phase) {
+                        status("phase ${frame.phase.name} at ${android.os.SystemClock.elapsedRealtime()}")
+                        previous = frame.phase
+                    }
+                }
             }
         }
         try {
@@ -156,6 +164,9 @@ class QuickShareInteropTest {
                 val offer = checkNotNull(app.hub.incoming.value)
                 assertEquals(route, offer.peer.route)
                 assertTrue("Unexpected sender", offer.peer.alias == partner)
+                args.getString("expectedFirst")?.let { file ->
+                    assertTrue("Unexpected first attachment", offer.names.firstOrNull() == file)
+                }
                 if (route == Route.LAN) {
                     status("compare ID " + offer.peer.fingerprint.take(12))
                 } else {
@@ -195,6 +206,10 @@ class QuickShareInteropTest {
                 samples.check(counts.sum() * 65536L, android.animation.ValueAnimator.areAnimatorsEnabled() && !options.reduced)
                 status("bytes verified ${samples.bytes} in ${samples.updates} updates, early cover ${samples.early}")
                 if (args.getString("earlyCover") == "true") assertTrue(samples.early)
+                if (args.getString("checkCopy") == "true") {
+                    assertTrue("No private copy progress after FILE success", samples.copyUpdates > 0)
+                    status("private copy ${samples.copyUpdates} updates")
+                }
                 args.getString("ordinary")?.let {
                     assertEquals(it.toBooleanStrict(), samples.encoded)
                 }
@@ -256,6 +271,7 @@ class QuickShareInteropTest {
         var bytes = 0L
         var early = false
         var encoded = false
+        var copyUpdates = 0
         var firstCover: android.graphics.Bitmap? = null
         private var total = 0L
         private var invalid = false
@@ -263,7 +279,12 @@ class QuickShareInteropTest {
 
         fun see(frame: Frame) {
             if (frame.phase == Phase.ENCODE) encoded = true
-            if (frame.phase != Phase.TRANSFER || frame.total == 0L) return
+            if (frame.phase == Phase.VERIFY && !encoded && frame.action == Action.RECEIVE &&
+                frame.total == total && frame.bytes in 1 until total) {
+                if (frame.percent != minOf(99L, frame.bytes * 100 / total).toInt()) invalid = true
+                copyUpdates++
+            }
+            if (frame.phase != Phase.TRANSFER || (frame.total == 0L && !frame.finished)) return
             if (frame.cover != null && frame.bytes < frame.total) {
                 early = true
                 if (firstCover == null) firstCover = frame.cover

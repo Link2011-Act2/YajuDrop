@@ -42,6 +42,10 @@ internal class Pipeline(
         if (frame.value?.phase == Phase.TRANSFER) meter.progress(done, total)
     }
 
+    override fun verifying(done: Long, total: Long) {
+        if (job.isActive) meter.verifying(done, total, motion)
+    }
+
     override fun preset(id: String) {
         val preset = Preset.find(id) ?: return
         val cover = preset.image(context)
@@ -62,7 +66,7 @@ internal class Pipeline(
         meter.finish()
         if (motion) {
             delay((minimum - (SystemClock.elapsedRealtime() - frame.value!!.started)).coerceAtLeast(0))
-            delay(260)
+            delay(LANDING_MS)
         }
     }
 
@@ -144,35 +148,33 @@ internal class Pipeline(
         offer.size?.let(storage::checkSpace)
         meter.phase(Phase.CONNECT)
         val files = offer.receive(dir, this)
-        settle(0)
-        meter.phase(Phase.VERIFY)
-        val (containers, ordinary) = files.partition { wire ->
-            wire.containerOnly || wire.file.inputStream().use { input ->
+        if (frame.value?.phase != Phase.VERIFY) {
+            settle(0)
+            meter.phase(Phase.VERIFY)
+        }
+        val pngs = mutableListOf<File>()
+        val ordinary = mutableListOf<Part>()
+        for (wire in files) {
+            job.ensureActive()
+            if (wire is WireFile.Container) {
+                pngs += wire.file
+                continue
+            }
+            val part = (wire as WireFile.Staged).part
+            val marked = part.file.inputStream().use { input ->
                 val prefix = ByteArray(41)
-                wire.file.length() >= prefix.size && run {
+                part.entry.size >= prefix.size && run {
                     DataInputStream(input).readFully(prefix)
                     OpenYjtp.marked(prefix)
                 }
             }
+            if (marked) pngs += part.file else ordinary += part
         }
-        val pngs = containers.map { it.file }.toMutableList()
         if (ordinary.isNotEmpty()) {
             originalOnWire = true
-            frame.update { it?.copy(title = ordinary.first().name.displayName(), count = ordinary.size) }
-            val total = ordinary.sumOf { it.file.length() }
-            var done = 0L
-            val parts = ordinary.mapIndexed { i, wire ->
-                val part = wire.file.inputStream().use { source ->
-                    source.stage(File(dir, "raw-$i"), wire.name, wire.mime, wire.file.length()) {
-                        progress(done + it, total)
-                    }
-                }
-                wire.file.delete()
-                done += part.entry.size
-                part
-            }
+            frame.update { it?.copy(title = ordinary.first().entry.name.displayName(), count = ordinary.size) }
             // Keep the new PNG paired with the preview that just transformed into it.
-            pngs.add(0, encode(parts, previews.part(parts.first())).file)
+            pngs.add(0, encode(ordinary, previews.part(ordinary.first())).file)
         }
         return restore(pngs)
     }

@@ -28,6 +28,46 @@ class MeterTest {
         assertEquals(50, frame.percent)
     }
 
+    @Test fun fileSuccessLandsBeforePrivateCopyUsesItsOwnCounters() {
+        val size = 2L shl 30
+        now += 1_000
+        meter.progress(size, size)
+        assertEquals(99, frame.percent)
+        meter.verifying(0, size, motion = true)
+        assertEquals(Phase.TRANSFER, frame.phase)
+        assertEquals(100, frame.percent)
+        now += LANDING_MS - 1
+        meter.verifying(size / 8, size, motion = true)
+        assertTrue(frame.finished)
+        assertEquals(size, frame.bytes)
+        now++
+        meter.verifying(size / 4, size, motion = true)
+        assertEquals(Phase.VERIFY, frame.phase)
+        assertEquals(25, frame.percent)
+        assertEquals(0, frame.speed)
+        assertFalse(frame.finished)
+        now += 400
+        meter.verifying(size / 2, size, motion = true)
+        assertEquals(50, frame.percent)
+        meter.phase(Phase.CANCELLED)
+        meter.verifying(size, size, motion = true)
+        assertEquals(Phase.CANCELLED, frame.phase)
+    }
+
+    @Test fun verifyingIgnoresOtherOperationsAndHonorsReducedMotion() {
+        meter.progress(100, 100)
+        meter.verifying(1, 100, motion = false)
+        assertEquals(Phase.VERIFY, frame.phase)
+        assertEquals(1, frame.percent)
+        meter.phase(Phase.ENCODE)
+        meter.verifying(70, 100, motion = false)
+        assertEquals(0, frame.percent)
+        meter.phase(Phase.TRANSFER) { it.copy(action = Action.SEND) }
+        meter.verifying(80, 100, motion = false)
+        assertEquals(Phase.TRANSFER, frame.phase)
+        assertFalse(frame.finished)
+    }
+
     @Test fun slowBootstrapDoesNotPredictTheWholeTransfer() {
         val total = 64L shl 20
         now += 10_000

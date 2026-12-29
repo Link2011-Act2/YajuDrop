@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.RemoteException
+import jp.linkserver.yajudrop.container.Entry
+import jp.linkserver.yajudrop.container.Part
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
 import java.io.File
@@ -122,6 +124,7 @@ internal class QuickShareTransport(
         override val size: Long? = null,
     ) : Incoming {
         private val done = CompletableDeferred<Unit>()
+        private val entries = arrayOfNulls<Entry>(names.size)
         var events: TransferEvents? = null
         var confirmation: Job? = null
         var declined = false
@@ -166,9 +169,20 @@ internal class QuickShareTransport(
             }
         }
 
+        fun staged(index: Int, length: Long, sha256: ByteArray, crc: Long) {
+            if (index !in entries.indices || entries[index] != null) return finish(TransferStopped())
+            try {
+                entries[index] = Entry(names[index], types[index], length, sha256, crc)
+            } catch (e: Exception) {
+                finish(e)
+            }
+        }
+
         override suspend fun receive(dir: File, events: TransferEvents) = withContext(Dispatchers.Main.immediate) {
             run(events) { call { answer(owner, id, true, dir.name) } }
-            names.mapIndexed { i, name -> WireFile(dir.quickFile(i), name, types[i]) }
+            val staged = entries.map { it ?: throw TransferStopped() }
+            if (staged.sumOf { it.size } != size) throw TransferStopped()
+            staged.mapIndexed { i, entry -> WireFile.Staged(Part(dir.quickFile(i), entry)) }
         }
     }
 
@@ -220,6 +234,12 @@ internal class QuickShareTransport(
 
         override fun progress(session: Long, bytes: Long, total: Long) = dispatch {
             active?.takeIf { it.id == session }?.events?.bytes(bytes, total)
+        }
+        override fun verifying(session: Long, bytes: Long, total: Long) = dispatch {
+            active?.takeIf { it.id == session }?.events?.verifying(bytes, total)
+        }
+        override fun staged(session: Long, index: Int, size: Long, sha256: ByteArray, crc: Long) = dispatch {
+            active?.takeIf { it.id == session }?.staged(index, size, sha256, crc)
         }
         override fun completed(session: Long) = dispatch { active?.takeIf { it.id == session }?.finish(null) }
         override fun failed(session: Long, reason: Int) = dispatch {
