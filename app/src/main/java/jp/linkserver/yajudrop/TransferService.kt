@@ -10,6 +10,13 @@ import jp.linkserver.yajudrop.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
+/** Only these values are rendered by Android. Keep bitmaps and file names out of the notification flow. */
+internal data class TransferNotice(
+    val title: String, val percent: Int, val indeterminate: Boolean, val canCancel: Boolean,
+) {
+    constructor(frame: Frame) : this(frame.status, frame.percent, frame.total == 0L && !frame.finished, frame.canCancel)
+}
+
 class TransferService : Service() {
     companion object {
         const val RESULT_ID = 72
@@ -28,6 +35,7 @@ class TransferService : Service() {
             if (!app.active) finish()
             return START_NOT_STICKY
         }
+        if (monitor?.isActive == true) return START_NOT_STICKY
         val frame = app.frame.value
         if (frame == null || frame.phase.ended) {
             stopSelf()
@@ -37,14 +45,24 @@ class TransferService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         try {
             manager.createNotificationChannel(NotificationChannel("transfers", "転送と変換", NotificationManager.IMPORTANCE_LOW))
-            startForeground(71, notification(frame), type)
+            val initial = TransferNotice(frame)
+            startForeground(71, notification(initial), type)
             lock = getSystemService(PowerManager::class.java).newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK, "YajuDrop:transfer").apply { acquire(6L * 3600000) }
+                PowerManager.PARTIAL_WAKE_LOCK, "YajuDrop:transfer").apply {
+                setReferenceCounted(false)
+                acquire(6L * 3600000)
+            }
             monitor = app.scope.launch {
-                while (isActive) {
-                    delay(800)
-                    app.frame.value?.let { manager.notify(71, notification(it)) }
-                }
+                // An unchanged percentage during a long transfer needs no timer or Binder call.
+                var shown = initial
+                app.frame.filterNotNull().takeWhile { !it.phase.ended }
+                    .map(::TransferNotice).distinctUntilChanged().conflate().collect { next ->
+                        if (shown != next) {
+                            manager.notify(71, notification(next))
+                            shown = next
+                        }
+                        delay(800)
+                    }
             }
             app.runPending {
                 finish()
@@ -72,18 +90,25 @@ class TransferService : Service() {
     private fun openApp() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
 
-    private fun notification(frame: Frame): Notification {
+    private fun notification(notice: TransferNotice): Notification {
         val cancel = PendingIntent.getService(this, 1, Intent(this, TransferService::class.java)
             .setAction("cancel"), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, "transfers")
-            .setSmallIcon(R.drawable.ic_drop).setContentTitle(frame.status).setContentIntent(openApp())
-            .setProgress(100, frame.percent, frame.total == 0L && !frame.finished)
+            .setSmallIcon(R.drawable.ic_drop).setContentTitle(notice.title).setContentIntent(openApp())
+            .setProgress(100, notice.percent, notice.indeterminate)
             .setOngoing(true).setOnlyAlertOnce(true)
-            .apply { if (frame.canCancel) addAction(0, "キャンセル", cancel) }.build()
+            .apply { if (notice.canCancel) addAction(0, "キャンセル", cancel) }.build()
+    }
+
+    private fun releaseMonitor() {
+        monitor?.cancel()
+        monitor = null
+        lock?.takeIf { it.isHeld }?.release()
+        lock = null
     }
 
     private fun finish() {
-        monitor?.cancel()
+        releaseMonitor()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -94,8 +119,7 @@ class TransferService : Service() {
     }
 
     override fun onDestroy() {
-        monitor?.cancel()
-        lock?.takeIf { it.isHeld }?.release()
+        releaseMonitor()
         super.onDestroy()
     }
 }

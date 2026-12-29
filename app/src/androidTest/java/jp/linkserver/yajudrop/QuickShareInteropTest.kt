@@ -10,7 +10,10 @@ import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.RadioTransport
 import jp.linkserver.yajudrop.transfer.Route
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -27,7 +30,7 @@ import java.util.UUID
 class QuickShareInteropTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val args get() = InstrumentationRegistry.getArguments()
-    private val app get() = rule.activity.application as YajuDrop
+    private val app by lazy { rule.activity.application as YajuDrop }
 
     private fun status(message: String) {
         InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply { putString("quick", message) })
@@ -184,6 +187,10 @@ class QuickShareInteropTest {
                 }
             }
             rule.waitUntil(args.getString("transferTimeoutMs")?.toLong() ?: 300_000L) {
+                // Avoid driving Compose's test clock continuously while only the service is visible.
+                if (!app.visible) runBlocking {
+                    withTimeoutOrNull(750) { app.frame.first { it?.phase?.ended == true } }
+                }
                 app.frame.value?.phase?.ended == true
             }
             val result = checkNotNull(app.frame.value)

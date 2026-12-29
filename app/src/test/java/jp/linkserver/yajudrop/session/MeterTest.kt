@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop.session
 
+import jp.linkserver.yajudrop.TransferNotice
 import jp.linkserver.yajudrop.transfer.Route
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
@@ -11,6 +12,20 @@ class MeterTest {
         started = now, route = Route.QUICK_SHARE))
     private val meter = Meter(state) { now }
     private val frame get() = checkNotNull(state.value)
+
+    @Test fun noticesChangeOnlyWhenTheVisibleStatusChanges() {
+        val waiting = TransferNotice(frame)
+        assertTrue(waiting.indeterminate)
+        val first = frame.copy(total = 10_000, bytes = 20)
+        val notice = TransferNotice(first)
+        assertNotEquals(waiting, notice)
+        assertEquals(notice, TransferNotice(first.copy(bytes = 99, speed = 32, title = "private.txt")))
+        assertNotEquals(notice, TransferNotice(first.copy(bytes = 100)))
+        assertNotEquals(notice, TransferNotice(first.copy(phase = Phase.VERIFY)))
+        val save = first.copy(phase = Phase.SAVE)
+        assertNotEquals(TransferNotice(save), TransferNotice(save.copy(phase = Phase.COMMIT)))
+        assertFalse(TransferNotice(frame.copy(finished = true)).indeterminate)
+    }
 
     @Test fun percentagesUseIntegerBytesAndRequireConfirmation() {
         for (n in 0L..100) {
