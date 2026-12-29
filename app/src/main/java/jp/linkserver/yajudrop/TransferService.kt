@@ -77,7 +77,7 @@ class TransferService : Service() {
             .setAction("cancel"), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, "transfers")
             .setSmallIcon(R.drawable.ic_drop).setContentTitle(frame.status).setContentIntent(openApp())
-            .setProgress(100, (frame.fraction * 100).toInt(), frame.total == 0L)
+            .setProgress(100, frame.percent, frame.total == 0L && !frame.finished)
             .setOngoing(true).setOnlyAlertOnce(true)
             .apply { if (frame.canCancel) addAction(0, "キャンセル", cancel) }.build()
     }

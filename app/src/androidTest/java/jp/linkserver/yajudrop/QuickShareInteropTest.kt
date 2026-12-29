@@ -271,9 +271,10 @@ class QuickShareInteropTest {
             if (frame.bytes !in bytes..frame.total || (total != 0L && total != frame.total)) invalid = true
             if (frame.finished) {
                 finished = true
-                if (frame.bytes != frame.total || frame.fraction != 1f) invalid = true
+                if (frame.bytes != frame.total || frame.fraction != 1f || frame.percent != 100) invalid = true
             } else {
                 val actual = frame.bytes.toDouble() / frame.total
+                if (frame.percent != minOf(99L, frame.bytes * 100 / frame.total).toInt()) invalid = true
                 if (frame.fraction >= 1f || kotlin.math.abs(frame.fraction - minOf(actual, 0.99)) > 1e-6) invalid = true
             }
             bytes = frame.bytes

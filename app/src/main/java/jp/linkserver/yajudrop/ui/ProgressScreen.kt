@@ -3,6 +3,7 @@ package jp.linkserver.yajudrop.ui
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -109,16 +110,23 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
         }
         if (!frame.phase.ended) {
             if (frame.total > 0 || frame.finished) {
-                Text("${(frame.fraction * 100).toInt()}%", fontSize = 62.sp, lineHeight = 70.sp,
+                val sample = frame.measuredAt
+                var recent by remember(sample) { mutableStateOf(SystemClock.elapsedRealtime() - sample < 8_000) }
+                LaunchedEffect(sample) {
+                    if (recent) {
+                        delay((sample + 8_000 - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                        recent = false
+                    }
+                }
+                Text("${frame.percent}%", fontSize = 62.sp, lineHeight = 70.sp,
                     fontWeight = FontWeight.Black, color = colors.primary)
                 LinearWavyProgressIndicator(progress = { frame.fraction }, modifier = Modifier.fillMaxWidth(),
                     waveSpeed = if (reduced) 0.dp else 28.dp)
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("${amount(frame.bytes)} / ${amount(frame.total)}", style = text.bodyMedium)
-                    if (frame.speed > 0) Text("${amount(frame.speed)}/秒", style = text.bodyMedium)
+                    if (recent && frame.speed > 0) Text("${amount(frame.speed)}/秒", style = text.bodyMedium)
                 }
-                if (frame.speed > 0 && frame.total - frame.bytes > frame.speed * 5) {
-                    val secs = (frame.total - frame.bytes) / frame.speed
+                if (recent) frame.remainingSeconds?.let { secs ->
                     Text(if (secs > 60) "残り約${(secs + 59) / 60}分" else "残り約${secs}秒", style = text.bodySmall)
                 }
             } else if (!reduced) LinearWavyProgressIndicator(Modifier.fillMaxWidth())

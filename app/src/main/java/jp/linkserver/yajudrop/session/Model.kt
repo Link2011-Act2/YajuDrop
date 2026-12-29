@@ -39,6 +39,7 @@ data class Frame(
     val bytes: Long = 0,
     val total: Long = 0,
     val speed: Long = 0,
+    val measuredAt: Long = 0,
     val finished: Boolean = false,
     val interruptedTransfer: Boolean = false,
     val started: Long = SystemClock.elapsedRealtime(),
@@ -53,6 +54,21 @@ data class Frame(
         finished -> 1f
         total <= 0 -> 0f
         else -> (bytes.toDouble() / total).toFloat().coerceIn(0f, .99f)
+    }
+    // The format caps accepted input at 1 TiB. Use integer arithmetic so a rounded
+    // float cannot display the next percentage or turn 53/100 into "52%".
+    val percent get() = when {
+        finished -> 100
+        total <= 0 -> 0
+        else -> (bytes * 100 / total).coerceIn(0, 99).toInt()
+    }
+    val remainingSeconds: Long? get() {
+        if (speed <= 0 || bytes >= total || finished || measuredAt - started < 2_000) return null
+        // Small BLE samples are a poor predictor while the radios negotiate Wi-Fi.
+        // Keep slow, Bluetooth-only links eligible once the initial window has passed.
+        if (phase == Phase.TRANSFER && route != Route.LAN &&
+            bytes < 1024 * 1024 && measuredAt - started < 30_000) return null
+        return ((total - bytes + speed - 1) / speed).takeIf { it > 5 }
     }
     val receiving get() = action == Action.RECEIVE
     val canCancel get() = !phase.ended && phase != Phase.COMMIT &&
@@ -70,16 +86,19 @@ data class Frame(
     }
 }
 
-internal class Meter(private val state: MutableStateFlow<Frame?>) {
+internal class Meter(
+    private val state: MutableStateFlow<Frame?>,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+) {
     private var last = 0L
     private var previous = 0L
-    private var previousTime = 0L
+    private var previousTime = clock()
     private var speed = 0L
 
     @Synchronized fun phase(phase: Phase, change: (Frame) -> Frame = { it }) {
-        val now = SystemClock.elapsedRealtime()
+        val now = clock()
         state.update { it?.let(change)?.copy(phase = phase, started = now, finished = false,
-            bytes = 0, total = 0, speed = 0) }
+            bytes = 0, total = 0, speed = 0, measuredAt = 0) }
         previous = 0
         previousTime = now
         speed = 0
@@ -87,17 +106,19 @@ internal class Meter(private val state: MutableStateFlow<Frame?>) {
     }
 
     @Synchronized fun progress(done: Long, total: Long) {
-        val now = SystemClock.elapsedRealtime()
+        val now = clock()
         if (now - last < 65 && done != total) return
         val current = state.value ?: return
         if (current.finished || current.phase.ended || done < current.bytes) return
-        if (now - previousTime >= 350) {
-            speed = (done - previous) * 1000 / (now - previousTime)
+        if (now - previousTime >= 350 && done > previous) {
+            val sample = (done - previous) * 1000 / (now - previousTime)
+            // Smooth normal packet bursts, but follow a change of medium immediately.
+            speed = if (speed > 0 && sample in (speed / 4)..(speed * 4)) (speed + sample) / 2 else sample
             previous = done
             previousTime = now
         }
         last = now
-        state.update { it?.copy(bytes = done, total = total, speed = speed) }
+        state.update { it?.copy(bytes = done, total = total, speed = speed, measuredAt = previousTime) }
     }
 
     fun finish() = state.update { it?.copy(finished = true, bytes = it.total) }
