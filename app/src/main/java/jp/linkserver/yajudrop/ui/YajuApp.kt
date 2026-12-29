@@ -47,18 +47,22 @@ private fun permissions(route: Route) = buildList {
     }
 }
 
-private fun accessMessage(missing: List<String>) = when {
-    missing.isEmpty() -> null
-    ACCESS_FINE_LOCATION in missing -> "送受信には正確な位置情報の許可が必要です"
-    READ_EXTERNAL_STORAGE in missing -> "送受信にはファイルへのアクセス許可が必要です"
-    else -> "送受信には「付近のデバイス」の許可が必要です"
+private fun accessMessage(missing: List<String>, sendRoute: Route?): String? {
+    if (missing.isEmpty() || sendRoute != null && permissions(sendRoute).none { it in missing }) return null
+    val subject = if (permissions(Route.LAN).any { it in missing }) "送受信" else "Nearby"
+    return when {
+        ACCESS_FINE_LOCATION in missing -> "Nearbyには正確な位置情報の許可が必要です"
+        READ_EXTERNAL_STORAGE in missing -> "Nearbyにはファイルへのアクセス許可が必要です"
+        else -> "${subject}には「付近のデバイス」の許可が必要です"
+    }
 }
 
 @Composable
 fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val options by app.prefs.options.collectAsStateWithLifecycle()
     val frame by app.frame.collectAsStateWithLifecycle()
-    val discovery by app.hub.state.collectAsStateWithLifecycle()
+    val lan by app.hub.lanState.collectAsStateWithLifecycle()
+    val nearby by app.hub.nearbyState.collectAsStateWithLifecycle()
     val incoming by app.hub.incoming.collectAsStateWithLifecycle()
     val auth by app.confirm.collectAsStateWithLifecycle()
     val pin by app.pin.collectAsStateWithLifecycle()
@@ -66,9 +70,11 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var tab by rememberSaveable { mutableStateOf(Tab.SEND) }
     var extract by rememberSaveable { mutableStateOf(false) }
-    var missing by remember(options.route) { mutableStateOf(emptyList<String>()) }
-    var blocked by remember(options.route) { mutableStateOf(false) }
-    val searching = page == Page.HOME && tab == Tab.SEND && frame == null && selection.sources.isNotEmpty()
+    var missing by remember { mutableStateOf(emptyList<String>()) }
+    var blocked by remember { mutableStateOf(false) }
+    val searchRoute = options.route.takeIf {
+        page == Page.HOME && tab == Tab.SEND && frame == null && selection.sources.isNotEmpty()
+    }
     val idle = frame?.phase?.ended != false
     val reduced = options.reduced || !ValueAnimator.areAnimatorsEnabled()
     val dark = when (options.theme) {
@@ -83,34 +89,30 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         }
     }
     val asked = remember(activity) { activity.getPreferences(0) }
-    fun denied() = permissions(options.route).filter { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-    val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) {
-        missing = denied()
-        blocked = missing.any { !activity.shouldShowRequestPermissionRationale(it) }
-        if (missing.isEmpty()) app.hub.listen(searching)
-    }
-    fun ensureReceiver(manual: Boolean = false) {
+    val requirements = remember { Route.entries.associateWith(::permissions) }
+    fun syncReceivers(refresh: Route? = null) {
         if (!app.visible || app.active) return
-        missing = denied()
-        if (missing.isEmpty()) {
-            blocked = false
-            app.hub.listen(searching, refresh = manual)
-            return
+        missing = requirements.values.flatten().distinct().filter {
+            activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
-        app.hub.stop()
-        val fresh = missing.any { !asked.getBoolean("asked.$it", false) }
-        blocked = !fresh && missing.any { !activity.shouldShowRequestPermissionRationale(it) }
-        if (manual || fresh) {
-            asked.edit { missing.forEach { putBoolean("asked.$it", true) } }
-            val request = missing.toMutableSet()
-            if (ACCESS_FINE_LOCATION in request) request.add(ACCESS_COARSE_LOCATION)
-            permission.launch(request.toTypedArray())
-        }
+        blocked = missing.any { !activity.shouldShowRequestPermissionRationale(it) }
+        val allowed = requirements.filterValues { required -> required.none { it in missing } }.keys
+        app.hub.listen(allowed, searchRoute, refresh)
+    }
+    val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { syncReceivers() }
+    fun requestAccess() {
+        if (missing.isEmpty()) return
+        asked.edit { missing.forEach { putBoolean("asked.$it", true) } }
+        val request = missing.toMutableSet()
+        if (ACCESS_FINE_LOCATION in request) request.add(ACCESS_COARSE_LOCATION)
+        permission.launch(request.toTypedArray())
     }
     val notify = rememberLauncherForActivityResult(RequestPermission()) {}
-    LifecycleResumeEffect(options.route, options.alias, searching to idle) {
-        if (idle) ensureReceiver()
-        else if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+    LifecycleResumeEffect(searchRoute, options.alias, idle) {
+        if (idle) {
+            syncReceivers()
+            if (missing.any { !asked.getBoolean("asked.$it", false) }) requestAccess()
+        } else if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             !asked.getBoolean("askedNotification", false)) {
             asked.edit { putBoolean("askedNotification", true) }
             notify.launch(POST_NOTIFICATIONS)
@@ -125,12 +127,12 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         if (uri != null) app.select(listOf(uri))
     }
     val tap = remember { NfcAdapter.getDefaultAdapter(activity) }
-    val tapActive = idle && incoming == null && discovery.local != null && tap?.isEnabled == true
-    val canRead = tapActive && searching
+    val tapActive = idle && incoming == null && lan.local != null && tap?.isEnabled == true
+    val canRead = tapActive && searchRoute == Route.LAN
     var tapError by remember { mutableStateOf(false) }
     var tapped by remember(canRead) { mutableStateOf<Peer?>(null) }
-    LifecycleResumeEffect(canRead, discovery.local, tapActive) {
-        if (tapActive && !canRead) Tap.receiver = discovery.local
+    LifecycleResumeEffect(canRead, lan.local, tapActive) {
+        if (tapActive && !canRead) Tap.receiver = lan.local
         if (canRead) {
             runCatching {
                 tap?.enableReaderMode(activity, { tag ->
@@ -164,18 +166,16 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 if (from.ordinal < to.ordinal) PyriteNavigationDirection.Forward else PyriteNavigationDirection.Backward
             }, backTarget = parent, isRoot = parent == null, onBack = back, recordingEnabled = !reduced) { screen ->
                 when (screen) {
-                    Page.HOME -> Home(app, options, tab, selection, discovery, extract, accessMessage(missing), blocked,
+                    Page.HOME -> Home(app, options, tab, selection, lan, nearby, extract,
+                        accessMessage(missing, searchRoute), blocked,
                         canRead && !tapError, reduced, openSettings = { page = Page.SETTINGS },
                         onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
                         pick = {
                             if (tab == Tab.CONVERT && extract) pngPicker.launch(arrayOf("*/*"))
                             else picker.launch(arrayOf("*/*"))
                         }, convertFiles = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
-                        search = { ensureReceiver(manual = true) },
-                        changeRoute = {
-                            app.hub.stop()
-                            app.prefs.update(options.copy(route = it))
-                        }, openPermissions = {
+                        search = { syncReceivers(searchRoute) }, requestAccess = ::requestAccess,
+                        changeRoute = { app.prefs.update(options.copy(route = it)) }, openPermissions = {
                             activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 "package:${activity.packageName}".toUri()))
                         })

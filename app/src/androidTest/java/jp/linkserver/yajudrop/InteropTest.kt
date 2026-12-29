@@ -43,7 +43,8 @@ class InteropTest {
             rows += Storage(app).save(listOf(Output(marker, marker.name, "text/plain", false),
                 Output(binary, binary.name, BINARY, false)), { _, _ -> }, {})
             rule.runOnUiThread { app.select(rows.map { it.uri }) }
-            rule.waitUntil(15000) { app.hub.state.value.local?.alias == "YajuDrop-QA" && app.files.value.preview != null }
+            rule.waitUntil(15000) { app.hub.lanState.value.local?.alias == "YajuDrop-QA" && app.files.value.preview != null }
+            rule.onNodeWithText("LocalSend").assertIsSelected()
             val peer = AtomicReference<Peer?>()
             rule.runOnUiThread { app.hub.connect(host!!, PORT) { peer.set(it) } }
             rule.waitUntil(12000) { peer.get() != null }
@@ -63,6 +64,8 @@ class InteropTest {
     @Test fun exchangeWithOfficialClient() {
         val args = InstrumentationRegistry.getArguments()
         val host = args.getString("receiverIP")
+        val port = args.getString("receiverPort")?.toInt() ?: PORT
+        require(port in 1..65535)
         Assume.assumeNotNull(host)
         val app = rule.activity.application as YajuDrop
         val options = app.prefs.options.value
@@ -75,28 +78,49 @@ class InteropTest {
             val row = Storage(app).save(listOf(Output(src, src.name, "text/plain", false)), { _, _ -> }, {}).single()
             rows += row
             rule.runOnUiThread { app.select(listOf(row.uri)) }
-            rule.waitUntil(12000) { app.hub.state.value.local != null && app.files.value.preview != null }
-            val peer = AtomicReference<Peer?>()
-            val automatic = args.getString("discovery") == "true"
-            if (!automatic) rule.runOnUiThread { app.hub.connect(host!!, PORT) { peer.set(it) } }
-            rule.waitUntil(35000) {
-                if (automatic) peer.set(app.hub.state.value.peers.firstOrNull { it.address == host })
-                peer.get() != null
+            rule.waitUntil(12000) { app.hub.lanState.value.local != null && app.files.value.preview != null }
+            rule.onNodeWithText("LocalSend").assertIsSelected()
+            // Use a nearly square preset so a fixed landscape frame cannot pass this check.
+            rule.onNode(hasScrollToIndexAction()).performScrollToIndex(Preset.MUR.ordinal)
+            rule.onNodeWithContentDescription(Preset.MUR.title).performClick().assertIsSelected()
+            fun receiver() = app.hub.lanState.value.peers.firstOrNull { it.address == host && it.port == port }
+            if (args.getString("discovery") == "true") {
+                rule.waitUntil(35000) { receiver() != null }
+                val remote = checkNotNull(receiver())
+                rule.onNodeWithText("$host ・ ${remote.fingerprint.take(12)}").performScrollTo().performClick()
+            } else {
+                rule.onNodeWithText("IPアドレスで接続").performScrollTo().performClick()
+                rule.onNode(hasSetTextAction()).performTextInput("$host:$port")
+                rule.onNodeWithText("接続").performClick()
             }
-            assertEquals("YajuDrop-QA", peer.get()!!.alias)
-            rule.runOnUiThread { app.begin(Action.SEND, peer.get()!!) }
+            rule.waitUntil(15000) { rule.onAllNodesWithText("YajuDrop-QA に送信").fetchSemanticsNodes().isNotEmpty() }
+            val peer = checkNotNull(receiver())
+            assertEquals("YajuDrop-QA", peer.alias)
+            rule.onNodeWithText("$host\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}").assertIsDisplayed()
+            rule.onNodeWithText("送信").performClick()
             rule.waitUntil(100000) { app.frame.value?.phase?.ended == true }
             assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
+            assertEquals(Preset.MUR.aspectRatio, checkNotNull(app.frame.value?.coverRatio), .001f)
             rule.onNodeWithText("閉じる").performScrollTo().performClick()
-            rule.waitUntil(12000) { app.hub.state.value.local != null }
+            rule.waitUntil(12000) { app.hub.lanState.value.local != null }
+            if (args.getString("dual") == "true") {
+                rule.runOnUiThread { app.select(listOf(row.uri)) }
+                rule.waitUntil(10000) { app.files.value.preview != null }
+                rule.onNodeWithText("Nearby").performClick()
+                rule.waitUntil(18000) { app.hub.nearbyState.value.ready }
+                rule.onNodeWithText("Nearby").assertIsSelected()
+                assertTrue(app.hub.lanState.value.ready)
+            }
             rule.waitUntil(130000) { app.hub.incoming.value != null }
             val request = app.hub.incoming.value!!
+            assertEquals(Route.LAN, request.peer.route)
             assertEquals(args.getString("returnIP", host), request.peer.address)
             assertEquals("YajuDrop-QA", request.peer.alias)
             assertTrue(request.names.single().matches(Regex("YajuDrop-[a-f0-9]{8}\\.png")))
             rule.onNodeWithText("受信").performClick()
             rule.waitUntil(20000) { app.frame.value?.phase?.ended == true }
             assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
+            assertEquals(Preset.MUR.aspectRatio, checkNotNull(app.frame.value?.coverRatio), .001f)
             val result = app.frame.value!!.saved.single()
             rows += result
             val text = app.contentResolver.openInputStream(result.uri)!!.bufferedReader().use { it.readText() }

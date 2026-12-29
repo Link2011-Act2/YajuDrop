@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
         val app = application as YajuDrop
         if (!isChangingConfigurations) {
             app.visible = false
-            app.hub.onBackground(app.frame.value?.action)
+            app.hub.onBackground(app.frame.value?.route)
         }
     }
 }

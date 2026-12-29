@@ -19,17 +19,21 @@ import androidx.compose.ui.unit.*
 import jp.linkserver.yajudrop.session.*
 import kotlin.math.*
 
-/** Use the entire image in front of a soft, center-filled copy. Neither modifies the PNG. */
-internal class Plate(bitmap: Bitmap) {
+/** Only the source file preview may need a backdrop. The cover defines the frame itself. */
+internal class Plate(bitmap: Bitmap, cover: Boolean = false) {
     val image = bitmap.asImageBitmap()
     private val ratio = 12f / max(bitmap.width, bitmap.height)
-    val blur = bitmap.scale(max(1, (bitmap.width * ratio).roundToInt()),
+    val blur = if (cover) null else bitmap.scale(max(1, (bitmap.width * ratio).roundToInt()),
         max(1, (bitmap.height * ratio).roundToInt())).asImageBitmap()
 }
 
 private fun DrawScope.plate(p: Plate) {
     val w = size.width
     val h = size.height
+    if (p.blur == null) {
+        drawImage(p.image, dstSize = IntSize(w.roundToInt(), h.roundToInt()), filterQuality = FilterQuality.Medium)
+        return
+    }
     val scale = min(w / p.image.width, h / p.image.height)
     val dest = IntSize((p.image.width * scale).roundToInt(), (p.image.height * scale).roundToInt())
     val fill = max(w / p.blur.width, h / p.blur.height)
@@ -92,7 +96,7 @@ internal fun flight(action: Action, fraction: Float) =
 @Composable
 fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
     val original = remember(frame.original) { frame.original?.let(::Plate) }
-    val cover = remember(frame.cover) { frame.cover?.let(::Plate) }
+    val cover = remember(frame.cover) { frame.cover?.let { Plate(it, cover = true) } }
     val transferring = frame.phase == Phase.TRANSFER || frame.interruptedTransfer
     val morph = frame.phase == Phase.ENCODE || frame.phase == Phase.DECODE
     val timed = remember(frame.phase, frame.started) {
@@ -128,7 +132,7 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
         else -> cover
     }
     val after = if (frame.phase == Phase.DECODE) original else cover
-    Box(modifier.clip(stageShape).background(colors.surfaceContainerHigh)
+    Box(modifier.aspectRatio(frame.coverRatio ?: (4f / 3f)).clip(stageShape).background(colors.surfaceContainerHigh)
         .border(2.dp, colors.outlineVariant, stageShape)
         .semantics { contentDescription = frame.status }, contentAlignment = Alignment.Center) {
         if (before == null) {

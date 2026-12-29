@@ -41,6 +41,7 @@ class DeviceTest {
                 preset.png(context).use { OpenYjtp.encode(it, preset.id, items, out) }
             }
             val original = preset.image(context)
+            assertEquals(preset.id, original.width.toFloat() / original.height, preset.aspectRatio, .00001f)
             assertTrue(preset.id, original.sameAs(preview.actual(png)))
             assertTrue(preset.id, original.sameAs(BitmapFactory.decodeFile(png.path)))
             val restored = png.inputStream().use { OpenYjtp.decode(it, File(dir, "out-${preset.id}")) }

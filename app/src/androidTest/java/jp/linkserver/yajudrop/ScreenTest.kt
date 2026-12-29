@@ -18,6 +18,22 @@ class ScreenTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val app get() = rule.activity.application as YajuDrop
 
+    @Test fun coverStripFollowsEachImageWithNoSpacersInsideTheFrame() {
+        val prefs = app.prefs
+        val old = prefs.options.value
+        try {
+            for (preset in Preset.entries) {
+                rule.onNode(hasScrollToIndexAction()).performScrollToIndex(preset.ordinal)
+                val button = rule.onNodeWithContentDescription(preset.title)
+                button.performClick().assertIsSelected()
+                val size = button.fetchSemanticsNode().size
+                assertEquals(preset.id, size.height * preset.aspectRatio, size.width.toFloat(), 1f)
+            }
+        } finally {
+            rule.runOnUiThread { prefs.update(old) }
+        }
+    }
+
     @Test fun tabsSettingsAndBack() {
         rule.onNodeWithText("ファイルを選ぶ").assertIsDisplayed()
         rule.onNodeWithText("変換").performClick()
@@ -79,6 +95,8 @@ class ScreenTest {
             rule.onNodeWithText("元に戻す").performClick()
             rule.runOnUiThread { application.select(listOf(png.uri)) }
             rule.waitUntil(8000) { application.files.value.preview != null }
+            val size = rule.onNodeWithContentDescription("プレビュー").fetchSemanticsNode().size
+            assertEquals(options.preset.aspectRatio * size.height, size.width.toFloat(), 1f)
             rule.onNodeWithText("復元して保存").performScrollTo().performClick()
             rule.waitUntil(15000) { application.frame.value?.phase?.ended == true }
             assertEquals(application.frame.value?.error, Phase.DONE, application.frame.value?.phase)

@@ -67,10 +67,14 @@ fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
     }) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp),
             contentAlignment = Alignment.Center) {
+            val landscape = maxWidth >= 620.dp && maxWidth > maxHeight
+            val stageHeight = if (landscape) maxHeight else maxHeight * .5f
             val stage: @Composable () -> Unit = {
-                MotionStage(frame, reduced, Modifier.fillMaxWidth().aspectRatio(1.45f))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    MotionStage(frame, reduced, Modifier.heightIn(max = stageHeight))
+                }
             }
-            if (maxWidth >= 620.dp && maxWidth > maxHeight) {
+            if (landscape) {
                 Row(Modifier.widthIn(max = 1000.dp), horizontalArrangement = Arrangement.spacedBy(26.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { stage() }

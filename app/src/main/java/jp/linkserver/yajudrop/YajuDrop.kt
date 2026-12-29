@@ -96,9 +96,8 @@ class YajuDrop : Application() {
     private fun begin(req: Request) {
         if (active || running != null || pending != null) return
         if (req.incoming == null && hub.incoming.value != null) return
-        if (req.action == Action.SEND && hub.connection == null) {
+        if (req.action == Action.SEND && (req.peer == null || hub.connection(req.peer.route) == null)) {
             frame.value = null
-            hub.listen(searching = true)
             return
         }
         val names = req.incoming?.names ?: req.sources.map { it.name }
@@ -106,7 +105,8 @@ class YajuDrop : Application() {
             names.firstOrNull { !it.isTransferPngName() }?.displayName().orEmpty()
         } else names.firstOrNull().orEmpty()
         frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias,
-            names.size.coerceAtLeast(1), req.preview)
+            names.size.coerceAtLeast(1), req.preview, route = req.peer?.route,
+            outgoingCover = req.preset.takeIf { req.action == Action.ENCODE || req.action == Action.SEND })
         hub.stopSearch()
         hub.dismiss()
         last = if (req.incoming == null) req else null
@@ -131,7 +131,7 @@ class YajuDrop : Application() {
             try {
                 recovery.join()
                 journal.edit(commit = true) { putString("active", request.action.name) }
-                Pipeline(this@YajuDrop, storage, prefs, frame, request, hub.connection, { alias, digits ->
+                Pipeline(this@YajuDrop, storage, prefs, frame, request, request.peer?.route?.let(hub::connection), { alias, digits ->
                     val prompt = Confirmation(alias, digits, CompletableDeferred())
                     confirm.value = prompt
                     try { prompt.result.await() } finally { confirm.value = null }
@@ -161,7 +161,7 @@ class YajuDrop : Application() {
                 running = null
                 if (active) frame.update { it?.copy(phase = Phase.CANCELLED) }
                 if (!visible) hub.stop()
-                else hub.refreshIfNeeded(request.action)
+                else hub.refreshIfNeeded(request.peer?.route)
                 finish()
             }
         }

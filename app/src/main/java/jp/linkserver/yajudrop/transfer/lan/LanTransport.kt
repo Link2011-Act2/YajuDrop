@@ -19,6 +19,7 @@ class LanTransport(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var lock: WifiManager.MulticastLock? = null
     private var multicast: MulticastSocket? = null
+    private var listening: Job? = null
     private var server: LocalServer? = null
     private val pending = ConcurrentHashMap.newKeySet<String>()
     private val group = InetAddress.getByName(GROUP)
@@ -47,7 +48,7 @@ class LanTransport(
             socket.networkInterface = network
             socket.timeToLive = 1
             socket.joinGroup(InetSocketAddress(group, PORT), network)
-            scope.launch { listen(socket, host.me) }
+            listening = scope.launch { listen(socket, host.me) }
             scope.launch {
                 while (isActive) {
                     announce(socket, host.me, true)
@@ -99,6 +100,14 @@ class LanTransport(
                 }
             }
         }
+    }
+
+    fun rediscover(): Boolean {
+        if (listening?.isActive != true) return false
+        val socket = multicast?.takeUnless { it.isClosed } ?: return false
+        val peer = me ?: return false
+        scope.launch { announce(socket, peer, true) }
+        return true
     }
 
     suspend fun register(host: String, port: Int, pin: String? = null) =

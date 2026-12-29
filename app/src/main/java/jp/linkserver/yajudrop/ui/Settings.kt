@@ -35,7 +35,7 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             item("alias") { SettingsActionItem("端末名", { editing = true }, summary = options.alias) }
             item("cover") {
                 SettingsNavigationItem("表紙", { go(Page.PRESETS) }, summary = options.preset.title,
-                    leadingContent = { PresetPreview(options.preset, Modifier.size(52.dp).clip(MaterialTheme.shapes.small)) })
+                    leadingContent = { PresetPreview(options.preset, Modifier.height(44.dp).clip(MaterialTheme.shapes.small)) })
             }
             item("png") {
                 SettingsSwitchItem("転送したPNGも保存", options.retainPng, { update(options.copy(retainPng = it)) },
@@ -80,7 +80,7 @@ fun PresetScreen(options: Options, update: (Options) -> Unit, back: () -> Unit) 
                 item(preset.id) {
                     SettingsActionItem(preset.title, { update(options.copy(preset = preset)) },
                         leadingContent = {
-                            PresetPreview(preset, Modifier.size(78.dp, 66.dp).clip(MaterialTheme.shapes.small))
+                            PresetPreview(preset, Modifier.height(66.dp).clip(MaterialTheme.shapes.small))
                         }, trailingContent = {
                             RadioButton(selected = preset == options.preset, onClick = null)
                         })

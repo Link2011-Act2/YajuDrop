@@ -6,14 +6,17 @@ import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
-enum class Preset(val id: String, val title: String) {
-    YAJU("yaju", "野獣先輩"),
-    IKISUGI("ikisugi", "イキスギィ！"),
-    MUR("mur", "MUR"),
-    YARIMASU("yarimasu", "やりますねぇ！"),
-    KBTIT("kbtit", "KBTIT"),
-    NKTIDKSG("nktidksg", "NKTIDKSG"),
-    AKIRA("akira", "変態オナニー青年アキラ");
+enum class Preset(val id: String, val title: String, width: Int, height: Int) {
+    YAJU("yaju", "野獣先輩", 600, 456),
+    IKISUGI("ikisugi", "イキスギィ！", 200, 150),
+    MUR("mur", "MUR", 190, 175),
+    YARIMASU("yarimasu", "やりますねぇ！", 360, 270),
+    KBTIT("kbtit", "KBTIT", 481, 363),
+    NKTIDKSG("nktidksg", "NKTIDKSG", 484, 460),
+    AKIRA("akira", "変態オナニー青年アキラ", 720, 528);
+
+    // Reserve the final size before the preview is decoded, including during file staging.
+    val aspectRatio = width.toFloat() / height
 
     fun image(context: Context): Bitmap = context.assets.open("presets/$id.jpg").use {
         checkNotNull(BitmapFactory.decodeStream(it))

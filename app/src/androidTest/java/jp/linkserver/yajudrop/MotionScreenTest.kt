@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import jp.linkserver.pyrite.theme.PyriteTheme
+import jp.linkserver.yajudrop.data.Preset
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.ui.MotionStage
 import jp.linkserver.yajudrop.ui.PairButtons
@@ -32,7 +33,7 @@ class MotionScreenTest {
     private fun render(frame: Frame, reduced: Boolean = false) {
         rule.setContent {
             PyriteTheme(dynamicColor = false) {
-                MotionStage(frame, reduced, Modifier.size(260.dp, 170.dp).testTag("stage"))
+                MotionStage(frame, reduced, Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 170.dp).testTag("stage"))
             }
         }
     }
@@ -53,6 +54,7 @@ class MotionScreenTest {
     private fun assertHeight(action: Action, filled: Float, reduced: Boolean = false) {
         render(initial(action, Phase.TRANSFER, 25), reduced)
         val pixels = rule.onNodeWithTag("stage").captureToImage().toPixelMap()
+        assertEquals(cover.width.toFloat() / cover.height, pixels.width.toFloat() / pixels.height, .005f)
         val blue = (0 until pixels.height).count { y ->
             val color = pixels[pixels.width / 2, y]
             color.blue > .95f && color.red < .05f
@@ -103,6 +105,48 @@ class MotionScreenTest {
         val pixels = rule.onNodeWithTag("stage").captureToImage().toPixelMap()
         val color = pixels[pixels.width / 2, pixels.height / 2]
         assertTrue(color.red > .95f && color.blue < .05f)
+    }
+
+    @Test fun allCoversFillTheirFrameFromPreparationToLanding() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var frame by mutableStateOf(initial(Action.SEND, Phase.PREPARE, 0))
+        var narrow by mutableStateOf(false)
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                Box(Modifier.size(if (narrow) 185.dp else 280.dp, 205.dp)) {
+                    MotionStage(frame, reduced = true, modifier = Modifier.testTag("cover"))
+                }
+            }
+        }
+        val stage = rule.onNodeWithTag("cover")
+        for (preset in Preset.entries) {
+            val bitmap = preset.image(context)
+            val ratio = bitmap.width.toFloat() / bitmap.height
+            val solid = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+            solid.eraseColor(android.graphics.Color.BLUE)
+            for (compact in listOf(false, true)) {
+                rule.runOnUiThread {
+                    narrow = compact
+                    frame = initial(Action.SEND, Phase.PREPARE, 0).copy(cover = null, outgoingCover = preset)
+                }
+                val prepared = stage.fetchSemanticsNode().size
+                assertEquals(preset.id, ratio * prepared.height, prepared.width.toFloat(), 1f)
+                for ((action, phase) in listOf(Action.SEND to Phase.ENCODE, Action.SEND to Phase.TRANSFER,
+                    Action.RECEIVE to Phase.TRANSFER, Action.ENCODE to Phase.DONE)) {
+                    rule.runOnUiThread {
+                        frame = initial(action, phase, 100).copy(cover = solid, finished = true)
+                    }
+                    assertEquals(preset.id, prepared, stage.fetchSemanticsNode().size)
+                }
+                val pixels = stage.captureToImage().toPixelMap()
+                val x = pixels.width / 2
+                val y = pixels.height / 2
+                listOf(pixels[x / 10, y], pixels[pixels.width - x / 10, y],
+                    pixels[x, y / 10], pixels[x, pixels.height - y / 10]).forEach {
+                    assertTrue(preset.id, it.blue > .98f && it.green < .02f && it.red < .02f)
+                }
+            }
+        }
     }
 
     @Test fun confirmationRequiredForFullProgressAndCancelTracksCommit() {

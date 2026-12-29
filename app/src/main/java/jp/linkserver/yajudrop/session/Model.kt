@@ -45,7 +45,10 @@ data class Frame(
     val saved: List<Saved> = emptyList(),
     val note: String? = null,
     val error: String? = null,
+    val route: Route? = null,
+    val outgoingCover: Preset? = null,
 ) {
+    val coverRatio get() = cover?.let { it.width.toFloat() / it.height } ?: outgoingCover?.aspectRatio
     val fraction get() = when {
         finished -> 1f
         total <= 0 -> 0f

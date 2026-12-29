@@ -34,7 +34,27 @@ class ForegroundReceiverTest {
         rule.runOnUiThread {
             app.prefs.update(previous.copy(route = Route.LAN, history = false, retainPng = false))
         }
-        rule.waitUntil(12000) { app.hub.state.value.local != null }
+        waitForBoth()
+    }
+
+    private fun waitForBoth() {
+        rule.waitUntil(18000) {
+            app.hub.lanState.value.local != null && app.hub.nearbyState.value.ready
+        }
+        assertTrue(app.hub.connection(Route.LAN) is LanTransport)
+        assertTrue(app.hub.connection(Route.NEARBY) is NearbyTransport)
+    }
+
+    private fun selectFile() {
+        val test = File(app.cacheDir, "near-$nonce.txt").apply { writeText("Nearby") }
+        try {
+            val saved = Storage(app).save(listOf(Output(test, test.name, "text/plain", false)), { _, _ -> }, {}).single()
+            cleanup += saved
+            rule.runOnUiThread { app.select(listOf(saved.uri)) }
+            rule.waitUntil(8000) { app.files.value.preview != null }
+        } finally {
+            test.delete()
+        }
     }
 
     @After fun restore() {
@@ -51,57 +71,83 @@ class ForegroundReceiverTest {
     @Test fun tabsConfigurationAndBackground() {
         rule.onNodeWithText("受信待機中").assertIsDisplayed()
         rule.onNodeWithContentDescription("端末情報").performClick()
-        val local = app.hub.state.value.local!!
+        val local = app.hub.lanState.value.local!!
         rule.onNodeWithText("${local.address}:${local.port}", substring = true).assertIsDisplayed()
         rule.onNodeWithText("閉じる").performClick()
-        val listener = app.hub.connection!!
+        val listener = app.hub.connection(Route.LAN)!!
+        val nearby = app.hub.connection(Route.NEARBY)!!
         rule.onNodeWithText("変換").performClick()
         rule.onNodeWithText("履歴").performClick()
         rule.onNodeWithContentDescription("設定").performClick()
         rule.activityRule.scenario.recreate()
         rule.waitForIdle()
-        assertSame(listener, app.hub.connection)
+        assertSame(listener, app.hub.connection(Route.LAN))
+        assertSame(nearby, app.hub.connection(Route.NEARBY))
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         assertFalse(app.visible)
-        assertNull(app.hub.connection)
-        assertNull(app.hub.state.value.local)
+        assertNull(app.hub.connection(Route.LAN))
+        assertNull(app.hub.connection(Route.NEARBY))
+        assertNull(app.hub.lanState.value.local)
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        rule.waitUntil(12000) { app.hub.state.value.local != null }
-        assertNotSame(listener, app.hub.connection)
+        waitForBoth()
+        assertNotSame(listener, app.hub.connection(Route.LAN))
+        assertNotSame(nearby, app.hub.connection(Route.NEARBY))
         rule.onNodeWithContentDescription("戻る").performClick()
         rule.onNodeWithText("転送").performClick()
         rule.onNodeWithText("受信待機中").assertIsDisplayed()
     }
 
-    @Test fun nearbyRemainsAvailableBetweenScans() {
-        val test = File(app.cacheDir, "near-$nonce.txt").apply { writeText("Nearby") }
-        try {
-            val saved = Storage(app).save(listOf(Output(test, test.name, "text/plain", false)), { _, _ -> }, {}).single()
-            cleanup += saved
-            rule.onNodeWithText("Nearby").performClick()
-            rule.waitUntil(15000) { app.hub.connection is NearbyTransport }
-            val nearby = app.hub.connection as NearbyTransport
-            assertFalse(nearby.scanning)
-            rule.onNodeWithText("受信待機中").assertIsDisplayed()
-            rule.runOnUiThread { app.select(listOf(saved.uri)) }
-            rule.waitUntil(8000) { nearby.scanning }
-            rule.onNodeWithText("変換").performClick()
-            rule.waitUntil(3000) { !nearby.scanning }
-            assertSame(nearby, app.hub.connection)
-            rule.onNodeWithText("転送").performClick()
-            rule.waitUntil(8000) { nearby.scanning }
-            rule.onNodeWithContentDescription("選択を解除").performScrollTo().performClick()
-            rule.waitUntil(3000) { !nearby.scanning }
-            assertSame(nearby, app.hub.connection)
-            rule.onNodeWithText("LocalSend").performClick()
-            rule.waitUntil(12000) { app.hub.state.value.local != null }
-            rule.onNodeWithText("受信待機中").assertIsDisplayed()
-        } finally {
-            test.delete()
-        }
+    @Test fun onlySendersChooseARouteAndBothReceiversStayOpen() {
+        val lan = app.hub.connection(Route.LAN)!!
+        val nearby = app.hub.connection(Route.NEARBY) as NearbyTransport
+        rule.onNodeWithText("LocalSend").assertDoesNotExist()
+        rule.onNodeWithText("Nearby").assertDoesNotExist()
+        assertFalse(nearby.scanning)
+        selectFile()
+        rule.onNodeWithText("LocalSend").assertIsSelected()
+        rule.onNodeWithText("Nearby").performClick()
+        rule.waitUntil(8000) { nearby.scanning }
+        rule.onNodeWithText("変換").performClick()
+        rule.waitUntil(3000) { !nearby.scanning }
+        assertSame(nearby, app.hub.connection(Route.NEARBY))
+        rule.onNodeWithText("転送").performClick()
+        rule.waitUntil(8000) { nearby.scanning }
+        rule.onNodeWithText("LocalSend").performClick()
+        rule.waitUntil(3000) { !nearby.scanning }
+        rule.onNodeWithText("IPアドレスで接続").performScrollTo().performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("999.0.0.1")
+        rule.onNodeWithText("接続").performClick()
+        rule.waitUntil(4000) { app.hub.lanState.value.warning != null }
+        rule.onNodeWithContentDescription("端末を再検索").performScrollTo().performClick()
+        rule.waitUntil(4000) { app.hub.lanState.value.warning == null }
+        rule.onNodeWithContentDescription("選択を解除").performScrollTo().performClick()
+        assertSame(lan, app.hub.connection(Route.LAN))
+        assertSame(nearby, app.hub.connection(Route.NEARBY))
+        rule.onNodeWithText("LocalSend").assertDoesNotExist()
+        rule.onNodeWithText("Nearby").assertDoesNotExist()
+        rule.onNodeWithText("受信待機中").assertIsDisplayed()
     }
 
-    @Test fun rapidSwitchesAndRenameKeepOnlyTheLatestListener() {
+    @Test fun oneUnavailableRouteDoesNotDisableTheOther() {
+        val lan = app.hub.connection(Route.LAN)
+        rule.runOnUiThread { app.hub.listen(setOf(Route.LAN), null) }
+        assertSame(lan, app.hub.connection(Route.LAN))
+        assertNull(app.hub.connection(Route.NEARBY))
+        rule.onNodeWithText("LocalSendで受信待機中").assertIsDisplayed()
+        rule.runOnUiThread { app.hub.listen(Route.entries.toSet(), null) }
+        waitForBoth()
+        val nearby = app.hub.connection(Route.NEARBY)
+        rule.runOnUiThread { app.hub.listen(setOf(Route.NEARBY), null) }
+        assertNull(app.hub.connection(Route.LAN))
+        assertSame(nearby, app.hub.connection(Route.NEARBY))
+        rule.onNodeWithText("Nearbyで受信待機中").assertIsDisplayed()
+    }
+
+    @Test fun rapidSwitchesPreserveBothListenersAndRenamingRefreshesBoth() {
+        val originalLan = app.hub.connection(Route.LAN)
+        val originalNearby = app.hub.connection(Route.NEARBY)
+        selectFile()
+        rule.onNodeWithText("Nearby").assertIsDisplayed()
         rule.mainClock.autoAdvance = false
         try {
             repeat(3) {
@@ -113,20 +159,25 @@ class ForegroundReceiverTest {
         } finally {
             rule.mainClock.autoAdvance = true
         }
-        rule.waitUntil(12000) { app.hub.state.value.local != null }
-        assertTrue(app.hub.connection is LanTransport)
+        waitForBoth()
+        assertSame(originalLan, app.hub.connection(Route.LAN))
+        assertSame(originalNearby, app.hub.connection(Route.NEARBY))
+        rule.onNodeWithText("LocalSend").assertIsSelected()
+        rule.onNodeWithContentDescription("選択を解除").performScrollTo().performClick()
         val renamed = "Receiver-$nonce"
         rule.onNodeWithContentDescription("設定").performClick()
         rule.runOnUiThread { app.prefs.update(app.prefs.options.value.copy(alias = renamed)) }
-        rule.waitUntil(12000) { app.hub.state.value.local?.alias == renamed }
+        rule.waitUntil(12000) { app.hub.lanState.value.local?.alias == renamed }
         rule.onNodeWithContentDescription("戻る").performClick()
+        waitForBoth()
+        assertNotSame(originalLan, app.hub.connection(Route.LAN))
+        assertNotSame(originalNearby, app.hub.connection(Route.NEARBY))
         rule.onNodeWithText(renamed).assertIsDisplayed()
-        rule.onNodeWithText("LocalSend").assertIsSelected()
         rule.onNodeWithText("受信待機中").assertIsDisplayed()
     }
 
     @Test fun rejectThenAcceptDuringOtherTasks() {
-        val local = app.hub.state.value.local!!
+        val local = app.hub.lanState.value.local!!
         val alias = "Sender-$nonce"
         val sender = LocalClient(local.copy(alias = alias), androidIdentity())
         val approved = CountDownLatch(1)
@@ -146,7 +197,7 @@ class ForegroundReceiverTest {
         val png = File(dir, "YajuDrop-$nonce.png")
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         fun send() = scope.async {
-            sender.send(app.hub.state.value.local!!, Outgoing(png, Preset.MUR.id, png.name), events)
+            sender.send(app.hub.lanState.value.local!!, Outgoing(png, Preset.MUR.id, png.name), events)
         }
         try {
             val item = marker.byteInputStream().stage(File(dir, "source"), "$nonce.txt", "text/plain")
@@ -158,6 +209,7 @@ class ForegroundReceiverTest {
             cleanup += selected
             rule.runOnUiThread { app.select(listOf(selected.uri)) }
             rule.waitUntil(8000) { app.files.value.preview != null }
+            rule.onNodeWithText("Nearby").performClick()
             rule.onNodeWithText("履歴").performClick()
             val interrupted = send()
             rule.waitUntil(10000) { app.hub.incoming.value?.peer?.alias == alias }
@@ -167,7 +219,7 @@ class ForegroundReceiverTest {
             assertTrue(interrupted.isCancelled)
             assertNull(app.hub.incoming.value)
             rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-            rule.waitUntil(12000) { app.hub.state.value.local != null }
+            waitForBoth()
             val first = send()
             rule.waitUntil(10000) { app.hub.incoming.value?.peer?.alias == alias }
             rule.runOnUiThread { app.accept(stale) }
@@ -178,15 +230,21 @@ class ForegroundReceiverTest {
             rule.waitUntil(5000) { first.isCompleted }
             assertTrue(runCatching { runBlocking { first.await() } }.exceptionOrNull() is Rejected)
             assertNull(app.frame.value)
-            rule.onNodeWithText("変換").performClick()
+            rule.onNodeWithText("転送").performClick()
+            rule.onNodeWithText("Nearby").assertIsSelected()
+            val scanner = app.hub.connection(Route.NEARBY) as NearbyTransport
+            rule.waitUntil(8000) { scanner.scanning }
             val second = send()
             rule.waitUntil(10000) { app.hub.incoming.value?.peer?.alias == alias }
             rule.onNodeWithText(alias).assertIsDisplayed()
             rule.onNodeWithText("受信").performClick()
             assertTrue(approved.await(8, TimeUnit.SECONDS))
-            val active = app.hub.connection!!
+            assertEquals(Route.LAN, app.frame.value?.route)
+            assertEquals(Route.NEARBY, app.prefs.options.value.route)
+            val active = app.hub.connection(Route.LAN)!!
             rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-            assertSame(active, app.hub.connection)
+            assertSame(active, app.hub.connection(Route.LAN))
+            assertNull(app.hub.connection(Route.NEARBY))
             upload.countDown()
             runBlocking { withTimeout(8000) { second.await() } }
             rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
@@ -194,12 +252,13 @@ class ForegroundReceiverTest {
             assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
             val result = app.frame.value!!.saved.single()
             cleanup += result
-            rule.waitUntil(12000) { app.hub.state.value.local != null && app.hub.connection !== active }
+            rule.waitUntil(12000) { app.hub.lanState.value.local != null && app.hub.connection(Route.LAN) !== active }
+            waitForBoth()
             assertEquals(marker, app.contentResolver.openInputStream(result.uri)!!.reader().use { it.readText() })
             rule.onNodeWithText("閉じる").performScrollTo().performClick()
             rule.onNodeWithText(selected.name).performScrollTo().assertIsDisplayed()
             assertEquals(selected.uri, app.files.value.sources.single().uri)
-            assertEquals(local.alias, app.hub.state.value.local?.alias)
+            assertEquals(local.alias, app.hub.lanState.value.local?.alias)
         } finally {
             upload.countDown()
             scope.cancel()
