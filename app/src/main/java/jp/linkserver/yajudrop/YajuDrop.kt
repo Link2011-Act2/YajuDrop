@@ -38,7 +38,7 @@ class YajuDrop : Application() {
     private var running: Job? = null
     private var last: Request? = null
     @Volatile private var committed = false
-    val retryable get() = last?.action != Action.RECEIVE && last != null
+    val retryable get() = last != null
 
     override fun onCreate() {
         super.onCreate()
@@ -119,7 +119,9 @@ class YajuDrop : Application() {
             outgoingCover = req.preset.takeIf { req.action == Action.ENCODE || req.action == Action.SEND })
         hub.stopSearch()
         hub.dismiss()
-        last = if (req.incoming == null) req else null
+        // A radio failure restarts discovery. Keep the user's selected files, but
+        // never re-encode and reconnect to an expired ID or guess by display name.
+        last = req.takeIf { it.incoming == null && it.peer?.route?.needsRediscovery != true }
         if (req.action != Action.RECEIVE) selectionJob?.cancel()
         committed = false
         pending = req

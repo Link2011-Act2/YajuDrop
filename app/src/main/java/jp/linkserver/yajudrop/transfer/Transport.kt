@@ -7,7 +7,12 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 
-enum class Route(val title: String) { LAN("LocalSend"), NEARBY("Nearby"), QUICK_SHARE("Quick Share") }
+enum class Route(val title: String) {
+    LAN("LocalSend"), NEARBY("Nearby"), QUICK_SHARE("Quick Share");
+
+    // A Connections endpoint ID can change when the advertiser restarts.
+    val needsRediscovery get() = this == NEARBY || this == QUICK_SHARE
+}
 
 private val generatedPng = Regex("YajuDrop-[a-f0-9]{8}\\.png")
 fun String.isTransferPngName() = matches(generatedPng)

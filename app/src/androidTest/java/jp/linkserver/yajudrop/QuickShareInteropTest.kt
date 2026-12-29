@@ -514,6 +514,8 @@ class QuickShareInteropTest {
             assertEquals(result.error, phase, result.phase)
             if (phase != Phase.DONE) {
                 assertTrue(result.saved.isEmpty())
+                if (send && expected == "reject") assertEquals("相手が受信を拒否しました", result.error)
+                if (send && expected == "timeout") assertEquals("接続がタイムアウトしました", result.error)
                 if (args.containsKey("dropRadioAt")) {
                     assertEquals("接続が切れました", result.error)
                     rule.waitUntil(25_000) {
@@ -529,6 +531,21 @@ class QuickShareInteropTest {
                     rule.runOnUiThread {
                         assertFalse("Damaged container treated as an ordinary file", samples.encoded)
                         samples.check(sizes.sum(), false)
+                    }
+                }
+                if (send && phase == Phase.FAILED && route != Route.LAN) {
+                    val input = app.files.value.sources
+                    assertEquals(sizes.size, input.size)
+                    assertFalse("A previous endpoint cannot be reused", app.retryable)
+                    if (app.visible) {
+                        rule.onNodeWithText("もう一度送信").assertDoesNotExist()
+                        rule.onNodeWithText("送信先を選び直す").performScrollTo().performClick()
+                        rule.waitUntil(25_000) {
+                            app.frame.value == null && (hub.connection(route) as? RadioTransport)?.scanning == true
+                        }
+                        assertEquals(input, app.files.value.sources)
+                        assertNull(app.confirm.value)
+                        status("rediscovery with original selection")
                     }
                 }
                 status(expected)

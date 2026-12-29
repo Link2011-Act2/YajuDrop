@@ -150,7 +150,9 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
                 }
             }
             Button(app::dismiss, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                Text("閉じる")
+                val reselect = frame.phase == Phase.FAILED && frame.action == Action.SEND &&
+                    frame.route?.needsRediscovery == true
+                Text(if (reselect) "送信先を選び直す" else "閉じる")
             }
         }
         Spacer(Modifier.height(10.dp))

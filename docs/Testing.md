@@ -110,6 +110,8 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
    `-e expect cancel` はYajuDropで転送中にキャンセル、`-e expect disconnect` は
    相手側で切断する。受信ファイルが公開されず、再接続できることを確認する。
    転送中の画面移動、ロックと復帰、通知からの復帰時にも進捗と保存結果を検査する。
+   NearbyやQuick Shareの送信試験では、拒否や切断後に前面で「送信先を選び直す」を押し、
+   同じファイルを選んだまま探索に戻ること、以前の相手に再送されないことも検査する。
    `-e recreatePrompt true` で番号の確認中にActivityを再生成し、同じ確認要求が残ることを検査できる。
    転送中も試す場合は数十MiB以上のデータで `-e recreateAt 15` を追加する。
    15%以上になったところで再生成し、転送の向きと接続、バイト数の連続性を検査する。
