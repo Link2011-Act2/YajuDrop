@@ -35,6 +35,11 @@ class Storage(private val context: Context) {
     fun recover() {
         work.deleteRecursively()
         work.mkdirs()
+        // A process kill can interrupt a provider copy before the APK icon reader's finally.
+        val preview = Regex("icon-[0-9]+[.]apk")
+        context.cacheDir.listFiles()?.forEach { file ->
+            if (preview.matches(file.name) && file.isFile) file.delete()
+        }
         recoverDownloads()
     }
 

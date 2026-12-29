@@ -74,6 +74,8 @@ class YajuDrop : Application() {
                     }
                 }
                 files.value = Selection(sources)
+                // Keep startup cleanup from deleting a new APK preview mid-copy.
+                recovery.join()
                 val preview = withContext(Dispatchers.IO) {
                     Previews(this@YajuDrop) { ensureActive() }.source(sources.first())
                 }

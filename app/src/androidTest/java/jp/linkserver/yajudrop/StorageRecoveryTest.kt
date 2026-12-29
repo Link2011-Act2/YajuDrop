@@ -35,6 +35,7 @@ class StorageRecoveryTest {
     private fun storage(resolver: ContentResolver = media) = Storage(object : ContextWrapper(app) {
         override fun getContentResolver() = resolver
         override fun getNoBackupFilesDir() = dir
+        override fun getCacheDir() = dir
         override fun getSharedPreferences(name: String, mode: Int) = journal
     })
 
@@ -60,6 +61,18 @@ class StorageRecoveryTest {
 
     private fun pending() = journal.getStringSet("uris", emptySet()).orEmpty()
     private fun output() = Output(File(dir, "data").apply { writeText(token) }, "$token.bin", BINARY, false)
+
+    @Test fun restartCleansOnlyInterruptedApkPreviewCopies() {
+        val tmp = File.createTempFile("icon-", ".apk", dir).apply { writeText(token) }
+        val others = listOf("icon-sample.apk", "icon-1.png", "user.apk").map { name ->
+            File(dir, name).apply { writeText(token) }
+        }
+        val folder = File(dir, "icon-1.apk").apply { check(mkdir()) }
+        storage().recover()
+        assertFalse(tmp.exists())
+        others.forEach { assertEquals(token, it.readText()) }
+        assertTrue(folder.isDirectory)
+    }
 
     @Test fun restartDiscardsOnlyUnpublishedFiles() {
         val storage = storage()
