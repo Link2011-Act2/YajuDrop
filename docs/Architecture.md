@@ -42,6 +42,16 @@ Android 15以降の[時間制限](https://developer.android.com/develop/backgrou
 `onTimeout` で応答する。バックグラウンドでの完了・失敗は通知で知らせる。
 OSによるプロセス終了後の自動再送は行わない。
 
+## 受信待機
+
+Activityの再開時に選択中の通信方式と権限を確認し、`NetworkHub` が受信を開始する。
+タブの移動や設定画面の表示、Activityの再生成では接続を維持する。方式・端末名の変更時は
+旧接続を閉じ、以前の接続から遅れて届くイベントを世代番号で区別する。
+利用者が確認した受信要求と現在の要求が一致した場合だけ承認する。受信前のファイル選択は保持する。
+処理中の新規要求は断り、処理後は自動的に次の要求を受け付ける。
+バックグラウンド移行時に承認前の要求を断り、探索と広告を停止する。
+進行中の転送に必要な接続だけを完了まで維持し、LANでは既存のアップロードと中断だけを受け付ける。
+
 ## LocalSend
 
 [プロトコルv2.2](https://github.com/localsend/protocol) と
@@ -49,7 +59,7 @@ OSによるプロセス終了後の自動再送は行わない。
 を参照。UDP 224.0.0.167:53317へ通知し、登録が失敗した場合はUDPで応答する。
 TCPは利用中のローカルIPv4アドレスにバインドし、53317が使用中なら空きポートを通知する。
 マルチキャストロックは探索終了時に解放する。
-[Android 17のLAN権限](https://developer.android.com/develop/connectivity/local-network-permission) を確認してから開始する。
+[Android 17のLAN権限](https://developer.android.com/privacy-and-security/local-network-permission) を確認してから開始する。
 
 | HTTPSパス（共通接頭辞 `/api/localsend/v2/`） | 処理 |
 |---|---|
@@ -70,6 +80,9 @@ PINを求める相手には入力されたPINをHTTPSで送る。履歴には記
 [接続時の認証](https://developers.google.com/nearby/connections/android/manage-connections) と
 [ペイロードの配送順](https://developers.google.com/nearby/connections/android/exchange-data)
 に従い、1接続1転送、サービスID `jp.linkserver.yajudrop.v1`、P2P_POINT_TO_POINTを使う。
+Nearbyを選ぶと受信用の広告を開始し、転送タブでファイルを選んでいる間だけ
+[送信先の探索](https://developers.google.com/nearby/connections/android/discover-devices)を併用する。
+転送を開始すると探索を止め、転送が終わると受信用の広告を再開する。
 両者が番号を照合した後、BYTESで版・UUID・FILE ID（10進文字列）・長さ・表紙IDを送る。
 受信側はBYTES、FILE開始、FILE成功の全件が同一のIDと長さでそろうまで読み出さない。
 受信成功後にURIから作業領域へコピーし、表紙IDも照合してから `ok:<UUID>` を送る。
@@ -79,7 +92,8 @@ Nearbyによる保存先と作業領域の両方に本体が存在する間の�
 ## NFC
 
 [HCE](https://developer.android.com/develop/connectivity/nfc/hce) のカテゴリotherを使用する。
-受信画面が前面にあり、端末がロック解除されているときだけ応答する。
+LocalSendで待機中のアプリが前面にあり、端末がロック解除されているときだけ応答する。
+転送タブでファイルを選択するとReader Modeに切り替わる。この間もLANからの受信要求は扱う。
 送信側はReader ModeのIsoDepで `00 A4 04 00 0A F0 59 41 4A 55 44 52 4F 50 01 00`
 を送る。応答は版1、IPv4の4バイト、TCPポートの2バイト、証明書指紋の32バイト、
 成功ステータス `90 00`。ポートはビッグエンディアン。LAN登録時に同じ指紋を要求する。
