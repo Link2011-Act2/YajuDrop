@@ -127,10 +127,16 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
     }
     val stageShape = RoundedCornerShape(32.dp)
     val colors = MaterialTheme.colorScheme
+    // A provider may withhold all bytes until the transfer succeeds. In that case the
+    // incoming file follows the same flight path without guessing its cover.
+    val flightPreview = cover ?: FilePreview.Generic.takeIf {
+        frame.receiving && transferring && (frame.bytes > 0 || frame.finished)
+    }
     val before = when (frame.phase) {
         Phase.PREPARE -> original
+        Phase.TRANSFER -> flightPreview
         Phase.SAVE, Phase.COMMIT, Phase.DONE -> if (frame.action == Action.ENCODE) cover else original
-        Phase.FAILED, Phase.CANCELLED -> if (frame.interruptedTransfer) cover else original ?: cover
+        Phase.FAILED, Phase.CANCELLED -> if (frame.interruptedTransfer) flightPreview else original ?: cover
         Phase.ENCODE -> original
         else -> cover
     }

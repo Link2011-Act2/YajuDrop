@@ -1,0 +1,230 @@
+package jp.linkserver.yajudrop.transfer.quickshare
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
+import android.os.RemoteException
+import jp.linkserver.yajudrop.transfer.*
+import kotlinx.coroutines.*
+import java.io.File
+import java.util.UUID
+
+/** Main-process adapter. Only descriptors, decisions and counters cross the private binding. */
+internal class QuickShareTransport(
+    private val context: Context,
+    private val alias: String,
+    private val onFound: (Peer) -> Unit,
+    private val onLost: (String) -> Unit,
+    private val onOffer: (Incoming) -> Boolean,
+    private val onWithdraw: (Incoming) -> Unit,
+    private val onSearchFailure: () -> Unit,
+    private val onStop: () -> Unit,
+) : RadioTransport {
+    private val owner = UUID.randomUUID().mostSignificantBits
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ready = CompletableDeferred<Unit>()
+    private var radio: IQuickRadio? = null
+    private var bound = false
+    private var active: Exchange? = null
+    override var scanning = false
+        private set
+
+    private fun call(operation: IQuickRadio.() -> Unit) {
+        val service = radio ?: throw TransferStopped()
+        try {
+            service.operation()
+        } catch (_: RemoteException) {
+            disconnected()
+            throw TransferStopped()
+        }
+    }
+
+    private fun disconnected() {
+        if (!scope.isActive) return
+        val running = ready.isCompleted
+        close()
+        if (running) onStop()
+    }
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            if (!scope.isActive) return
+            radio = IQuickRadio.Stub.asInterface(binder)
+            try {
+                call { open(owner, alias, callback) }
+            } catch (_: TransferStopped) {
+                disconnected()
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) = disconnected()
+        override fun onBindingDied(name: ComponentName) = disconnected()
+        override fun onNullBinding(name: ComponentName) = disconnected()
+    }
+
+    override suspend fun start() {
+        val intent = Intent(context, QuickShareService::class.java)
+        bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        if (!bound) throw TransferStopped()
+        withTimeout(20_000) { ready.await() }
+    }
+
+    override suspend fun discover() {
+        if (scanning) return
+        call { discover(owner, true) }
+        scanning = true
+    }
+
+    override fun stopDiscovery() {
+        if (!scanning) return
+        scanning = false
+        runCatching { call { discover(owner, false) } }
+    }
+
+    override fun stopAdvertising() {
+        stopDiscovery()
+        runCatching { call { stopAdvertising(owner) } }
+    }
+
+    override fun close() {
+        if (!scope.isActive) return
+        scope.cancel()
+        scanning = false
+        active?.finish(TransferStopped())
+        ready.completeExceptionally(TransferStopped())
+        runCatching { radio?.close(owner) }
+        radio = null
+        if (bound) {
+            bound = false
+            context.unbindService(connection)
+        }
+    }
+
+    override suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) =
+        withContext(Dispatchers.Main.immediate) {
+            if (active != null) throw Busy()
+            val exchange = Exchange(UUID.randomUUID().leastSignificantBits, peer)
+            active = exchange
+            exchange.run(events) {
+                val directory = payload.file.parentFile?.name ?: throw TransferStopped()
+                call { send(owner, exchange.id, peer.address, peer.alias, directory, payload.name) }
+            }
+        }
+
+    private inner class Exchange(
+        val id: Long,
+        override val peer: Peer,
+        override val digits: String? = null,
+        override val names: List<String> = emptyList(),
+        val types: List<String> = emptyList(),
+        override val size: Long? = null,
+    ) : Incoming {
+        private val done = CompletableDeferred<Unit>()
+        var events: TransferEvents? = null
+        var confirmation: Job? = null
+        var declined = false
+
+        fun finish(error: Exception?) {
+            if (active !== this) return
+            active = null
+            confirmation?.cancel()
+            if (events == null) onWithdraw(this)
+            when {
+                declined -> done.cancel()
+                error != null -> done.completeExceptionally(error)
+                else -> done.complete(Unit)
+            }
+        }
+
+        suspend fun run(listener: TransferEvents, begin: () -> Unit) {
+            if (active !== this) throw TransferStopped()
+            events = listener
+            try {
+                begin()
+                done.await()
+            } finally {
+                if (active === this) {
+                    // Do not unbind while the radio is still cancelling the FILE and sending
+                    // the terminal frame. A dead service must not block UI cancellation.
+                    withContext(NonCancellable) {
+                        if (runCatching { call { cancel(owner, id) } }.isSuccess) {
+                            withTimeoutOrNull(2_500) { done.join() }
+                        }
+                    }
+                    finish(TransferStopped())
+                }
+            }
+        }
+
+        override fun reject() {
+            scope.launch {
+                if (active !== this@Exchange) return@launch
+                runCatching { call { answer(owner, id, false, "") } }
+                finish(Rejected())
+            }
+        }
+
+        override suspend fun receive(dir: File, events: TransferEvents) = withContext(Dispatchers.Main.immediate) {
+            run(events) { call { answer(owner, id, true, dir.name) } }
+            names.mapIndexed { i, name -> WireFile(dir.quickFile(i), name, types[i]) }
+        }
+    }
+
+    private fun dispatch(block: () -> Unit) { scope.launch { block() } }
+
+    private val callback = object : IQuickEvents.Stub() {
+        override fun started() = dispatch { ready.complete(Unit) }
+        override fun unavailable() = dispatch { disconnected() }
+        override fun found(endpoint: String, alias: String) = dispatch {
+            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint))
+        }
+        override fun lost(endpoint: String) = dispatch { if (scanning) onLost(endpoint) }
+        override fun discoveryFailed() = dispatch {
+            if (scanning) {
+                scanning = false
+                onSearchFailure()
+            }
+        }
+
+        override fun offer(session: Long, endpoint: String, alias: String, digits: String,
+            names: Array<String>, types: Array<String>, size: Long) = dispatch {
+            if (active != null) {
+                runCatching { call { answer(owner, session, false, "") } }
+                return@dispatch
+            }
+            val item = Exchange(session, Peer(Route.QUICK_SHARE, alias, endpoint), digits,
+                names.toList(), types.toList(), size)
+            active = item
+            if (!onOffer(item)) item.reject()
+        }
+
+        override fun confirm(session: Long, digits: String) = dispatch {
+            val exchange = active?.takeIf { it.id == session } ?: return@dispatch
+            val events = exchange.events ?: return@dispatch
+            exchange.confirmation = scope.launch {
+                val allow = events.confirm(exchange.peer.alias, digits)
+                if (active !== exchange) return@launch
+                exchange.declined = !allow
+                runCatching { call { answer(owner, session, allow, "") } }
+            }
+        }
+
+        override fun cover(session: Long, preset: String?) = dispatch {
+            val listener = active?.takeIf { it.id == session }?.events ?: return@dispatch
+            scope.launch(Dispatchers.IO) {
+                if (preset == null) listener.useLocalCover() else listener.preset(preset)
+            }
+        }
+
+        override fun progress(session: Long, bytes: Long, total: Long) = dispatch {
+            active?.takeIf { it.id == session }?.events?.bytes(bytes, total)
+        }
+        override fun completed(session: Long) = dispatch { active?.takeIf { it.id == session }?.finish(null) }
+        override fun failed(session: Long, reason: Int) = dispatch {
+            val cause = QuickFailure.entries.getOrNull(reason) ?: QuickFailure.STOPPED
+            active?.takeIf { it.id == session }?.finish(cause.exception())
+        }
+    }
+}

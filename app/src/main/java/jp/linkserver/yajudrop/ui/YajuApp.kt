@@ -25,6 +25,8 @@ import androidx.lifecycle.compose.*
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailabilityLight
 import jp.linkserver.pyrite.screen.*
 import jp.linkserver.pyrite.theme.*
 import jp.linkserver.yajudrop.*
@@ -40,7 +42,7 @@ enum class Tab(val label: String, val symbol: Symbol) {
 
 private fun permissions(route: Route) = buildList {
     if (Build.VERSION.SDK_INT >= 37) add(ACCESS_LOCAL_NETWORK)
-    if (route == Route.NEARBY) {
+    if (route != Route.LAN) {
         if (Build.VERSION.SDK_INT >= 31) addAll(listOf(BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT, BLUETOOTH_SCAN))
         if (Build.VERSION.SDK_INT >= 33) add(NEARBY_WIFI_DEVICES)
         else addAll(listOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION, READ_EXTERNAL_STORAGE))
@@ -49,11 +51,23 @@ private fun permissions(route: Route) = buildList {
 
 private fun accessMessage(missing: List<String>, sendRoute: Route?): String? {
     if (missing.isEmpty() || sendRoute != null && permissions(sendRoute).none { it in missing }) return null
-    val subject = if (permissions(Route.LAN).any { it in missing }) "送受信" else "Nearby"
+    val subject = sendRoute?.title ?: if (permissions(Route.LAN).any { it in missing }) "送受信" else "Nearby"
     return when {
-        ACCESS_FINE_LOCATION in missing -> "Nearbyには正確な位置情報の許可が必要です"
-        READ_EXTERNAL_STORAGE in missing -> "Nearbyにはファイルへのアクセス許可が必要です"
+        ACCESS_FINE_LOCATION in missing -> "${subject}には正確な位置情報の許可が必要です"
+        READ_EXTERNAL_STORAGE in missing -> "${subject}にはファイルへのアクセス許可が必要です"
         else -> "${subject}には「付近のデバイス」の許可が必要です"
+    }
+}
+
+private fun quickShareIssue(activity: MainActivity): String? {
+    val manager = activity.packageManager
+    if (!manager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH) &&
+        !manager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return "Bluetoothが必要です"
+    return when (GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(activity)) {
+        ConnectionResult.SUCCESS -> null
+        ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED -> "Google Play開発者サービスを更新してください"
+        ConnectionResult.SERVICE_DISABLED -> "Google Play開発者サービスを有効にしてください"
+        else -> "Google Play開発者サービスが必要です"
     }
 }
 
@@ -63,6 +77,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val frame by app.frame.collectAsStateWithLifecycle()
     val lan by app.hub.lanState.collectAsStateWithLifecycle()
     val nearby by app.hub.nearbyState.collectAsStateWithLifecycle()
+    val quick by app.hub.quickState.collectAsStateWithLifecycle()
     val incoming by app.hub.incoming.collectAsStateWithLifecycle()
     val auth by app.confirm.collectAsStateWithLifecycle()
     val pin by app.pin.collectAsStateWithLifecycle()
@@ -89,14 +104,21 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         }
     }
     val asked = remember(activity) { activity.getPreferences(0) }
-    val requirements = remember { Route.entries.associateWith(::permissions) }
+    val requirements = remember(options.quickShare) { options.routes.associateWith(::permissions) }
+    var issue by remember { mutableStateOf<String?>(null) }
+    fun openPermissions() {
+        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            "package:${activity.packageName}".toUri()))
+    }
     fun syncReceivers(refresh: Route? = null) {
         if (!app.visible || app.active) return
         missing = requirements.values.flatten().distinct().filter {
             activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         blocked = missing.any { !activity.shouldShowRequestPermissionRationale(it) }
-        val allowed = requirements.filterValues { required -> required.none { it in missing } }.keys
+        val allowed = requirements.filter { (route, required) ->
+            required.none { it in missing } && (route != Route.QUICK_SHARE || issue == null)
+        }.keys
         app.hub.listen(allowed, searchRoute, refresh)
     }
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { syncReceivers() }
@@ -108,7 +130,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         permission.launch(request.toTypedArray())
     }
     val notify = rememberLauncherForActivityResult(RequestPermission()) {}
-    LifecycleResumeEffect(searchRoute, options.alias, idle) {
+    LifecycleResumeEffect(searchRoute, options.alias to options.quickShare, idle to page) {
+        if (options.quickShare || page == Page.SETTINGS) issue = quickShareIssue(activity)
         if (idle) {
             syncReceivers()
             if (missing.any { !asked.getBoolean("asked.$it", false) }) requestAccess()
@@ -166,7 +189,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 if (from.ordinal < to.ordinal) PyriteNavigationDirection.Forward else PyriteNavigationDirection.Backward
             }, backTarget = parent, isRoot = parent == null, onBack = back, recordingEnabled = !reduced) { screen ->
                 when (screen) {
-                    Page.HOME -> Home(app, options, tab, selection, lan, nearby, extract,
+                    Page.HOME -> Home(app, options, tab, selection, lan, nearby,
+                        if (issue == null) quick else Discovery(Route.QUICK_SHARE, warning = issue), extract,
                         accessMessage(missing, searchRoute), blocked,
                         canRead && !tapError, reduced, openSettings = { page = Page.SETTINGS },
                         onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
@@ -175,11 +199,10 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                             else picker.launch(arrayOf("*/*"))
                         }, convertFiles = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
                         search = { syncReceivers(searchRoute) }, requestAccess = ::requestAccess,
-                        changeRoute = { app.prefs.update(options.copy(route = it)) }, openPermissions = {
-                            activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                "package:${activity.packageName}".toUri()))
-                        })
-                    Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back) { page = it }
+                        changeRoute = { app.prefs.update(options.copy(route = it)) }, openPermissions = ::openPermissions)
+                    Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back, issue,
+                        accessMessage(missing, Route.QUICK_SHARE), blocked,
+                        { if (blocked) openPermissions() else requestAccess() }) { page = it }
                     Page.PRESETS -> PresetScreen(options, app.prefs::update, back)
                     Page.ABOUT -> About(back)
                 }
@@ -187,7 +210,11 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         }
         incoming?.let { offer ->
             Approval(offer.peer.alias, offer.digits, offer.names, offer.size,
-                if (offer.peer.route == Route.LAN) offer.peer.address else null,
+                when (offer.peer.route) {
+                    Route.LAN -> offer.peer.address
+                    Route.NEARBY -> null
+                    Route.QUICK_SHARE -> "Quick Share"
+                },
                 { app.accept(offer) }, { app.hub.dismiss(offer) })
         }
         auth?.let { confirmation ->

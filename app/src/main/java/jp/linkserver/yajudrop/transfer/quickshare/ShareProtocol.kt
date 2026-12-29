@@ -79,6 +79,14 @@ internal object ShareProtocol {
     fun response(status: Int): ByteArray = frame(2, proto { writeEnum(1, status) })
     fun cancel(): ByteArray = frame(6)
 
+    // Android can announce the sender's decision before the introduction. This is not
+    // permission to receive a FILE. Still require a valid introduction and local consent.
+    suspend fun readIntroduction(read: suspend () -> ShareFrame): ShareFrame.Introduction {
+        val first = read()
+        val offer = if (first == ShareFrame.Response(ACCEPT)) read() else first
+        return offer as? ShareFrame.Introduction ?: throw UnsupportedShare()
+    }
+
     // Android Quick Share sends a start_transfer update after acceptance as well.
     // For this frame the field number is 7, not type + 1 (CANCEL has no body).
     fun startTransfer(): ByteArray = frame(7, proto {

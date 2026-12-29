@@ -20,11 +20,12 @@ class NearbyTransport(
     private val found: (Peer) -> Unit,
     private val lost: (String) -> Unit,
     private val offer: (Incoming) -> Boolean,
-) : Transport {
+    private val shareRadio: Boolean = false,
+) : RadioTransport {
     private val client = Nearby.getConnectionsClient(context)
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val active = AtomicReference<Link?>()
-    @Volatile var scanning = false
+    @Volatile override var scanning = false
         private set
 
     private val discovery = object : EndpointDiscoveryCallback() {
@@ -34,13 +35,13 @@ class NearbyTransport(
         override fun onEndpointLost(id: String) = lost(id)
     }
 
-    suspend fun start() {
+    override suspend fun start() {
         client.startAdvertising(alias, SERVICE, lifecycle, AdvertisingOptions.Builder()
-            .setStrategy(strategy).build()).await()
+            .setStrategy(strategy).setLowPower(shareRadio).build()).await()
     }
 
     // Advertising remains active while a sender is browsing destinations.
-    suspend fun discover() {
+    override suspend fun discover() {
         if (scanning) return
         scanning = true
         try {
@@ -54,7 +55,7 @@ class NearbyTransport(
         }
     }
 
-    fun stopDiscovery() {
+    override fun stopDiscovery() {
         if (!scanning) return
         scanning = false
         client.stopDiscovery()

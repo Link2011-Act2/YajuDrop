@@ -3,6 +3,7 @@ package jp.linkserver.yajudrop.transfer.quickshare
 import jp.linkserver.yajudrop.container.MAX_CONTENT
 import jp.linkserver.yajudrop.container.MAX_FILES
 import jp.linkserver.yajudrop.transfer.PeerChanged
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -57,6 +58,21 @@ class ShareProtocolTest {
         assertEquals(5L, files.size)
         assertEquals(listOf(1L, 2L), files.files.map { it.payloadId })
         assertEquals("application/octet-stream", files.files[0].mime)
+    }
+
+    @Test fun senderDecisionMayPrecedeAnOfferButNeverSubstitutesForIt() {
+        val intro = ShareFrame.Introduction(listOf(ShareFile(7, "文書", 50, "application/octet-stream")))
+        val accept = ShareFrame.Response(ShareProtocol.ACCEPT)
+        fun offer(vararg frames: ShareFrame) = runBlocking {
+            val sequence = frames.iterator()
+            ShareProtocol.readIntroduction { sequence.next() }
+        }
+        assertSame(intro, offer(intro, accept))
+        assertSame(intro, offer(accept, intro))
+        assertThrows(UnsupportedShare::class.java) { offer(accept, accept, intro) }
+        assertThrows(UnsupportedShare::class.java) { offer(ShareFrame.Response(ShareProtocol.REJECT), intro) }
+        assertThrows(UnsupportedShare::class.java) { offer(accept, ShareFrame.Cancel) }
+        assertThrows(UnsupportedShare::class.java) { offer(ShareFrame.Key, intro) }
     }
 
     @Test fun invalidAndUnsupportedFramesCannotSignalAcceptance() {

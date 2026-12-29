@@ -4,7 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 
-enum class Route(val title: String) { LAN("LocalSend"), NEARBY("Nearby") }
+enum class Route(val title: String) { LAN("LocalSend"), NEARBY("Nearby"), QUICK_SHARE("Quick Share") }
 
 private val generatedPng = Regex("YajuDrop-[a-f0-9]{8}\\.png")
 fun String.isTransferPngName() = matches(generatedPng)
@@ -34,6 +34,7 @@ class NoSpace : IOException()
 interface TransferEvents {
     fun bytes(done: Long, total: Long)
     fun preset(id: String)
+    fun useLocalCover() {}
     fun items(first: String, count: Int) {}
     suspend fun confirm(alias: String, digits: String): Boolean
     suspend fun pin(alias: String, incorrect: Boolean): String = throw PinRequired()
@@ -52,6 +53,13 @@ interface Transport : AutoCloseable {
     /** Stop discovery and announcements without disconnecting a transfer in progress. */
     fun stopAdvertising()
     suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents)
+}
+
+interface RadioTransport : Transport {
+    val scanning: Boolean
+    suspend fun start()
+    suspend fun discover()
+    fun stopDiscovery()
 }
 
 fun String.displayName(): String = filterNot {

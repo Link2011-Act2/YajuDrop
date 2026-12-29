@@ -1,0 +1,353 @@
+package jp.linkserver.yajudrop.transfer.quickshare
+
+import android.content.Context
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.system.Os
+import com.google.android.gms.nearby.connection.*
+import jp.linkserver.yajudrop.container.OpenYjtp
+import jp.linkserver.yajudrop.container.pump
+import jp.linkserver.yajudrop.transfer.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.tasks.await
+import java.io.File
+import java.net.SocketTimeoutException
+
+/** One encrypted connection, one explicit PIN decision, one file offer. Confined to Main. */
+internal class ShareSession(
+    private val context: Context,
+    private val client: ConnectionsClient,
+    val token: Long,
+    val endpoint: String,
+    val alias: String,
+    private val workspace: File,
+    private val events: IQuickEvents,
+) {
+    val invited = CompletableDeferred<String>()
+    val connected = CompletableDeferred<Unit>()
+    val decision = CompletableDeferred<String?>()
+    private val control = Channel<ShareFrame>(8)
+    private val delivered = CompletableDeferred<Unit>()
+    private val ended = CompletableDeferred<Unit>()
+    private var failure: Exception? = null
+    private var operation: Job? = null
+    private var cancelRequested = false
+    private var ledger: FileLedger? = null
+    private var outgoing: Payload? = null
+    private val incoming = mutableMapOf<Long, Payload>()
+    private var firstId: Long? = null
+    private val headerUri = CompletableDeferred<Uri>()
+    private var lastActivity = 0L
+    private var lastReport = 0L
+    private var closed = false
+    private var terminal: Long? = null
+    private val flushed = CompletableDeferred<Unit>()
+
+    /** Cancel the actual operation as well as any waits, including a scoped-storage copy. */
+    suspend fun execute(block: suspend ShareSession.() -> Unit) {
+        try {
+            coroutineScope {
+                operation = coroutineContext.job
+                block()
+            }
+            failure?.let { throw it }
+        } catch (e: Exception) {
+            // Only the child scope was cancelled. Give a locally requested CANCEL a bounded
+            // opportunity to reach the other screen before dismantling the encrypted link.
+            if (cancelRequested && connected.isCompleted && !ended.isCompleted && terminal == null) {
+                runCatching { terminal(ShareProtocol.cancel()) }
+            }
+            throw failure ?: e
+        } finally {
+            operation = null
+        }
+    }
+
+    suspend fun send(directory: String, name: String) {
+        val pin = withTimeout(60_000) { invited.await() }
+        pair()
+        require(name.isTransferPngName())
+        val file = withContext(Dispatchers.IO) {
+            File(workspace.quickDirectory(directory), "encoded.png").also { require(it.isFile) }
+        }
+        val payload = Payload.fromFile(file)
+        outgoing = payload
+        val meta = ShareFile(payload.id, name, file.length(), "image/png")
+        // The receiver needs the generated PNG's descriptor to display the same PIN.
+        // No file, thumbnail or original filename is sent until BOTH people consent.
+        write(ShareProtocol.introduction(meta))
+        events.confirm(token, pin)
+        withTimeout(60_000) {
+            coroutineScope {
+                val response = async {
+                    val reply = read() as? ShareFrame.Response ?: throw TransferStopped()
+                    when (reply.status) {
+                        ShareProtocol.ACCEPT -> Unit
+                        ShareProtocol.REJECT -> throw Rejected()
+                        ShareProtocol.NO_SPACE -> throw NoSpace()
+                        ShareProtocol.TIMEOUT -> throw SocketTimeoutException()
+                        ShareProtocol.UNSUPPORTED -> throw UnsupportedShare()
+                        else -> throw TransferStopped()
+                    }
+                }
+                if (decision.await() == null) {
+                    terminal(ShareProtocol.cancel())
+                    throw Rejected()
+                }
+                write(ShareProtocol.response(ShareProtocol.ACCEPT))
+                response.await()
+            }
+        }
+        failure?.let { throw it }
+        val files = FileLedger(ShareFrame.Introduction(listOf(meta)))
+        files.file(payload.id)
+        ledger = files
+        events.progress(token, 0, files.total)
+        write(ShareProtocol.startTransfer())
+        withTimeout(15_000) { client.sendPayload(endpoint, payload).await() }
+        watch()
+        // Allow the remote device to close first, so its final packet is not lost.
+        withTimeoutOrNull(5_000) { ended.await() }
+    }
+
+    suspend fun receive(pin: String) {
+        pair()
+        val intro = try {
+            withTimeout(15_000) { ShareProtocol.readIntroduction(::read) }
+        } catch (e: UnsupportedShare) {
+            terminal(ShareProtocol.response(ShareProtocol.UNSUPPORTED))
+            throw e
+        }
+        suspend fun free() = withContext(Dispatchers.IO) {
+            workspace.usableSpace >= 2 * intro.size + 16L * 1024 * 1024
+        }
+        if (!free()) {
+            terminal(ShareProtocol.response(ShareProtocol.NO_SPACE))
+            throw NoSpace()
+        }
+        events.offer(token, endpoint, alias, pin, intro.files.map { it.name }.toTypedArray(),
+            intro.files.map { it.mime }.toTypedArray(), intro.size)
+        val directory = try {
+            withTimeout(60_000) { decision.await() }
+        } catch (e: TimeoutCancellationException) {
+            terminal(ShareProtocol.response(ShareProtocol.TIMEOUT))
+            throw e
+        }
+        if (directory == null) {
+            terminal(ShareProtocol.response(ShareProtocol.REJECT))
+            throw Rejected()
+        }
+        if (!free()) {
+            terminal(ShareProtocol.response(ShareProtocol.NO_SPACE))
+            throw NoSpace()
+        }
+        val dir = withContext(Dispatchers.IO) { workspace.quickDirectory(directory) }
+        firstId = intro.files.first().payloadId
+        ledger = FileLedger(intro)
+        events.progress(token, 0, intro.size)
+        coroutineScope {
+            val preview = launch(Dispatchers.IO) { probe(headerUri.await()) }
+            try {
+                write(ShareProtocol.response(ShareProtocol.ACCEPT))
+                watch()
+            } finally {
+                preview.cancel()
+            }
+        }
+        val files = intro.files.map { incoming.getValue(it.payloadId) }
+        withContext(Dispatchers.IO) {
+            intro.files.forEachIndexed { index, meta ->
+                ensureActive()
+                val source = files[index].asFile() ?: throw TransferStopped()
+                val input = source.asUri()?.let(context.contentResolver::openInputStream)
+                    ?: ParcelFileDescriptor.AutoCloseInputStream(source.asParcelFileDescriptor())
+                val size = input.use { stream ->
+                    dir.quickFile(index).outputStream().use { output ->
+                        stream.pump(meta.size) { buffer, n, _ -> ensureActive(); output.write(buffer, 0, n) }
+                    }
+                }
+                if (size != meta.size) throw TransferStopped()
+            }
+        }
+        failure?.let { throw it }
+    }
+
+    // This is an optional hint only. Android may keep a FILE private until SUCCESS.
+    // Read at most the signature, IHDR and first record from a separate read-only handle.
+    // Never decode an image, publish content or advance the transport's file offset here.
+    private suspend fun probe(uri: Uri) {
+        val prefix = ByteArray(256)
+        val preset = try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
+                if (fd.statSize < prefix.size) return
+                if (Os.pread(fd.fileDescriptor, prefix, 0, prefix.size, 0L) != prefix.size) return
+            } ?: return
+            if (OpenYjtp.marked(prefix)) OpenYjtp.peek(prefix.inputStream()).preset
+            else if (prefix.any { it != 0.toByte() }) null else return
+        } catch (_: Exception) {
+            return // No early access or invalid header. Full validation follows SUCCESS.
+        }
+        withContext(Dispatchers.Main.immediate) {
+            if (!closed && failure == null) events.cover(token, preset)
+        }
+    }
+
+    private suspend fun pair() {
+        withTimeout(15_000) {
+            // Accept only the encrypted control channel. The application-level file offer
+            // is a separate decision. Unexpected FILE or STREAM payloads are cancelled.
+            client.acceptConnection(endpoint, callback).await()
+            connected.await()
+            write(ShareProtocol.key())
+            if (read() != ShareFrame.Key) throw PeerChanged()
+            write(ShareProtocol.unpaired())
+            if (read() != ShareFrame.Unpaired) throw PeerChanged()
+        }
+    }
+
+    private suspend fun write(bytes: ByteArray) {
+        failure?.let { throw it }
+        withTimeout(15_000) { client.sendPayload(endpoint, Payload.fromBytes(bytes)).await() }
+    }
+
+    private suspend fun terminal(bytes: ByteArray) {
+        if (closed || ended.isCompleted || terminal != null) return
+        val payload = Payload.fromBytes(bytes)
+        terminal = payload.id
+        withTimeoutOrNull(2_000) {
+            client.sendPayload(endpoint, payload).await()
+            flushed.await()
+            delay(200)
+        }
+    }
+
+    private suspend fun read(): ShareFrame {
+        failure?.let { throw it }
+        return control.receive()
+    }
+
+    private suspend fun watch() {
+        lastActivity = SystemClock.elapsedRealtime()
+        while (!delivered.isCompleted) {
+            withTimeoutOrNull(1500) { delivered.join() }
+            if (SystemClock.elapsedRealtime() - lastActivity > 90_000) throw SocketTimeoutException()
+        }
+        delivered.await()
+    }
+
+    private fun report() {
+        val files = ledger ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastReport >= 55 || files.complete) {
+            events.progress(token, files.transferred, files.total)
+            lastReport = now
+        }
+        if (files.complete) delivered.complete(Unit)
+    }
+
+    private val callback = object : PayloadCallback() {
+        override fun onPayloadReceived(id: String, payload: Payload) {
+            if (closed || failure != null || id != endpoint) {
+                discard(payload)
+                return
+            }
+            try {
+                when (payload.type) {
+                    Payload.Type.BYTES -> {
+                        val bytes = payload.asBytes() ?: throw TransferStopped()
+                        when (val frame = ShareProtocol.decode(bytes)) {
+                            ShareFrame.Cancel -> abort(TransferStopped())
+                            ShareFrame.Other -> Unit
+                            else -> if (!control.trySend(frame).isSuccess) throw TransferStopped()
+                        }
+                    }
+                    Payload.Type.FILE -> {
+                        val files = ledger ?: throw TransferStopped()
+                        if (outgoing != null) throw TransferStopped()
+                        files.file(payload.id)
+                        incoming[payload.id] = payload
+                        report()
+                    }
+                    else -> throw TransferStopped()
+                }
+            } catch (e: Exception) {
+                if (incoming[payload.id] !== payload) discard(payload)
+                abort(e)
+            }
+        }
+
+        override fun onPayloadTransferUpdate(id: String, update: PayloadTransferUpdate) {
+            if (closed || id != endpoint) return
+            val pid = update.payloadId
+            val ok = update.status == PayloadTransferUpdate.Status.SUCCESS
+            if (pid == terminal && ok) flushed.complete(Unit)
+            if (update.status == PayloadTransferUpdate.Status.FAILURE ||
+                update.status == PayloadTransferUpdate.Status.CANCELED) {
+                abort(TransferStopped())
+                return
+            }
+            val files = ledger ?: return
+            if (pid !in files) return
+            try {
+                val before = files.transferred
+                files.update(pid, update.bytesTransferred, update.totalBytes, ok)
+                if (before < files.transferred || ok) lastActivity = SystemClock.elapsedRealtime()
+                if (pid == firstId && !headerUri.isCompleted && update.bytesTransferred >= 4096 && !ok) {
+                    incoming[pid]?.asFile()?.asUri()?.let { headerUri.complete(it) }
+                }
+                report()
+            } catch (e: Exception) {
+                abort(e)
+            }
+        }
+    }
+
+    fun disconnected() {
+        ended.complete(Unit)
+        if (terminal == null && ledger?.complete != true) abort(TransferStopped())
+    }
+
+    fun abort(error: Exception, cancel: Boolean = false) {
+        if (failure != null || closed) return
+        cancelRequested = cancel
+        failure = error
+        operation?.cancel()
+    }
+
+    private fun discard(payload: Payload) {
+        if (payload.type != Payload.Type.BYTES) client.cancelPayload(payload.id)
+        dispose(payload)
+    }
+
+    private fun dispose(payload: Payload) {
+        val uri = if (payload.type == Payload.Type.FILE) payload.asFile()?.asUri() else null
+        runCatching { payload.close() }
+        if (uri != null) {
+            val resolver = context.applicationContext.contentResolver
+            cleanup.launch { runCatching { resolver.delete(uri, null, null) } }
+        }
+    }
+
+    fun release() {
+        if (closed) return
+        closed = true
+        control.close()
+        outgoing?.let {
+            if (ledger?.complete != true) client.cancelPayload(it.id)
+            runCatching { it.close() }
+        }
+        incoming.values.forEach { file ->
+            if (ledger?.complete != true) client.cancelPayload(file.id)
+            dispose(file)
+        }
+        if (!ended.isCompleted) client.disconnectFromEndpoint(endpoint)
+    }
+
+    private companion object {
+        // The provider can block on disk. Drain releases even if the binding has already
+        // closed, without keeping any radio, Service or Activity alive for this work.
+        val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    }
+}

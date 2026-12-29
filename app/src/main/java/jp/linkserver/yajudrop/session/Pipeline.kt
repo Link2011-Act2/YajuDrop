@@ -48,6 +48,8 @@ internal class Pipeline(
         frame.update { if (job.isActive && it?.phase in listOf(Phase.TRANSFER, Phase.CONNECT)) it?.copy(cover = cover) else it }
     }
 
+    override fun useLocalCover() = preset(request.preset.id)
+
     override suspend fun confirm(alias: String, digits: String) = confirmation(alias, digits)
     override suspend fun pin(alias: String, incorrect: Boolean) = requestPin(alias, incorrect)
 

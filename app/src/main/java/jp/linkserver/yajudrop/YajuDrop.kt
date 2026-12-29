@@ -8,6 +8,7 @@ import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.*
+import jp.linkserver.yajudrop.transfer.quickshare.UnsupportedShare
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.io.*
@@ -41,6 +42,8 @@ class YajuDrop : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Only the application process owns journal recovery and the transfer workspace.
+        if (getProcessName() != packageName) return
         val previous = Action.entries.firstOrNull { it.name == journal.getString("active", null) }
         if (previous != null) {
             frame.value = Frame(previous, Phase.FAILED, "", error = when (previous) {
@@ -127,6 +130,7 @@ class YajuDrop : Application() {
     fun runPending(finish: () -> Unit) {
         val request = pending ?: return
         pending = null
+        hub.protectTransfer(request.peer?.route)
         val task = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 recovery.join()
@@ -192,6 +196,7 @@ class YajuDrop : Application() {
         e is InvalidContainer && phase == Phase.TRANSFER -> "受信したデータが壊れています"
         e is InvalidContainer -> "このPNGからファイルを復元できません"
         e is Rejected -> "相手が受信を拒否しました"
+        e is UnsupportedShare -> "この種類の共有には対応していません"
         e is Busy -> "相手がほかのファイルを転送中です"
         e is TransferStopped -> "接続が切れました"
         e is PinRequired -> "相手のLocalSendでPINの設定を確認してください"

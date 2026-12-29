@@ -1,0 +1,16 @@
+package jp.linkserver.yajudrop.transfer.quickshare;
+
+oneway interface IQuickEvents {
+    void started();
+    void unavailable();
+    void found(String endpoint, String alias);
+    void lost(String endpoint);
+    void discoveryFailed();
+    void offer(long session, String endpoint, String alias, String digits,
+               in String[] names, in String[] types, long size);
+    void confirm(long session, String digits);
+    void cover(long session, @nullable String preset);
+    void progress(long session, long bytes, long total);
+    void completed(long session);
+    void failed(long session, int reason);
+}

@@ -1,0 +1,13 @@
+package jp.linkserver.yajudrop.transfer.quickshare;
+import jp.linkserver.yajudrop.transfer.quickshare.IQuickEvents;
+
+// Each owner is a single binding. Queued operations from an old binding must have no effect.
+oneway interface IQuickRadio {
+    void open(long owner, String alias, IQuickEvents callback);
+    void discover(long owner, boolean enabled);
+    void stopAdvertising(long owner);
+    void send(long owner, long session, String endpoint, String alias, String directory, String name);
+    void answer(long owner, long session, boolean allow, String directory);
+    void cancel(long owner, long session);
+    void close(long owner);
+}

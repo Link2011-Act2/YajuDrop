@@ -35,13 +35,17 @@ import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
 @Composable
-fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: Discovery, nearby: Discovery,
+fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: Discovery, nearby: Discovery, quick: Discovery,
     extract: Boolean, accessMessage: String?, blocked: Boolean, tap: Boolean, reduced: Boolean,
     openSettings: () -> Unit, onTab: (Tab) -> Unit, onExtract: (Boolean) -> Unit,
     pick: () -> Unit, convertFiles: () -> Unit, search: () -> Unit, requestAccess: () -> Unit, changeRoute: (Route) -> Unit,
     openPermissions: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val discovery = if (options.route == Route.LAN) lan else nearby
+    val discovery = when (options.route) {
+        Route.LAN -> lan
+        Route.NEARBY -> nearby
+        Route.QUICK_SHARE -> quick
+    }
     val state = rememberSaveableStateHolder()
     PyriteScreenScaffold(if (tab == Tab.SEND) "YajuDrop" else tab.label, actions = {
         IconButton(openSettings) { Icon(Icons.Default.Settings, "設定") }
@@ -65,8 +69,9 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                     onExtract(it == 1)
                                 }
                             } else if (!empty) {
-                                PairButtons(Route.entries.map { it.title }, options.route.ordinal, reduced, network = true) {
-                                    changeRoute(Route.entries[it])
+                                val routes = options.routes
+                                PairButtons(routes.map { it.title }, routes.indexOf(options.route), reduced, network = true) {
+                                    changeRoute(routes[it])
                                 }
                             }
                             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -75,7 +80,8 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(if (empty) 28.dp else 16.dp,
                                         if (empty) Alignment.CenterVertically else Alignment.Top)) {
-                                    if (!convert && empty) DeviceName(options.alias, lan, nearby, search)
+                                    if (!convert && empty) DeviceName(options.alias,
+                                        listOfNotNull(lan, nearby, quick.takeIf { options.quickShare }), search)
                                     if (!convert && accessMessage != null) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Hint(accessMessage)
@@ -135,31 +141,44 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
 internal fun PairButtons(labels: List<String>, selected: Int, reduced: Boolean, network: Boolean = false,
     onSelect: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val position by animateFloatAsState(selected.toFloat(),
-        animationSpec = if (reduced) snap() else MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "mode")
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val icons = network && maxWidth.value >= 308 * LocalDensity.current.fontScale
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val scale = LocalDensity.current.fontScale
+        val triple = labels.size == 3
+        val icons = network && !triple && maxWidth.value >= 308 * scale
+        val stacked = triple && maxWidth.value < 306 * scale
+        FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = if (stacked) 1 else labels.size) {
             labels.forEachIndexed { i, label ->
                 val checked = i == selected
-                val growth = if (i == 0) 1f - position else position
+                val growth by animateFloatAsState(if (checked) 1f else 0f,
+                    animationSpec = if (reduced) snap() else MaterialTheme.motionScheme.defaultSpatialSpec(),
+                    label = "mode")
                 val fraction = growth.coerceIn(0f, 1f)
                 val inside = (12 + 38 * fraction).roundToInt()
-                val shape = if (i == 0) RoundedCornerShape(50, inside, inside, 50)
-                    else RoundedCornerShape(inside, 50, 50, inside)
+                val shape = when {
+                    stacked -> RoundedCornerShape(inside)
+                    i == 0 -> RoundedCornerShape(50, inside, inside, 50)
+                    i == labels.lastIndex -> RoundedCornerShape(inside, 50, 50, inside)
+                    else -> RoundedCornerShape(inside)
+                }
                 Surface(selected = checked, onClick = { if (!checked) onSelect(i) },
                     modifier = Modifier.weight(1f + .22f * growth).semantics { role = Role.RadioButton },
                     shape = shape, color = lerp(colors.surfaceContainerHigh, colors.secondaryContainer, fraction),
                     contentColor = lerp(colors.onSurfaceVariant, colors.onSecondaryContainer, fraction)) {
-                    Row(Modifier.heightIn(min = 50.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+                    Row(Modifier.heightIn(min = if (triple) 56.dp else 50.dp)
+                        .padding(horizontal = if (triple) 4.dp else 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         if (icons) {
                             Glyph(if (i == 0) Symbol.WIFI else Symbol.NEARBY, Modifier.size(21.dp))
                             Spacer(Modifier.width(7.dp))
                         }
-                        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center)
+                            if (label == Route.QUICK_SHARE.title) {
+                                Text("実験的", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
                 }
             }
@@ -168,13 +187,13 @@ internal fun PairButtons(labels: List<String>, selected: Int, reduced: Boolean, 
 }
 
 @Composable
-private fun DeviceName(alias: String, lan: Discovery, nearby: Discovery, retry: () -> Unit) {
+private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val states = listOf(lan, nearby)
     val ready = states.filter { it.ready }
     val status = when {
         ready.size == states.size -> "受信待機中"
-        ready.isNotEmpty() -> "${ready.first().route.title}で受信待機中"
+        ready.size == 1 -> "${ready.first().route.title}で受信待機中"
+        ready.isNotEmpty() -> "${ready.size}方式で受信待機中"
         states.any { it.starting } -> "準備中"
         states.any { it.warning != null } -> "受信できません"
         else -> null
@@ -331,16 +350,19 @@ private fun Destinations(app: YajuDrop, state: Discovery, tap: Boolean, search: 
         }
         if (state.starting) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
         else if (state.ready && state.peers.isEmpty() && state.warning == null) {
-            Hint(if (state.route == Route.LAN) "同じWi-Fiで相手のアプリを開いてください"
-                else "相手の端末でYajuDropを開いてください")
+            Hint(when (state.route) {
+                Route.LAN -> "同じWi-Fiで相手のアプリを開いてください"
+                Route.NEARBY -> "相手の端末でYajuDropを開いてください"
+                Route.QUICK_SHARE -> "相手の端末でQuick Shareの受信画面を開いてください"
+            })
         }
         if (tap) Hint("端末をかざしても送信できます")
         state.peers.forEach { peer ->
             ListItem(content = { Text(peer.alias) }, leadingContent = { Glyph(Symbol.PHONE) },
-                supportingContent = { Text(if (peer.route == Route.LAN) "${peer.address} ・ ${peer.fingerprint.take(12)}" else "Nearby") },
+                supportingContent = { Text(if (peer.route == Route.LAN) "${peer.address} ・ ${peer.fingerprint.take(12)}" else peer.route.title) },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 modifier = Modifier.clip(MaterialTheme.shapes.medium).clickable {
-                    if (peer.route == Route.NEARBY) app.begin(Action.SEND, peer) else target = peer
+                    if (peer.route == Route.LAN) target = peer else app.begin(Action.SEND, peer)
                 })
         }
         if (state.local != null) TextButton({ manual = true }) { Text("IPアドレスで接続") }

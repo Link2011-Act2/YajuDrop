@@ -33,6 +33,8 @@
         android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false">
         <service android:name=".TransferService" android:exported="false"
             android:foregroundServiceType="dataSync|connectedDevice" />
+        <service android:name=".transfer.quickshare.QuickShareService"
+            android:exported="false" android:process=":quickshare" />
         <service android:name=".transfer.tap.TapService" android:exported="true"
             android:permission="android.permission.BIND_NFC_SERVICE">
             <intent-filter>

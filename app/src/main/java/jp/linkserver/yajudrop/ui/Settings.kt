@@ -28,7 +28,8 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> Unit, go: (Page) -> Unit) {
+fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> Unit,
+    quickIssue: String?, accessMessage: String?, blocked: Boolean, requestAccess: () -> Unit, go: (Page) -> Unit) {
     var editing by rememberSaveable { mutableStateOf(false) }
     SettingsScreen("設定", navigationIcon = { PyriteBackButton(back, "戻る") }) {
         SettingsGroup(title = "転送") {
@@ -43,6 +44,21 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             }
             item("dir") { SettingsInfoItem("受信ファイルの保存先", summary = "Download/YajuDrop/Received") }
             item("history") { SettingsSwitchItem("履歴を残す", options.history, { update(options.copy(history = it)) }) }
+        }
+        SettingsGroup(title = "実験的な機能") {
+            item("quick") {
+                SettingsSwitchItem("Quick Share互換", options.quickShare, { update(options.copy(quickShare = it)) },
+                    summary = quickIssue ?: "Quick Share互換モードを有効にします",
+                    enabled = options.quickShare || quickIssue == null)
+            }
+            if (quickIssue == null && options.quickShare) {
+                if (accessMessage != null) item("permission") {
+                    SettingsActionItem(if (blocked) "設定を開く" else "アクセスを許可", requestAccess,
+                        summary = accessMessage)
+                } else item("visibility") {
+                    SettingsInfoItem("アプリを開いている間は、付近の人に端末名が表示されます。転送時はWi-Fiが一時的に切り替わることがあります。")
+                }
+            }
         }
         SettingsGroup(title = "外観") {
             item("theme") {
