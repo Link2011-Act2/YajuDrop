@@ -48,6 +48,7 @@ dependencies {
     implementation(libs.material)
     implementation(libs.icons)
     implementation(libs.nearby)
+    implementation(libs.protobuf.lite)
     implementation(libs.coroutines.android)
     implementation(libs.coroutines.play)
     implementation(libs.okhttp)

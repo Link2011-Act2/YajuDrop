@@ -24,6 +24,7 @@ animation = { module = "androidx.compose.animation:animation", version.ref = "co
 material = { module = "androidx.compose.material3:material3", version.ref = "material" }
 icons = { module = "androidx.compose.material:material-icons-core", version = "1.7.8" }
 nearby = { module = "com.google.android.gms:play-services-nearby", version = "19.3.0" }
+protobuf-lite = { module = "com.google.protobuf:protobuf-javalite", version = "4.37.1" }
 desugar = { module = "com.android.tools:desugar_jdk_libs", version = "2.1.5" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 coroutines-play = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "coroutines" }

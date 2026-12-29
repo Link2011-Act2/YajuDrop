@@ -1,6 +1,6 @@
 package jp.linkserver.yajudrop.data
 
-private fun String.utf8Prefix(max: Int): String {
+internal fun String.utf8Prefix(max: Int): String {
     var n = 0
     var end = 0
     while (end < length) {

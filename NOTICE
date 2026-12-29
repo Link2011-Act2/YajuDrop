@@ -18,6 +18,16 @@ Nearby Connections — Google Play services, subject to Google's terms.
 https://developers.google.com/terms
 https://developers.google.com/nearby/terms
 
+The experimental Quick Share implementation uses the public wire format
+documented in Google Nearby (Apache License 2.0).
+https://github.com/google/nearby/tree/main/sharing
+No Quick Share application, contact certificates or generated Google Nearby
+protocol classes are included.
+
+Protocol Buffers Java Lite — Copyright 2008 Google Inc. All rights reserved.
+BSD 3-Clause. See app/src/main/assets/licenses/protobuf.txt (also in the APK).
+https://github.com/protocolbuffers/protobuf
+
 LocalSend compatibility is implemented from the public protocol.
 https://github.com/localsend/protocol
 The official LocalSend client is not bundled with YajuDrop.
