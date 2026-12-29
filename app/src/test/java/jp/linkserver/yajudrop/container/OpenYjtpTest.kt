@@ -48,6 +48,23 @@ class OpenYjtpTest {
         assertEquals(0xabcdef, ImageIO.read(data.inputStream()).getRGB(5, 2) and 0xffffff)
     }
 
+    @Test fun probingAStreamNeverConsumesThePrefix() {
+        val wrapped = encode(file("data", Random.nextBytes(400)))
+        for (size in 0..42) {
+            val bytes = wrapped.copyOf(size)
+            val input = bytes.inputStream().buffered(5)
+            assertEquals(size >= 41, OpenYjtp.marked(input))
+            assertEquals(size >= 41, OpenYjtp.marked(input))
+            assertArrayEquals(bytes, input.readBytes())
+        }
+        val ordinary = base.inputStream().buffered(5)
+        assertFalse(OpenYjtp.marked(ordinary))
+        assertArrayEquals(base, ordinary.readBytes())
+        val source = wrapped.inputStream().buffered(5)
+        assertTrue(OpenYjtp.marked(source))
+        assertEquals(Header("future-01", 1), OpenYjtp.peek(source))
+    }
+
     @Test fun longestPresetFitsTheEarlyHeaderAndRoundTrips() {
         val preset = "p".repeat(64)
         val data = ByteArrayOutputStream().also {

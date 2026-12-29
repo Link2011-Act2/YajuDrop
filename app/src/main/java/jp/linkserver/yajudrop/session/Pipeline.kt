@@ -156,19 +156,14 @@ internal class Pipeline(
         val ordinary = mutableListOf<Part>()
         for (wire in files) {
             job.ensureActive()
-            if (wire is WireFile.Container) {
-                pngs += wire.file
-                continue
-            }
-            val part = (wire as WireFile.Staged).part
-            val marked = part.file.inputStream().use { input ->
-                val prefix = ByteArray(41)
-                part.entry.size >= prefix.size && run {
-                    DataInputStream(input).readFully(prefix)
-                    OpenYjtp.marked(prefix)
+            when (wire) {
+                is WireFile.Container -> pngs += wire.file
+                is WireFile.Staged -> {
+                    val part = wire.part
+                    if (part.file.inputStream().buffered().use(OpenYjtp::marked)) pngs += part.file
+                    else ordinary += part
                 }
             }
-            if (marked) pngs += part.file else ordinary += part
         }
         if (ordinary.isNotEmpty()) {
             originalOnWire = true

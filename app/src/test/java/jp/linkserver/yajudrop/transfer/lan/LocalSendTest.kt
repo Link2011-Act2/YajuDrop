@@ -41,8 +41,13 @@ class LocalSendTest {
             val send = async { client.send(peer, Outgoing(file, "mur", "テスト.png"), events) }
             val request = offer.await()
             assertEquals(sender.fingerprint, request.peer.fingerprint)
-            val incoming = request.receive(temp.newFolder(), events).single()
+            var selectedLocalCover = false
+            val incoming = request.receive(temp.newFolder(), object : TransferEvents by events {
+                override fun useLocalCover() { selectedLocalCover = true }
+                override fun preset(id: String) = fail("A plain file has no preset")
+            }).single()
             send.await()
+            assertTrue(selectedLocalCover)
             val part = (incoming as WireFile.Staged).part
             assertEquals("テスト.png", part.entry.name)
             val bytes = file.readBytes()

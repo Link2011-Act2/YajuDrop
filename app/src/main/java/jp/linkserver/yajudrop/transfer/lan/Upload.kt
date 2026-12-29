@@ -77,15 +77,17 @@ internal class Upload(
             val file = File(folder, "upload-$index")
             val stream = req.body.buffered(BLOCK)
             if (index == 0) {
-                stream.mark(256)
-                val header = runCatching { OpenYjtp.peek(stream) }.getOrNull()
-                stream.reset()
-                if (header != null) {
+                if (OpenYjtp.marked(stream)) {
+                    stream.mark(256)
+                    val header = OpenYjtp.peek(stream)
+                    stream.reset()
                     events.preset(header.preset)
                     stream.mark(MAX_MANIFEST + 256)
                     val entries = OpenYjtp.peekEntries(stream)
                     stream.reset()
                     if (files.size == 1) events.items(entries.first().name, entries.size)
+                } else {
+                    events.useLocalCover()
                 }
             }
             var previous = 0L

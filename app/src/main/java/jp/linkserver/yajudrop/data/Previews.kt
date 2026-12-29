@@ -24,22 +24,7 @@ sealed interface FilePreview {
 class Previews(private val context: Context) {
     private val resolver = context.contentResolver
 
-    fun source(src: Source): FilePreview {
-        if (src.mime == "image/png" || src.name.endsWith(".png", ignoreCase = true)) {
-            // ImageDecoder can map the entire provider file. For our PNGs only read the display plane.
-            val cover = runCatching {
-                resolver.openInputStream(src.uri)?.buffered()?.use { input ->
-                    val prefix = ByteArray(41)
-                    input.mark(prefix.size)
-                    DataInputStream(input).readFully(prefix)
-                    input.reset()
-                    if (OpenYjtp.marked(prefix)) actual(input) else null
-                }
-            }.getOrElse { return FilePreview.Generic }
-            if (cover != null) return FilePreview.Image(cover)
-        }
-        return generate(src.name, src.mime, src.uri, null)
-    }
+    fun source(src: Source): FilePreview = generate(src.name, src.mime, src.uri, null)
     fun part(part: Part): FilePreview = generate(part.entry.name, part.entry.mime, null, part.file)
 
     fun actual(png: File): Bitmap = png.inputStream().buffered().use { actual(it) }
@@ -54,6 +39,14 @@ class Previews(private val context: Context) {
     private fun generate(name: String, mime: String, uri: Uri?, file: File?): FilePreview {
         val ext = name.substringAfterLast('.', "").lowercase()
         val bitmap = try {
+            // ImageDecoder can map the entire file. A restored original can itself
+            // be a multi-gigabyte OpenYJTP PNG. Only decode its display plane.
+            if (mime == "image/png" || ext == "png") {
+                val stream = if (file == null) resolver.openInputStream(checkNotNull(uri)) else file.inputStream()
+                stream?.buffered()?.use { input ->
+                    if (OpenYjtp.marked(input)) return FilePreview.Image(actual(input))
+                }
+            }
             when {
                 ext == "apk" || mime == "application/vnd.android.package-archive" -> apk(uri, file)
                 mime == "application/pdf" || ext == "pdf" -> pdf(uri, file)

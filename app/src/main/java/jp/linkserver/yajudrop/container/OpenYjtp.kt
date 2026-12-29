@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 
 object OpenYjtp {
+    private const val PREFIX_BYTES = 41 // PNG signature, IHDR, next length and chunk type
     private fun PngReader.headerBytes() = record(0, Manifest.maxHeaderBytes, 0)
 
     /** Reads exactly the signature, IHDR and first private chunk, even on a live socket. */
@@ -20,8 +21,22 @@ object OpenYjtp {
 
     /** A malformed container carrying our marker must not silently become a regular LocalSend file. */
     fun marked(prefix: ByteArray): Boolean =
-        prefix.size >= 41 && hasPngSignature(prefix) &&
+        prefix.size >= PREFIX_BYTES && hasPngSignature(prefix) &&
             String(prefix, 37, 4, Charsets.US_ASCII) == PRIVATE
+
+    /** Peek without consuming bytes. A short ordinary file, including an empty file, is valid input. */
+    internal fun marked(input: BufferedInputStream): Boolean {
+        val prefix = ByteArray(PREFIX_BYTES)
+        input.mark(prefix.size)
+        return try {
+            DataInputStream(input).readFully(prefix)
+            marked(prefix)
+        } catch (_: EOFException) {
+            false
+        } finally {
+            input.reset()
+        }
+    }
 
     fun encode(
         base: InputStream, preset: String, parts: List<Part>, target: OutputStream,

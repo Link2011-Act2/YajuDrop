@@ -52,6 +52,19 @@ class DeviceTest {
         }
     }
 
+    @Test fun nestedPngPreviewChecksTheDisplayPlaneBeforeDecoding() {
+        val preview = Previews(context)
+        val inner = "二重の表紙".byteInputStream().stage(File(dir, "data"), "text.txt", "text/plain")
+        val png = File(dir, "nested")
+        png.outputStream().use { out ->
+            Preset.MUR.png(context).use { OpenYjtp.encode(it, "mur", listOf(inner), out) }
+        }
+        val nested = png.inputStream().use { it.stage(File(dir, "copy"), "image.png", "image/png") }
+        assertTrue(Preset.MUR.image(context).sameAs(preview.part(nested).image()))
+        RandomAccessFile(nested.file, "rw").use { it.seek(46); it.write(0) }
+        assertSame(FilePreview.Generic, preview.part(nested))
+    }
+
     @Test fun storageRejectsImpossibleLengthsWithoutAllocatingThem() {
         val storage = Storage(context)
         storage.checkSpace(0)
