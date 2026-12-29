@@ -1,0 +1,158 @@
+package jp.linkserver.yajudrop.container
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.awt.image.BufferedImage
+import java.io.*
+import java.nio.ByteBuffer
+import java.util.zip.*
+import javax.imageio.ImageIO
+import kotlin.random.Random
+
+class OpenYjtpTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val base by lazy {
+        val rgb = BufferedImage(11, 7, BufferedImage.TYPE_INT_RGB)
+        rgb.setRGB(5, 2, 0xabcdef)
+        ByteArrayOutputStream().also { ImageIO.write(rgb, "png", it) }.toByteArray()
+    }
+
+    private fun file(name: String, data: ByteArray = byteArrayOf(), mime: String = "application/octet-stream") =
+        data.inputStream().stage(temp.newFile(), name, mime)
+    private fun encode(vararg files: Part) = ByteArrayOutputStream().also {
+        OpenYjtp.encode(base.inputStream(), "future-01", files.toList(), it)
+    }.toByteArray()
+    private fun decode(data: ByteArray) =
+        OpenYjtp.decode(data.inputStream(), File(temp.newFolder(), "out"))
+    private fun rejects(data: ByteArray) {
+        val dir = File(temp.newFolder(), "out")
+        assertThrows(IOException::class.java) { OpenYjtp.decode(data.inputStream(), dir) }
+        assertFalse(dir.exists())
+    }
+
+    @Test fun originalPngAndEarlyIdentity() {
+        val data = encode(file("a", Random.nextBytes(2 * SLICE)))
+        assertTrue(OpenYjtp.marked(data))
+        val prefix = data.inputStream()
+        assertEquals(Header("future-01", 1), OpenYjtp.peek(prefix))
+        assertTrue(data.size - prefix.available() < 128)
+        val preview = ByteArrayOutputStream()
+        OpenYjtp.display(data.inputStream(), preview)
+        assertArrayEquals(base, preview.toByteArray())
+        assertEquals(0xabcdef, ImageIO.read(data.inputStream()).getRGB(5, 2) and 0xffffff)
+    }
+
+    @Test fun restoresMultipleIncludingEmptyAndDuplicateNames() {
+        val items = listOf(file("空.zip"), file("空.zip", Random.nextBytes(3141)),
+            file("あ".repeat(700) + ".apk", Random.nextBytes(1592), "application/vnd.android.package-archive"),
+            file("🥟 #1.pdf", "%PDF-".toByteArray(), "application/pdf"), file("image.png", base, "image/png"))
+        val decoded = decode(encode(*items.toTypedArray()))
+        assertEquals(items.size, decoded.size)
+        items.zip(decoded).forEach { (a,b) ->
+            assertEquals(a.entry.name, b.entry.name)
+            assertEquals(a.entry.mime, b.entry.mime)
+            assertArrayEquals(a.file.readBytes(), b.file.readBytes())
+            assertArrayEquals(a.entry.sha256, b.entry.sha256)
+        }
+    }
+
+    @Test fun emptySingleAndBoundarySizes() {
+        for (n in listOf(0, 1, SLICE - 1, SLICE, SLICE + 1, 2 * SLICE + 7)) {
+            val original = Random(n).nextBytes(n)
+            assertArrayEquals(original, decode(encode(file("raw", original))).single().file.readBytes())
+        }
+    }
+
+    @Test fun originalZipIsOpaque() {
+        val bytes = maliciousZip("../untouched")
+        assertArrayEquals(bytes, decode(encode(file("本人.zip", bytes))).single().file.readBytes())
+    }
+
+    @Test fun largeStreamingRoundTrip() {
+        val input = object : InputStream() {
+            var left = 128L * SLICE + 3
+            override fun read(): Int = error("No byte-at-a-time reads")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (left == 0L) return -1
+                val n = minOf(left, len.toLong()).toInt()
+                b.fill(left.toByte(), off, off + n)
+                left -= n
+                return n
+            }
+        }
+        val original = input.stage(temp.newFile(), "large", "application/octet-stream")
+        val png = temp.newFile()
+        png.outputStream().use { OpenYjtp.encode(base.inputStream(), "mur", listOf(original), it) }
+        val result = png.inputStream().use { OpenYjtp.decode(it, File(temp.root, "result")) }.single()
+        result.file.inputStream().use { restored ->
+            original.file.inputStream().use { source ->
+                val a = ByteArray(BLOCK)
+                val b = ByteArray(BLOCK)
+                while (true) {
+                    val n = source.read(a)
+                    assertEquals(n, restored.read(b))
+                    if (n < 0) break
+                    assertArrayEquals(a, b)
+                }
+            }
+        }
+    }
+
+    @Test fun corruptOrStrippedPngNeverPublished() {
+        val data = encode(file("a", Random.nextBytes(111)))
+        for (n in listOf(0, 1, 8, 33, 40, 70, data.size - 1, data.size - 12)) rejects(data.copyOf(n))
+        for (i in data.indices) rejects(data.clone().also { it[i] = (it[i].toInt() xor 1).toByte() })
+        rejects(base)
+        rejects(data + byteArrayOf(0))
+        rejects(data.clone().also { ByteBuffer.wrap(it).putInt(33, Int.MAX_VALUE) })
+    }
+
+    private fun mutate(data: ByteArray, kind: Int, change: (ByteArray) -> Unit): ByteArray {
+        val buf = ByteBuffer.wrap(data)
+        var i = 8
+        while (i < data.size) {
+            val size = buf.getInt(i)
+            if (buf.getInt(i + 4) == 0x796a5470 && data[i + 8].toInt() == kind) {
+                val body = data.copyOfRange(i + 8, i + 8 + size)
+                change(body)
+                val chunk = ByteArrayOutputStream().also { DataOutputStream(it).chunk(PRIVATE, body) }
+                return data.copyOf(i) + chunk.toByteArray() + data.copyOfRange(i + size + 12, data.size)
+            }
+            i += size + 12
+        }
+        error("Missing record")
+    }
+
+    @Test fun validCrcCannotHideBadSequenceVersionOrDigest() {
+        val data = encode(file("a", byteArrayOf(42)))
+        rejects(mutate(data, 0) { it[9] = 2 })
+        rejects(mutate(data, 2) { it[4] = 1 })
+        rejects(mutate(data, 2) { it[5] = 1 })
+        rejects(mutate(data, 3) { it[13]++ })
+        rejects(mutate(data, 1) { it[7] = '/'.code.toByte() })
+        val end = 45 + ByteBuffer.wrap(data).getInt(33)
+        rejects(data.copyOf(end) + data.copyOfRange(33, data.size))
+    }
+
+    private fun maliciousZip(path: String) = ByteArrayOutputStream().also {
+        ZipOutputStream(it).use { zip ->
+            zip.putNextEntry(ZipEntry(path))
+            zip.write(ByteArray(256 * 1024))
+        }
+    }.toByteArray()
+
+    @Test fun zipSlipAndCompressedMembersRejected() {
+        for (path in listOf("../escape", "/absolute", "0")) {
+            val zip = temp.newFile().apply { writeBytes(maliciousZip(path)) }
+            assertThrows(IOException::class.java) {
+                Archive.extract(zip, listOf(file("test").entry), temp.newFolder()) { _, _ -> }
+            }
+        }
+        listOf("..", "/x", "..\\evil", "a/b", "a\u0000", "x".repeat(4097)).forEach {
+            assertThrows(InvalidContainer::class.java) { file(it) }
+        }
+        assertThrows(InvalidContainer::class.java) { Header("mur", MAX_FILES + 1) }
+    }
+}
