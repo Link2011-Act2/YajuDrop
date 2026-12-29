@@ -8,6 +8,7 @@ import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.transferSpace
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
@@ -21,6 +22,7 @@ class NearbyTransport(
     private val found: (Peer) -> Unit,
     private val lost: (String) -> Unit,
     private val offer: (Incoming) -> Boolean,
+    private val withdraw: (Incoming) -> Boolean,
     private val shareRadio: Boolean = false,
 ) : RadioTransport {
     private val client = Nearby.getConnectionsClient(context)
@@ -67,6 +69,9 @@ class NearbyTransport(
             val digits = info.authenticationDigits
             if (digits.isNullOrBlank() || !scope.isActive) {
                 client.rejectConnection(id)
+                if (!info.isIncomingConnection) {
+                    active.get()?.takeIf { it.peer.address == id }?.fail(PeerChanged())
+                }
                 return
             }
             if (info.isIncomingConnection) {
@@ -85,13 +90,17 @@ class NearbyTransport(
                 val link = active.get()
                 if (link == null || link.peer.address != id) {
                     client.rejectConnection(id)
+                } else if (link.peer.alias != info.endpointName.displayName()) {
+                    client.rejectConnection(id)
+                    link.fail(PeerChanged())
                 } else link.invitation.complete(digits)
             }
         }
 
         override fun onConnectionResult(id: String, resolution: ConnectionResolution) {
             active.get()?.takeIf { it.peer.address == id }?.let {
-                if (resolution.status.isSuccess) it.connected.complete(Unit) else it.fail(Rejected())
+                if (resolution.status.isSuccess) it.connected.complete(Unit)
+                else it.fail(connectionFailure(resolution.status.statusCode))
             }
         }
 
@@ -112,7 +121,7 @@ class NearbyTransport(
             withTimeout(90000) {
                 client.requestConnection(alias, peer.address, lifecycle).await()
                 val code = link.invitation.await()
-                if (!events.confirm(peer.alias, code)) {
+                if (!link.confirm(events, code)) {
                     client.rejectConnection(peer.address)
                     throw CancellationException("Device confirmation cancelled")
                 }
@@ -217,7 +226,21 @@ class NearbyTransport(
             }
         }
 
+        // A remote rejection or disconnect can arrive while the sender is still reading the PIN.
+        suspend fun confirm(listener: TransferEvents, code: String) = coroutineScope {
+            val answer = async { listener.confirm(peer.alias, code) }
+            try {
+                select {
+                    connected.onAwait { throw TransferStopped() } // Success before local consent is invalid.
+                    answer.onAwait { it }
+                }
+            } finally {
+                answer.cancel()
+            }
+        }
+
         suspend fun connect(listener: TransferEvents) {
+            if (active.get() !== this) throw TransferStopped()
             events = listener
             client.acceptConnection(id, callback).await()
             connected.await()
@@ -286,6 +309,9 @@ class NearbyTransport(
             received.completeExceptionally(e)
             ack.completeExceptionally(e)
             ackDelivered.completeExceptionally(e)
+            // Once claimed, the transfer pipeline owns release. Otherwise remove the
+            // stale prompt immediately so another offer can be presented.
+            if (digits != null && events == null && withdraw(this)) release()
         }
 
         override fun reject() {

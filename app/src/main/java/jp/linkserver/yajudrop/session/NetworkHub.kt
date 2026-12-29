@@ -290,7 +290,7 @@ class NetworkHub(
                                 onWithdraw = { claim(it) },
                                 onSearchFailure = { warn("周辺の端末を検索できません") },
                                 onStop = { if (token == generation.get()) quickShareStopped() })
-                        } else NearbyTransport(context, name, ::found, ::lost, ::pending, shareRadio)
+                        } else NearbyTransport(context, name, ::found, ::lost, ::pending, ::claim, shareRadio)
                         transport = listener
                         startingRadio = listener
                         listener.start()

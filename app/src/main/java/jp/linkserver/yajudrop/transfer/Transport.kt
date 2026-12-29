@@ -1,10 +1,13 @@
 package jp.linkserver.yajudrop.transfer
 
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.nearby.connection.BandwidthInfo
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
 import jp.linkserver.yajudrop.container.Part
 import jp.linkserver.yajudrop.data.aliasInput
 import java.io.File
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.UUID
 
 enum class Route(val title: String) {
@@ -44,6 +47,13 @@ class PeerChanged : IOException()
 class PinRequired : IOException()
 class TransferStopped : IOException()
 class NoSpace : IOException()
+
+/** Only the explicit rejection status says anything about the other person's decision. */
+internal fun connectionFailure(status: Int): IOException = when (status) {
+    ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED -> Rejected()
+    CommonStatusCodes.TIMEOUT -> SocketTimeoutException()
+    else -> TransferStopped()
+}
 
 /** A quality hint is never a byte count or a measured speed. */
 internal fun highBandwidth(quality: Int): Boolean? = when (quality) {

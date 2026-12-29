@@ -159,8 +159,7 @@ internal class QuickRadio(
         override fun onConnectionResult(id: String, result: ConnectionResolution) {
             active?.takeIf { it.endpoint == id }?.let {
                 if (result.status.isSuccess) it.connected.complete(Unit)
-                else it.abort(if (result.status.statusCode == ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED)
-                    Rejected() else TransferStopped())
+                else it.abort(connectionFailure(result.status.statusCode))
             }
         }
 

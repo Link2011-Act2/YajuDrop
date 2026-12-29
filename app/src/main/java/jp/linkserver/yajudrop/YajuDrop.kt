@@ -207,6 +207,7 @@ class YajuDrop : Application() {
         e is Rejected -> "相手が受信を拒否しました"
         e is UnsupportedShare -> "この種類の共有には対応していません"
         e is Busy -> "相手がほかのファイルを転送中です"
+        e is TransferStopped && phase == Phase.CONNECT -> "接続できませんでした"
         e is TransferStopped -> "接続が切れました"
         e is PinRequired -> "相手のLocalSendでPINの設定を確認してください"
         e is SSLException || e is PeerChanged -> "相手を確認できません。端末を選び直してください"

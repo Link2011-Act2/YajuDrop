@@ -250,7 +250,7 @@ class DeviceTest {
         // activity avoids starting MainActivity's own Nearby listener in this test.
         ActivityScenario.launch(ComponentActivity::class.java).use {
             runBlocking {
-                val transport = NearbyTransport(context, "YajuDrop-QA", {}, {}, { false })
+                val transport = NearbyTransport(context, "YajuDrop-QA", {}, {}, offer = { false }, withdraw = { false })
                 try {
                     withTimeout(15000) { transport.start() }
                     repeat(2) {
