@@ -65,6 +65,7 @@ internal class QuickRadio(
 
     fun discover(enabled: Boolean) {
         if (!enabled) {
+            invitations.stopSignal()
             discoveryJob?.cancel()
             discoveryJob = null
             if (scan != null) {
@@ -75,6 +76,7 @@ internal class QuickRadio(
         }
         if (scan != null) return
         discoveryJob = scope.launch {
+            invitations.signal()
             val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
             // Play services can report success while the stock app still owns the BLE
             // discovery slot. Refresh a silent search once. Never interrupt a visible
@@ -87,6 +89,7 @@ internal class QuickRadio(
                 } catch (e: Exception) {
                     if (!isActive || scan !== callback) return@launch
                     scan = null
+                    invitations.stopSignal()
                     client.stopDiscovery()
                     notify { discoveryFailed() }
                     return@launch
