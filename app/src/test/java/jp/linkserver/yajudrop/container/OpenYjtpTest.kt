@@ -13,6 +13,7 @@ import kotlin.random.Random
 
 class OpenYjtpTest {
     @get:Rule val temp = TemporaryFolder()
+    private val magic = "YJTP114514".toByteArray(Charsets.US_ASCII)
     private val base by lazy {
         val rgb = BufferedImage(11, 7, BufferedImage.TYPE_INT_RGB)
         rgb.setRGB(5, 2, 0xabcdef)
@@ -35,14 +36,47 @@ class OpenYjtpTest {
     @Test fun originalPngAndEarlyIdentity() {
         val data = encode(file("a", Random.nextBytes(2 * SLICE)))
         assertTrue(OpenYjtp.marked(data))
+        assertArrayEquals(magic, data.copyOfRange(46, 56))
+        assertArrayEquals(byteArrayOf(1, 0, 0, 1, 0, 9), data.copyOfRange(56, 62))
         val prefix = data.inputStream()
         assertEquals(Header("future-01", 1), OpenYjtp.peek(prefix))
-        assertTrue(data.size - prefix.available() < 128)
+        assertEquals(75, data.size - prefix.available())
         assertEquals("a", OpenYjtp.peekEntries(data.inputStream()).single().name)
         val preview = ByteArrayOutputStream()
         OpenYjtp.display(data.inputStream(), preview)
         assertArrayEquals(base, preview.toByteArray())
         assertEquals(0xabcdef, ImageIO.read(data.inputStream()).getRGB(5, 2) and 0xffffff)
+    }
+
+    @Test fun longestPresetFitsTheEarlyHeaderAndRoundTrips() {
+        val preset = "p".repeat(64)
+        val data = ByteArrayOutputStream().also {
+            OpenYjtp.encode(base.inputStream(), preset, listOf(file("a"), file("b")), it)
+        }.toByteArray()
+        assertArrayEquals(magic, data.copyOfRange(46, 56))
+        assertArrayEquals(byteArrayOf(1, 1, 0, 2, 0, 64), data.copyOfRange(56, 62))
+        val prefix = data.inputStream()
+        assertEquals(Header(preset, 2), OpenYjtp.peek(prefix))
+        assertEquals(130, data.size - prefix.available())
+        assertThrows(IOException::class.java) { OpenYjtp.peek(data.copyOf(129).inputStream()) }
+        assertEquals(listOf("a", "b"), OpenYjtp.peekEntries(data.inputStream()).map { it.name })
+        assertEquals(Header(preset, 2), OpenYjtp.display(data.inputStream(), ByteArrayOutputStream()))
+        assertEquals(listOf("a", "b"), decode(data).map { it.entry.name })
+        assertThrows(InvalidContainer::class.java) { Header(preset + "p", 2) }
+    }
+
+    @Test fun everyMagicByteIsCheckedEvenWithValidChunkCrc() {
+        val data = encode(file("a"))
+        for (offset in magic.indices) {
+            val changed = mutate(data, 0) { it[5 + offset]++ }
+            assertTrue(OpenYjtp.marked(changed))
+            assertThrows(InvalidContainer::class.java) { OpenYjtp.peek(changed.inputStream()) }
+            assertThrows(InvalidContainer::class.java) { OpenYjtp.peekEntries(changed.inputStream()) }
+            assertThrows(InvalidContainer::class.java) {
+                OpenYjtp.display(changed.inputStream(), ByteArrayOutputStream())
+            }
+            rejects(changed)
+        }
     }
 
     @Test fun markerNeedsFullSignatureAndColorChunksAreChecked() {
@@ -144,7 +178,8 @@ class OpenYjtpTest {
 
     @Test fun validCrcCannotHideBadSequenceVersionOrDigest() {
         val data = encode(file("a", byteArrayOf(42)))
-        rejects(mutate(data, 0) { it[9] = 2 })
+        rejects(mutate(data, 0) { it[5 + magic.size] = 2 })
+        rejects(mutate(data, 0) { it[5 + magic.size + 1] = 1 })
         rejects(mutate(data, 2) { it[4] = 1 })
         rejects(mutate(data, 2) { it[5] = 1 })
         rejects(mutate(data, 3) { it[13]++ })

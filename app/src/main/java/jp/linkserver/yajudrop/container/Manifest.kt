@@ -10,6 +10,7 @@ const val MAX_CONTENT = 1L shl 40
 const val BLOCK = 64 * 1024
 internal const val SLICE = 1024 * 1024
 internal const val MAX_MANIFEST = 2 * SLICE
+private const val MAX_PRESET_BYTES = 64
 typealias Progress = (Long, Long) -> Unit
 
 class InvalidContainer(message: String = "Invalid OpenYJTP") : IOException(message)
@@ -35,7 +36,7 @@ data class Entry(
 data class Part(val file: File, val entry: Entry)
 data class Header(val preset: String, val count: Int) {
     init {
-        valid(count in 1..MAX_FILES && preset.matches(Regex("[a-zA-Z0-9_.-]{1,64}")))
+        valid(count in 1..MAX_FILES && preset.matches(Regex("[a-zA-Z0-9_.-]{1,$MAX_PRESET_BYTES}")))
     }
 }
 
@@ -72,6 +73,11 @@ inline fun InputStream.pump(limit: Long, consume: (ByteArray, Int, Long) -> Unit
 }
 
 internal object Manifest {
+    private val magic = "YJTP114514".toByteArray(Charsets.US_ASCII)
+    private const val VERSION = 1
+    // Magic, version, mode, file count, preset length and preset ID.
+    val maxHeaderBytes = magic.size + 1 + 1 + 2 + 2 + MAX_PRESET_BYTES
+
     private fun DataOutputStream.string(value: String) {
         val bytes = value.toByteArray()
         writeShort(bytes.size)
@@ -88,18 +94,19 @@ internal object Manifest {
         ByteArrayOutputStream().also { DataOutputStream(it).block() }.toByteArray()
 
     fun header(info: Header) = bytes {
-        writeInt(0x594a5450) // YJTP
-        writeByte(1)
+        write(magic)
+        writeByte(VERSION)
         writeByte(if (info.count == 1) 0 else 1)
         writeShort(info.count)
         string(info.preset)
     }
 
     fun header(bytes: ByteArray): Header = DataInputStream(bytes.inputStream()).run {
-        valid(readInt() == 0x594a5450 && readUnsignedByte() == 1)
+        valid(ByteArray(magic.size).also(::readFully).contentEquals(magic))
+        valid(readUnsignedByte() == VERSION)
         val mode = readUnsignedByte()
         val count = readUnsignedShort()
-        val result = Header(string(64), count)
+        val result = Header(string(MAX_PRESET_BYTES), count)
         valid(available() == 0 && mode == if (count == 1) 0 else 1)
         result
     }

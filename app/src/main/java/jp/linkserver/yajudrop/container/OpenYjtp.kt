@@ -5,13 +5,15 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 
 object OpenYjtp {
+    private fun PngReader.headerBytes() = record(0, Manifest.maxHeaderBytes, 0)
+
     /** Reads exactly the signature, IHDR and first private chunk, even on a live socket. */
-    fun peek(source: InputStream): Header = Manifest.header(PngReader(source).record(0, 74, 0))
+    fun peek(source: InputStream): Header = Manifest.header(PngReader(source).headerBytes())
 
     /** Names are hints until the complete stream has passed validation. */
     fun peekEntries(source: InputStream): List<Entry> {
         val png = PngReader(source)
-        val header = Manifest.header(png.record(0, 74, 0))
+        val header = Manifest.header(png.headerBytes())
         png.advance()
         return Manifest.entries(png.record(1, MAX_MANIFEST, 0), header.count)
     }
@@ -45,7 +47,7 @@ object OpenYjtp {
     /** Read IDAT from the actual output; do not pass arbitrary file chunks to a bitmap decoder. */
     fun display(source: InputStream, destination: OutputStream): Header {
         val png = PngReader(source)
-        val header = Manifest.header(png.record(0, 74, 0))
+        val header = Manifest.header(png.headerBytes())
         png.advance()
         Manifest.entries(png.record(1, MAX_MANIFEST, 0), header.count)
         png.advance()
@@ -65,7 +67,7 @@ object OpenYjtp {
         require(dir.mkdir())
         try {
             val png = PngReader(source)
-            val header = png.record(0, 74, 0)
+            val header = png.headerBytes()
             val info = Manifest.header(header)
             png.advance()
             val metadata = png.record(1, MAX_MANIFEST, 0)
