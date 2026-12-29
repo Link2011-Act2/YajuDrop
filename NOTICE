@@ -1,0 +1,26 @@
+YajuDrop
+
+Project Pyrite — https://github.com/Link2011-Act2/Pyrite
+Copyright (c) 2026 Azul1nk. MIT, except for Apache-2.0 motion code derived
+from the Android Open Source Project. See META-INF/pyrite in the library for
+the upstream notices and license texts.
+
+Trickuild — https://github.com/Link2011-Act2/Trickuild
+Build-time plugin. Refer to its upstream terms. No license is inferred for it.
+
+AndroidX, Compose, Material 3 and Material Icons — Android Open Source Project
+Kotlin and kotlinx.coroutines — JetBrains and contributors
+OkHttp and Okio — Square and contributors
+Apache License 2.0 — https://www.apache.org/licenses/LICENSE-2.0
+The Android build system and Gradle Wrapper are also independent components.
+
+Nearby Connections — Google Play services, subject to Google's terms.
+https://developers.google.com/terms
+https://developers.google.com/nearby/terms
+
+LocalSend compatibility is implemented from the public protocol.
+https://github.com/localsend/protocol
+The official LocalSend client is not bundled with YajuDrop.
+
+The seven user-supplied JPEG assets are listed in docs/Presets.md.
+Their redistribution terms have not been verified.

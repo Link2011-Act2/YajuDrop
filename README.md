@@ -1,0 +1,96 @@
+# YajuDrop
+
+ファイルを選んで表紙を決めると、そのファイルを内蔵画像のPNGに格納して送ります。
+YajuDropで受け取ると元のファイルに戻ります。複数選択にも対応します。
+
+**開発版 0.1.0-dev.1（MUR）** ・ Android 10〜17（API 29〜37）・ `jp.linkserver.yajudrop`
+
+## 使い方
+
+- **転送**　両端末で同じ方式を選び、受信側で「受信を待つ」をタップします。
+  送信側でファイルと表紙を選び、相手の端末を選択します。複数のファイルを選んだ場合は、
+  「選択したファイルを確認」から不要なファイルを外せます。
+- **変換**　「PNGに変換」でファイルを格納し、「元に戻す」で1枚のPNGから取り出します。
+  通信は不要です。共有するときはファイルをそのまま送ってください。画像編集やSNSで
+  再圧縮されると、格納したデータが失われる場合があります。
+- **履歴**　保存したファイルを再共有できます。履歴を消去してもファイルは残ります。
+- **設定**　端末名、表紙、転送したPNGの保存、履歴、テーマ、動きの軽減を変更できます。
+
+| 保存するもの | 保存先 |
+|---|---|
+| 変換したPNG、設定で保存を選んだ転送用PNG | `Download/YajuDrop/Encoded/` |
+| 受信・復元した元ファイル | `Download/YajuDrop/Received/` |
+
+### 通信方式
+
+**LocalSend** は同じLAN内で使います。標準ポートは53317、マルチキャストは
+224.0.0.167です。自動検出できない場合は送信先のIPv4アドレスとポートを指定できます。
+[LocalSend v2.2](https://github.com/localsend/protocol) のHTTPSアップロード方式に対応します。
+標準クライアントにはPNGが届きます。標準クライアントから受け取った通常ファイルも
+一度PNGに格納・抽出して保存します。有効なYajuDrop PNGは直接復元します。
+
+**Nearby** はGoogle Play開発者サービスの
+[Nearby Connections](https://developers.google.com/nearby/connections/overview)
+を使います。表示された番号が両端末で同じことを確認してください。転送は1対1です。
+
+**NFCで送信先を選ぶ**には、受信側でLocalSendの受信画面を表示し、
+送信側はファイル選択後に端末をかざします。両方の端末をロック解除し、
+NFCをオンにしてください。受信側にはHCE対応が必要です。通信には同じLANを使います。
+
+## 権限
+
+ファイルはAndroidのファイル選択画面から読み、MediaStoreへ保存します。
+全ファイルへのアクセス権限は使いません。端末の探索は転送操作から開始します。
+
+| 対象 | 用途 |
+|---|---|
+| Android 10〜12L | Nearbyの探索に位置情報、[ファイル転送にストレージの読み取り](https://developers.google.com/nearby/connections/android/get-started) |
+| Android 12以降 | NearbyのBluetoothスキャン・接続・広告 |
+| Android 13以降 | NearbyのWi-Fiデバイス、転送状況の通知 |
+| Android 17以降 | ローカルネットワークへのアクセス |
+| 全対応バージョン | LAN通信、Wi-Fi状態・マルチキャスト、フォアグラウンド処理と処理中のスリープ抑制 |
+| NFC対応端末 | タッチでの端末識別 |
+
+## ビルド・インストール
+
+JDK 21または25、Android SDK Platform 37.0、Build Tools 36.0.0、最新のSDKコマンドラインツールを用意します。
+Android Studioでルートを開くか、`JAVA_HOME` と `ANDROID_HOME` を設定します。
+SDKの場所は未追跡の `local.properties` の `sdk.dir` でも指定できます。
+初回はGoogle Maven、Maven Central、Gradle Plugin Portal、JitPackへの接続が必要です。
+
+```sh
+sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Windows PowerShellでは `./gradlew` を `.\gradlew.bat` に置き換えます。
+`:app:assembleRelease` は未署名APKを作ります。配布用署名鍵は含みません。
+
+Gradle 9.6.0、AGP 9.4.1、Compose Compiler 2.2.10、Compose 1.12.0、
+Material 3 1.5.0、Nearby 19.3.0、Coroutines 1.10.2、OkHttp 4.12.0を使用します。
+バージョンと依存先の固定SHAは [Version Catalog](gradle/libs.versions.toml) にあります。
+
+- [Project Pyrite](https://github.com/Link2011-Act2/Pyrite) のExpressiveテーマ、設定、About、バージョン詳細、予測型戻る遷移を利用します。
+- [Trickuild](https://github.com/Link2011-Act2/Trickuild) の実装モジュールをJitPackから解決し、
+  ビルド番号とコードネームを生成します。Personality Rouletteは無効です。
+
+## 仕様と制約
+
+- [OpenYJTP 1](docs/OpenYJTP.md) はPNGの私用チャンクに目録と分割データを保存します。
+  各チャンクのCRC-32とファイルのSHA-256を照合します。**PNG自体は暗号化されません。**
+  画像を入手した人はファイルを取り出せます。初回のLAN接続では相手と端末IDを確認してください。
+- 1回につき最大256ファイル。複数の場合のみ内部で無圧縮ZIPを使い、自動展開します。
+  単独のZIPはそのまま保存します。フォルダー階層の転送は対象外です。
+- 作業中は入力のコピーやPNG、展開先、保存先に空き容量が必要です。
+  保存先の制約に合わせて長い名前や使用できない文字を調整します。
+- LANはプライベートIPv4・HTTPSの送受信が対象です。平文HTTP、ブラウザ共有、
+  リバースダウンロードには対応していません。VPN・端末分離・ファイアウォールで接続できない場合があります。
+- 転送中は通知から戻れます。受信待機中は画面を開いてください。
+  OSによるプロセス終了や切断後の途中再開には対応していません。最初から送信し直してください。
+- [通信と状態管理](docs/Architecture.md) ・ [試験手順](docs/Testing.md)
+
+## 権利と配布
+
+本体の公開ライセンスは未決定です。[LICENSE](LICENSE) と [NOTICE](NOTICE) を参照してください。
+[提供画像7枚](docs/Presets.md) の再配布条件は未確認です。公開やAPK配布の前に権利確認が必要です。
