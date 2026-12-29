@@ -17,7 +17,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
-        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -38,7 +37,6 @@ trickuild {
 }
 
 dependencies {
-    coreLibraryDesugaring(libs.desugar)
     implementation(libs.pyrite)
     implementation(libs.activity)
     implementation(libs.core)
