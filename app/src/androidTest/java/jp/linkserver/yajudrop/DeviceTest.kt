@@ -136,6 +136,35 @@ class DeviceTest {
         assertSame(FilePreview.Generic, preview.part(Part(malformed, entry)))
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun isolatedPdfPreviewRecoversAfterInvalidDocument() {
+        val info = context.packageManager.getServiceInfo(
+            android.content.ComponentName(context, PdfPreviewService::class.java), 0
+        )
+        assertFalse(info.exported)
+        assertTrue(info.flags and android.content.pm.ServiceInfo.FLAG_ISOLATED_PROCESS != 0)
+        val preview = Previews(context)
+        val file = File(dir, "incoming")
+        fun thumbnail(): FilePreview {
+            val entry = Entry("表示.pdf", "application/pdf", file.length(), ByteArray(32), 0)
+            return preview.part(Part(file, entry))
+        }
+        file.writeText("%PDF-1.7\n")
+        assertSame(FilePreview.Generic, thumbnail())
+        // A full-size page must not travel as a bitmap in a Binder transaction.
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            val page = pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(800, 800, 1).create())
+            page.canvas.drawColor(android.graphics.Color.BLUE)
+            pdf.finishPage(page)
+            file.outputStream().use(pdf::writeTo)
+        } finally { pdf.close() }
+        val page = thumbnail().image()
+        assertEquals(640, page.width)
+        assertEquals(640, page.height)
+        assertEquals(android.graphics.Color.BLUE, page.getPixel(639, 639))
+    }
+
     @Test fun previewPdfFirstPageAndFullAspectRatioImage() {
         val file = File(dir, "document")
         val pdf = android.graphics.pdf.PdfDocument()

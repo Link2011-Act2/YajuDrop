@@ -2,19 +2,17 @@ package jp.linkserver.yajudrop.data
 
 import android.content.Context
 import android.graphics.*
-import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Size
-import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import jp.linkserver.yajudrop.container.OpenYjtp
 import jp.linkserver.yajudrop.container.Part
 import jp.linkserver.yajudrop.container.pump
 import java.io.*
 
-private const val EDGE = 640
+internal const val PREVIEW_EDGE = 640
 
 sealed interface FilePreview {
     data class Image(val bitmap: Bitmap) : FilePreview
@@ -57,8 +55,8 @@ class Previews(private val context: Context) {
                         val size = info.size
                         val max = maxOf(size.width, size.height)
                         if (max > 65535 || size.width.toLong() * size.height > 200000000) throw IOException()
-                        if (max > EDGE) decoder.setTargetSize(
-                            maxOf(1, size.width * EDGE / max), maxOf(1, size.height * EDGE / max))
+                        if (max > PREVIEW_EDGE) decoder.setTargetSize(
+                            maxOf(1, size.width * PREVIEW_EDGE / max), maxOf(1, size.height * PREVIEW_EDGE / max))
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     }
                 }
@@ -78,31 +76,23 @@ class Previews(private val context: Context) {
         else resolver.openFileDescriptor(uri, "r") ?: throw FileNotFoundException()
 
     private fun pdf(uri: Uri?, file: File?) = descriptor(uri, file).use { fd ->
-        PdfRenderer(fd).use { renderer ->
-            renderer.openPage(0).use { page ->
-                val scale = EDGE.toFloat() / maxOf(page.width, page.height)
-                createBitmap((page.width * scale).toInt(), (page.height * scale).toInt()).apply {
-                    eraseColor(Color.WHITE)
-                    page.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                }
-            }
-        }
+        pdfThumbnail(context, fd)
     }
 
     private fun media(mime: String, uri: Uri?, file: File?): Bitmap? {
-        if (uri != null) runCatching { resolver.loadThumbnail(uri, Size(EDGE, EDGE), null) }
+        if (uri != null) runCatching { resolver.loadThumbnail(uri, Size(PREVIEW_EDGE, PREVIEW_EDGE), null) }
             .getOrNull()?.let { return it }
         val retriever = MediaMetadataRetriever()
         try {
             if (uri != null) retriever.setDataSource(context, uri) else retriever.setDataSource(file!!.path)
             if (mime.startsWith("video/")) return retriever.getScaledFrameAtTime(
-                -1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, EDGE, EDGE)
+                -1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, PREVIEW_EDGE, PREVIEW_EDGE)
             val art = retriever.embeddedPicture ?: return null
             if (art.size > 8 * 1024 * 1024) return null
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(art, 0, art.size, options)
             options.inJustDecodeBounds = false
-            options.inSampleSize = maxOf(1, maxOf(options.outWidth, options.outHeight) / EDGE)
+            options.inSampleSize = maxOf(1, maxOf(options.outWidth, options.outHeight) / PREVIEW_EDGE)
             return BitmapFactory.decodeByteArray(art, 0, art.size, options)
         } finally { retriever.release() }
     }
