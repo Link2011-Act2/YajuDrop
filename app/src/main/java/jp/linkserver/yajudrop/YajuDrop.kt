@@ -67,9 +67,16 @@ class YajuDrop : Application() {
                 return@launch
             }
             try {
-                val sources = withContext(Dispatchers.IO) { uris.map(storage::source) }
+                val sources = withContext(Dispatchers.IO) {
+                    uris.map { uri ->
+                        ensureActive()
+                        storage.source(uri)
+                    }
+                }
                 files.value = Selection(sources)
-                val preview = withContext(Dispatchers.IO) { Previews(this@YajuDrop).source(sources.first()) }
+                val preview = withContext(Dispatchers.IO) {
+                    Previews(this@YajuDrop) { ensureActive() }.source(sources.first())
+                }
                 files.update { it.copy(preview = preview) }
             } catch (e: Exception) {
                 if (isActive) files.value = Selection(message = "ファイルを読み込めません")

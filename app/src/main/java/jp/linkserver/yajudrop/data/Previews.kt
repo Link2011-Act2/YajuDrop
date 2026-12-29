@@ -10,6 +10,7 @@ import androidx.core.graphics.drawable.toBitmap
 import jp.linkserver.yajudrop.container.OpenYjtp
 import jp.linkserver.yajudrop.container.Part
 import jp.linkserver.yajudrop.container.pump
+import kotlinx.coroutines.CancellationException
 import java.io.*
 
 internal const val PREVIEW_EDGE = 640
@@ -19,10 +20,10 @@ sealed interface FilePreview {
     data object Generic : FilePreview
 }
 
-class Previews(private val context: Context) {
+class Previews(private val context: Context, private val checkActive: () -> Unit = {}) {
     private val resolver = context.contentResolver
 
-    fun source(src: Source): FilePreview = generate(src.name, src.mime, src.uri, null)
+    fun source(src: Source): FilePreview = generate(src.name, src.mime, src.uri, null, src.size)
     fun part(part: Part): FilePreview = generate(part.entry.name, part.entry.mime, null, part.file)
 
     fun actual(png: File): Bitmap = png.inputStream().buffered().use { actual(it) }
@@ -34,7 +35,7 @@ class Previews(private val context: Context) {
         return checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
     }
 
-    private fun generate(name: String, mime: String, uri: Uri?, file: File?): FilePreview {
+    private fun generate(name: String, mime: String, uri: Uri?, file: File?, sizeHint: Long? = null): FilePreview {
         val ext = name.substringAfterLast('.', "").lowercase()
         val bitmap = try {
             // ImageDecoder can map the entire file. A restored original can itself
@@ -46,7 +47,7 @@ class Previews(private val context: Context) {
                 }
             }
             when {
-                ext == "apk" || mime == "application/vnd.android.package-archive" -> apk(uri, file)
+                ext == "apk" || mime == "application/vnd.android.package-archive" -> apk(uri, file, sizeHint)
                 mime == "application/pdf" || ext == "pdf" -> pdf(uri, file)
                 mime.startsWith("image/") || ext in setOf("jpg","jpeg","png","webp","gif","heic") -> {
                     val src = if (uri != null) ImageDecoder.createSource(resolver, uri)
@@ -63,6 +64,8 @@ class Previews(private val context: Context) {
                 mime.startsWith("video/") || mime.startsWith("audio/") -> media(mime, uri, file)
                 else -> null
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         } catch (_: OutOfMemoryError) {
@@ -98,18 +101,24 @@ class Previews(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun apk(uri: Uri?, file: File?): Bitmap? {
+    private fun apk(uri: Uri?, file: File?, sizeHint: Long?): Bitmap? {
         val tmp = file ?: File.createTempFile("icon-", ".apk", context.cacheDir)
         try {
             if (file == null) {
+                val limit = minOf(1024L * 1024 * 1024, tmp.transferSpace() / 2)
+                if (sizeHint != null && sizeHint > limit) return null
+                // A new selection or a transfer owns the input now. Do not finish a
+                // second, potentially very large provider copy just to read an icon.
                 resolver.openInputStream(uri!!)?.use { source ->
                     tmp.outputStream().use { dest ->
-                        source.pump(minOf(1024L * 1024 * 1024, tmp.transferSpace() / 2)) { b, n, _ ->
+                        source.pump(limit) { b, n, _ ->
+                            checkActive()
                             dest.write(b, 0, n)
                         }
                     }
                 }
             }
+            checkActive()
             val pm = context.packageManager
             val info = pm.getPackageArchiveInfo(tmp.path, 0)?.applicationInfo ?: return null
             info.sourceDir = tmp.path

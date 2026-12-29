@@ -137,6 +137,25 @@ class DeviceTest {
     }
 
     @Suppress("DEPRECATION")
+    @Test fun cancelledApkPreviewDiscardsThePartialCopy() {
+        val apk = File(context.applicationInfo.sourceDir)
+        val input = Source(android.net.Uri.fromFile(apk), "app.apk", "application/vnd.android.package-archive", apk.length())
+        fun temporaryIcons() = context.cacheDir.listFiles().orEmpty()
+            .filter { it.name.startsWith("icon-") && it.extension == "apk" }.toSet()
+        val previous = temporaryIcons()
+        var checks = 0
+        val preview = Previews(context) {
+            if (++checks == 2) throw CancellationException("File selection changed")
+        }
+        assertSame(FilePreview.Generic, preview.source(input.copy(size = Long.MAX_VALUE)))
+        assertEquals(0, checks)
+        assertThrows(CancellationException::class.java) { preview.source(input.copy(size = null)) }
+        assertEquals(2, checks)
+        assertEquals(previous, temporaryIcons())
+        assertEquals(288, Previews(context).source(input).image().width)
+        assertEquals(previous, temporaryIcons())
+    }
+
     @Test fun isolatedPdfPreviewRecoversAfterInvalidDocument() {
         val info = context.packageManager.getServiceInfo(
             android.content.ComponentName(context, PdfPreviewService::class.java), 0
