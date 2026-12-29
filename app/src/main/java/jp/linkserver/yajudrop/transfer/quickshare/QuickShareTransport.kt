@@ -69,7 +69,11 @@ internal class QuickShareTransport(
     override suspend fun start() {
         val intent = Intent(context, QuickShareService::class.java)
         bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
-        if (!bound) throw TransferStopped()
+        if (!bound) {
+            // bindService can register the connection even when the service is unavailable.
+            context.unbindService(connection)
+            throw TransferStopped()
+        }
         withTimeout(20_000) { ready.await() }
     }
 
