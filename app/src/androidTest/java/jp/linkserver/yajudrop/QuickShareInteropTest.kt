@@ -740,7 +740,7 @@ class QuickShareInteropTest {
 
         fun see(frame: Frame) {
             if (frame.phase == Phase.ENCODE) encoded = true
-            if (frame.phase == Phase.VERIFY && !encoded && frame.action == Action.RECEIVE &&
+            if (frame.phase == Phase.READ && !encoded && frame.action == Action.RECEIVE &&
                 frame.total == total && frame.bytes in 1 until total) {
                 if (frame.percent != minOf(99L, frame.bytes * 100 / total).toInt()) invalid = true
                 copyUpdates++

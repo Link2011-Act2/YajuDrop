@@ -99,7 +99,7 @@ class MeterTest {
         assertEquals(size, frame.bytes)
         now++
         meter.verifying(size / 4, size, motion = true)
-        assertEquals(Phase.VERIFY, frame.phase)
+        assertEquals(Phase.READ, frame.phase)
         assertEquals(25, frame.percent)
         assertEquals(0, frame.speed)
         assertFalse(frame.finished)
@@ -111,10 +111,22 @@ class MeterTest {
         assertEquals(Phase.CANCELLED, frame.phase)
     }
 
+    @Test fun verificationDoesNotReuseTheCopyCounterOrItsNotification() {
+        meter.verifying(990, 1_000, motion = false)
+        assertEquals(99, frame.percent)
+        val reading = TransferNotice(frame)
+        meter.phase(Phase.VERIFY)
+        meter.progress(16, 800)
+        meter.verifying(1_000, 1_000, motion = false)
+        assertEquals(2, frame.percent)
+        assertEquals(800, frame.total)
+        assertNotEquals(reading.title, TransferNotice(frame).title)
+    }
+
     @Test fun verifyingIgnoresOtherOperationsAndHonorsReducedMotion() {
         meter.progress(100, 100)
         meter.verifying(1, 100, motion = false)
-        assertEquals(Phase.VERIFY, frame.phase)
+        assertEquals(Phase.READ, frame.phase)
         assertEquals(1, frame.percent)
         meter.phase(Phase.ENCODE)
         meter.verifying(70, 100, motion = false)

@@ -15,7 +15,8 @@ enum class Action(val label: String) {
 
 enum class Phase(val label: String) {
     PREPARE("準備中"), ENCODE("PNGに変換中"), READY("変換しました"), CONNECT("接続中"),
-    APPROVAL("相手の承認を待っています"), TRANSFER("転送中"), VERIFY("ファイルを確認中"),
+    APPROVAL("相手の承認を待っています"), TRANSFER("転送中"),
+    READ("ファイルを読み込み中"), VERIFY("ファイルを確認中"),
     EXPAND("展開中"), DECODE("復元中"), SAVE("保存中"),
     COMMIT("保存中"), DONE("完了"), FAILED("失敗"), CANCELLED("キャンセルしました");
     val ended get() = this == DONE || this == FAILED || this == CANCELLED
@@ -124,9 +125,9 @@ internal class Meter(
                 if (motion) landingUntil = clock() + LANDING_MS
             }
             if (clock() < landingUntil) return
-            phase(Phase.VERIFY)
+            phase(Phase.READ)
         }
-        if (state.value?.phase == Phase.VERIFY) progress(done, total)
+        if (state.value?.phase == Phase.READ) progress(done, total)
     }
 
     @Synchronized fun progress(done: Long, total: Long, highBandwidth: Boolean? = null) {

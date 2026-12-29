@@ -153,7 +153,7 @@ internal class Pipeline(
         offer.size?.let(storage::checkSpace)
         meter.phase(Phase.CONNECT)
         val files = offer.receive(dir, this)
-        if (frame.value?.phase != Phase.VERIFY) {
+        if (frame.value?.phase != Phase.READ) {
             settle(0)
             meter.phase(Phase.VERIFY)
         }
