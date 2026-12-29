@@ -35,6 +35,7 @@ internal class ShareSession(
     private var failure: Exception? = null
     private var operation: Job? = null
     private var cancelRequested = false
+    private var receivedOffer = false
     private var ledger: FileLedger? = null
     private var outgoing: Payload? = null
     private val incoming = mutableMapOf<Long, Payload>()
@@ -262,7 +263,13 @@ internal class ShareSession(
                         when (val frame = ShareProtocol.decode(bytes)) {
                             ShareFrame.Cancel -> abort(TransferStopped())
                             ShareFrame.Other -> Unit
-                            else -> if (!control.trySend(frame).isSuccess) throw TransferStopped()
+                            else -> {
+                                if (frame is ShareFrame.Introduction || frame == ShareFrame.UnsupportedOffer) {
+                                    if (receivedOffer || outgoing != null) throw TransferStopped()
+                                    receivedOffer = true
+                                }
+                                if (!control.trySend(frame).isSuccess) throw TransferStopped()
+                            }
                         }
                     }
                     Payload.Type.FILE -> {

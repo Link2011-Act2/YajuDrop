@@ -23,6 +23,9 @@ internal class UnsupportedShare : IOException()
 internal sealed interface ShareFrame {
     data object Key : ShareFrame
     data object Unpaired : ShareFrame
+    // This is a well-formed offer of a kind we cannot receive. Keep it in order
+    // with the pairing frames so the receiver can send UNSUPPORTED before closing.
+    data object UnsupportedOffer : ShareFrame
     data class Introduction(val files: List<ShareFile>) : ShareFrame {
         val size = files.sumOf { it.size }
 
@@ -126,9 +129,10 @@ internal object ShareProtocol {
         requireNotNull(v1).fields { tag ->
             when (tag) {
                 8 -> { require(type == null); type = readEnum() }
-                18, 26, 34, 42, 50 -> {
+                18, 26, 34, 42, 50, 58, 66 -> {
                     require(body == null)
-                    kind = (tag ushr 3) - 1
+                    val field = tag ushr 3
+                    kind = if (field < 7) field - 1 else field // CANCEL has no body
                     body = readByteArray()
                 }
                 else -> skip(tag)
@@ -175,22 +179,22 @@ internal object ShareProtocol {
         return requireNotNull(status)
     }
 
-    private fun parseIntroduction(bytes: ByteArray): ShareFrame.Introduction {
+    private fun parseIntroduction(bytes: ByteArray): ShareFrame {
         val files = mutableListOf<ShareFile>()
         bytes.fields { tag ->
             when (tag) {
                 10 -> {
-                    if (files.size >= MAX_FILES) throw UnsupportedShare()
+                    if (files.size >= MAX_FILES) return ShareFrame.UnsupportedOffer
                     files += parseFile(readByteArray())
                 }
-                18, 34, 42, 58 -> throw UnsupportedShare() // text, Wi-Fi credentials, apps, streams
-                26 -> if (readStringRequireUtf8().isNotEmpty()) throw UnsupportedShare()
-                64 -> if (readEnum() !in 0..1) throw UnsupportedShare()
-                88, 96 -> if (readBool()) throw UnsupportedShare()
+                18, 34, 42, 58 -> return ShareFrame.UnsupportedOffer // text, Wi-Fi credentials, apps, streams
+                26 -> if (readStringRequireUtf8().isNotEmpty()) return ShareFrame.UnsupportedOffer
+                64 -> if (readEnum() !in 0..1) return ShareFrame.UnsupportedOffer
+                88, 96 -> if (readBool()) return ShareFrame.UnsupportedOffer
                 else -> skip(tag)
             }
         }
-        if (files.isEmpty()) throw UnsupportedShare()
+        if (files.isEmpty()) return ShareFrame.UnsupportedOffer
         return ShareFrame.Introduction(files)
     }
 

@@ -75,15 +75,34 @@ class ShareProtocolTest {
         assertThrows(UnsupportedShare::class.java) { offer(ShareFrame.Key, intro) }
     }
 
+    @Test fun unsupportedOffersCanBeDeclinedEvenAfterAnEarlySenderDecision() {
+        val accept = ShareFrame.Response(ShareProtocol.ACCEPT)
+        for (body in listOf("1200", "2200", "2a00", "3a00", "4002", "5801", "6001")) {
+            val decoded = ShareProtocol.decode(hex("0801 1206 0801 1202 $body"))
+            assertSame(ShareFrame.UnsupportedOffer, decoded)
+            for (sequence in listOf(listOf(decoded), listOf(accept, decoded))) {
+                val frames = sequence.iterator()
+                assertThrows(UnsupportedShare::class.java) {
+                    runBlocking { ShareProtocol.readIntroduction { frames.next() } }
+                }
+                assertFalse(frames.hasNext())
+            }
+        }
+        // A valid file plus an unsupported attachment cannot become a partial offer.
+        val mixed = hex("0801 120f 0801 120b 0a07 0a0141 1801 2000 1200")
+        assertSame(ShareFrame.UnsupportedOffer, ShareProtocol.decode(mixed))
+        assertArrayEquals(hex("0801 1206 0802 1a02 0804"), ShareProtocol.response(ShareProtocol.UNSUPPORTED))
+    }
+
     @Test fun invalidAndUnsupportedFramesCannotSignalAcceptance() {
         val reject = listOf("0801 1206 0801 1a02 0801", "0802 1202 0806", "0801 1208 0802 1a04 0802 0801",
             "0801 1202 0806 0801", "0801 1202 0802", "0801 1204 0803 2200", "0801 1202 0806 0b0c",
+            "0801 1208 0802 1a02 0801 3a00", "0801 1208 0802 4200 1a02 0801", "0801 1204 0806 3a00",
             "0801 1216 0801 1212 0a07 0a0141 1801 2000 0a07 0a0142 1801 2005")
         for (value in reject) {
             assertThrows(value, IllegalArgumentException::class.java) { ShareProtocol.decode(hex(value)) }
         }
         assertThrows(IOException::class.java) { ShareProtocol.decode(hex("0801 12ffffffff07")) }
-        assertThrows(UnsupportedShare::class.java) { ShareProtocol.decode(hex("0801 1206 0801 1202 1200")) }
         assertThrows(IllegalArgumentException::class.java) { ShareProtocol.decode(ByteArray(32 * 1024 + 1)) }
         val frame = ShareProtocol.introduction(ShareFile(-7, "a", 1234L, "image/png"))
         for (end in frame.indices) {
