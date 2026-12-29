@@ -133,13 +133,15 @@ internal class Meter(
         val current = state.value ?: return
         if (current.finished || current.phase.ended || done < current.bytes) return
         val hint = highBandwidth ?: current.highBandwidth
-        val upgraded = hint == true && current.highBandwidth != true && current.bytes > 0L
         // Never hide the first bytes behind the initial zero. Quick Share already
         // coalesces radio counters before sending them across the process boundary.
         val firstBytes = current.bytes == 0L && done > 0
+        // The first high-bandwidth FILE packet can follow several seconds of
+        // negotiation, even if the quality callback arrived before that packet.
+        val newLink = hint == true && (firstBytes || current.highBandwidth != true)
         val sampled = current.phase == Phase.TRANSFER && current.route == Route.QUICK_SHARE
-        if (!firstBytes && !sampled && !upgraded && now - last < 65 && done != total) return
-        if (upgraded) {
+        if (!firstBytes && !sampled && !newLink && now - last < 65 && done != total) return
+        if (newLink) {
             // Do not mix the old medium's elapsed time with bytes on the new link.
             previous = done
             previousTime = now

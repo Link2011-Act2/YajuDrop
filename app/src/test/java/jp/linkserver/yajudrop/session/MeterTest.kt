@@ -130,6 +130,29 @@ class MeterTest {
         assertEquals(6, frame.percent)
     }
 
+    @Test fun aFastFirstPacketDoesNotIncludeSecondsOfConnectionSetupInItsSpeed() {
+        val total = 3L shl 20
+        // Android can upgrade either before the first FILE bytes or with the first update.
+        for (alreadyFast in listOf(false, true)) {
+            meter.phase(Phase.TRANSFER)
+            meter.progress(0, total, highBandwidth = alreadyFast)
+            now += 4_700
+            meter.progress(65_536, total, highBandwidth = true)
+            assertEquals(65_536L, frame.bytes)
+            assertEquals(2, frame.percent)
+            assertEquals(0L, frame.speed)
+            assertNull(frame.remainingSeconds)
+            now += 100
+            meter.progress(393_216, total, highBandwidth = true)
+            assertEquals(12, frame.percent)
+            assertNull(frame.remainingSeconds)
+            now += 400
+            meter.progress(1_114_112, total, highBandwidth = true)
+            assertEquals(2L shl 20, frame.speed)
+            assertNull(frame.remainingSeconds)
+        }
+    }
+
     @Test fun bandwidthUpgradeStartsANewSpeedSampleWithoutChangingProgress() {
         val total = 64L shl 20
         now += 40_000
