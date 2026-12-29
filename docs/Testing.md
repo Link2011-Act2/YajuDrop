@@ -13,7 +13,8 @@ adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 ```
 
 JVM試験はコンテナの往復、チャンクの破損、不正なZIPやパス、HTTPSでの転送・拒否・
-中断、Nearbyの各ペイロードの配送順を検証する。HTMLレポートは
+中断、Nearbyの各ペイロードの配送順、Quick Shareの端末情報・照合番号・制御フレーム・
+ファイルの取り違え・進捗集計・広告更新の抑制を検証する。HTMLレポートは
 `app/build/reports/tests/testDebugUnitTest/index.html` と `app/build/reports/lint-results-debug.html` に出力される。
 
 端末をプライベートIPv4のWi-Fiに接続し、Bluetoothと必要に応じて位置情報をオンにする。
@@ -31,7 +32,9 @@ Nearbyの広告中の探索開始・停止などを検査する。権限がな�
 Compose試験では変換中のActivity再生成、抽出、画面間の移動と戻る操作に加え、
 ボタンの変形と動きの軽減、全表紙の表示寸法、モザイク中の2つの画像と送受信時の移動量を検証する。
 `ForegroundReceiverTest` はタブ・設定画面での待機継続、通信方式の連続切り替え、端末名の反映、
-Nearbyの探索と待機の切り替えを検査する。同じ端末のLANアドレスへHTTPSでPNGを送り、
+Nearbyの探索と待機の切り替えを検査する。Quick Share互換の初期状態、スイッチの永続化、
+3方式の同時待機と探索の切り替え、バックグラウンド移行と無効化時の解放も対象とする。
+同じ端末のLANアドレスへHTTPSでPNGを送り、
 承認前に別アプリへ移動すると要求が破棄され、復帰すると次の要求を受けられることを確認する。
 履歴での拒否、Nearbyの探索中のLAN着信、承認後のバックグラウンド受信、復元と選択済みファイルの維持も試験する。
 テスト専用の `androidTest/assets` には、FFmpegの単色・無音ソースから生成した
@@ -50,6 +53,104 @@ ZIP64を含める場合は空き容量を17 GiB以上確保し、上のコマン
 4 GiBを超える疎ファイルと短いテキストを1枚に格納し、ZIP64のエントリサイズ、
 中央ディレクトリの位置、2件の復元内容を検査する。いずれも端末内で生成して試験後に回収する。
 
+## Android標準Quick Shareとの往復
+
+### 別々のネットワークからの試験
+
+1. Android実機2台のBluetoothとWi-Fiをオンにする。片方だけをアクセスポイントに接続し、
+   もう片方はWi-Fiをオンのまま未接続にする。開始前後に両端末で `adb shell ip -o -4 addr show`
+   を確認する。同じLANでの試験は別に扱う。
+2. 受信側では[標準Quick Share](https://support.google.com/android/answer/15728591?hl=ja)の
+   受信画面を開く。相手の表示名を確認し、送信側だけにYajuDropとテストAPKを入れる。
+   以下の `<peer>` は相手の正確な表示名。空白や日本語を含む場合は
+   `-e quickPeer64 <UTF-8のURL-safe Base64>` でも指定できる。
+3. 次の試験は送信用のデータを端末内で生成し、MURの表紙に格納して相手を検索する。
+   両画面に同じ4桁が出た場合だけ、相手と内容を確認して両方の画面で承認する。
+   試験から相手の承認操作は行わない。
+
+```sh
+adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropTest#sendToQuickShare -e quickPeer <peer> -e blocks 1024 jp.linkserver.yajudrop.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+4. 標準側に届くのは `YajuDrop-xxxxxxxx.png` 1件。画像編集や再保存をせず、次の試験が
+   `quick=ready` になったらファイルとして標準Quick Shareから `YajuDrop-QA` 宛に送り返す。
+   PINを照合する。試験はネットワーク上のバイト数と進捗の整合、表紙の切り替え、
+   復元したサイズとSHA-256を検査する。端末内の試験ファイルは自動で回収する。
+   標準側の受信ファイルだけは対象を確認して試験後に削除する。
+
+```sh
+adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropTest#receiveFromQuickShare -e quickPeer <peer> -e blocks 1024 -e ordinary false -e preset AKIRA -e expectedCover MUR jp.linkserver.yajudrop.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+5. 通常のバイナリでも手順4を繰り返す。1ブロックは0～255のバイト列を256回繰り返した
+   65,536バイト。例として `python -c "open('sample.bin','wb').write(bytes(range(256))*8192)"`
+   で生成した2 MiBのファイルを `-e blocks 32 -e ordinary true` で受信する。
+   `-e expectedCover MUR` は外し、受信後に格納と復元を経ることを確認する。
+   何件かまとめて送る場合は各ファイルのブロック数を `-e blocks 32,64,96` のように指定する。
+   受信中に先頭を読める環境では `-e earlyCover true` で早期表示も検査する。
+   空ファイルは `-e blocks 0` で試せる。標準側から送るときは送信前の選択件数を確認する。
+   標準アプリが0バイトの入力を選択対象から外した場合、受信試験の成功には数えない。
+6. 送受信の役割を入れ替える。少量のデータと数十MiB以上のデータの両方を試す。
+   大きい場合は `-e transferTimeoutMs 1800000` でテスト側の制限時間を延ばせる。
+   転送中の両端末のインターフェース、開発者サービスが記録する接続媒体の遷移、
+   FILEの媒体、切断後の一時ネットワーク解放と以前の接続の復帰を照合する。
+   Wi-Fiホットスポット、Wi-Fi Direct、Bluetoothだけの転送は区別する。
+   通信速度や単独のインターフェース名だけで経路を断定しない。
+7. `-e expect reject` は受信側で拒否、`-e expect timeout` は承認せずに待つ。
+   `-e expect cancel` はYajuDropで転送中にキャンセル、`-e expect disconnect` は
+   相手側で切断する。受信ファイルが公開されず、再接続できることを確認する。
+   転送中の画面移動、ロックと復帰、通知からの復帰時にも進捗と保存結果を検査する。
+   `-e recreatePrompt true` で番号の確認中にActivityを再生成し、同じ確認要求が残ることを検査できる。
+   転送中も試す場合は数十MiB以上のデータで `-e recreateAt 15` を追加する。
+   15%以上になったところで再生成し、転送の向きと接続、バイト数の連続性を検査する。
+
+探索だけを繰り返す場合は、送信試験のメソッド名を `rediscoverStockPeer` に変更して
+`-e scanRounds 6` を付ける。相手は受信画面を開いたままにする。試験は接続要求を送らず、
+Quick ShareとLocalSendを往復し、各回の再発見、前回の候補の消去、Nearby待機の継続を確認する。
+
+### BLEの実機確認
+
+他の送受信端末がない場所で、両端末の機能を有効にし、観測側から先に実行する。
+送信画面の合図と受信サービスの広告は別に検査する。次の試験では相手を選ばず、ファイルも送らない。
+
+```sh
+adb -s <観測側> shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareBeaconTest#fastInitiation -e beacon silent jp.linkserver.yajudrop.test/androidx.test.runner.AndroidJUnitRunner
+adb -s <送信側> shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropTest#signalFromSendScreen -e sendBeacon true jp.linkserver.yajudrop.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+- `quick=listening` から15秒以内に、別のターミナルで送信側のコマンドを実行する。
+  通知を求めない合図が届くこと、LocalSendに戻ると探索が止まることを確認する。
+  停止後は観測側のみ `-e beacon absent` で再確認する。標準の送信画面からの合図を
+  調べる場合は `-e beacon present` にして、もう一方で標準の送信画面を開く。
+- 受信広告を確認するには、観測側のメソッド名を `connectionsAdvertisement` に変更し、
+  `-e beacon silent` を `-e connectionsBeacon sharing` に置き換える。
+  標準の受信画面またはQuick Share互換を有効にしたYajuDropを別端末で開く。
+  `nearby` はYajuDropのNearby、`both` は両サービスを検査する。
+  [通常の広告ヘッダー](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/connections/implementation/mediums/ble/ble_advertisement_header.cc)
+  と[拡張広告](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/connections/implementation/mediums/ble/ble_advertisement.cc)
+  の両方を調べる。サービスが別々に届く場合もある。Bluetoothアドレスや広告本文は記録しない。
+  標準サービスの広告やBloomフィルターの偽陽性もあるので、相手の確認と往復転送は別途実施する。
+
+### 従来の方式との共存
+
+両端末にテストAPKを入れ、受信試験を先に開始する。両方に同じ `-e transport NEARBY`
+または `-e transport LAN` を付け、送信側に `-e localAlias YD-QA-A -e quickPeer YD-QA-B`、
+受信側に `-e localAlias YD-QA-B -e quickPeer YD-QA-A` を指定する。LAN試験は同一Wi-Fiに接続し
+端末IDを、Nearbyでは双方の番号を照合する。Quick Share互換が有効な場合と両方に
+`-e quickEnabled false` を付けた場合を比べる。YajuDrop同士の結果は標準Quick Shareとの
+相互運用試験とは分けて記録する。
+
+### 大容量の直接受信
+
+通常ファイルを使う場合は、0から255までを繰り返した64 KiBを1ブロックとし、
+2 GiBなら `-e blocks 32768`、32ビット境界の直前なら `-e blocks 32767` にする。
+別の共有に誤って応答しないよう、先頭ファイル名を `-e expectedFirst YajuDrop-QC32768.bin` で照合できる。
+長時間試験では `-e transferTimeoutMs 3600000 -e ordinary true -e reportPhases true` を追加する。
+確認番号の一致を確認してから受信する。転送中にホームへ戻り、通知から復帰する。
+完了後には送受信バイト数、元データとのSHA-256の一致、一時ファイルの解放を確認する。
+端末内のコピーに十分な時間がかかる試験では `-e checkCopy true` で、
+受信完了後の確認処理が通信と別に進むことも検査する。
+
 ## 公式LocalSendとの往復
 
 1. [公式クライアント](https://github.com/localsend/localsend/releases) を別の端末で起動する。
@@ -59,6 +160,9 @@ ZIP64を含める場合は空き容量を17 GiB以上確保し、上のコマン
    相手が標準ポート以外を使う場合は `-e receiverPort <相手のポート>` を追加する。
    マルチキャスト経由の探索を試すには `-e discovery true` を追加する。
    返信前に送信方式をNearbyに変更して両方式の待機を確認するには `-e dual true` を追加する。
+   さらに `-e quickEnabled true` で、送信前と返信待ちの両方でQuick Shareが待機していることも検査する。
+   `-e quickEnabled false` ではQuick Shareが停止した状態で同じ往復を試す。
+   テスト中だけ送信端末の表示名を変える場合は `-e localAlias YD-QA-Sender` を指定する。
    経路の都合で返信元が別のアドレスになる場合は `-e returnIP <送信元IPv4>` を指定する。
 
 ```sh

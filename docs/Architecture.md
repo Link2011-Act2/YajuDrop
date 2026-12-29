@@ -7,9 +7,10 @@ Android APIから分離し、JVM上でもファイルとソケットを使って
 |---|---|
 | `container` | PNG構文、目録、分割ストリーム、無圧縮ZIP、整合性検証 |
 | `data` | 内蔵表紙、プレビュー、SAF、MediaStore、保存名 |
-| `session` | 処理段階、進捗、送信方式、両方式の受信待機、設定、履歴 |
+| `session` | 処理段階、進捗、送信方式、並行受信、設定、履歴 |
 | `transfer/lan` | LocalSend v2の探索とHTTPS、Android Keystore |
 | `transfer/nearby` | Google Play開発者サービスの接続とペイロード照合 |
+| `transfer/quickshare` | 公開端末の検出、Quick Shareのフレーム、番号照合、転送管理 |
 | `transfer/tap` | Reader ModeとHCEのAPDU |
 | `ui` | Compose画面、プレビューの描画、移動とモザイク |
 
@@ -24,12 +25,14 @@ Android APIから分離し、JVM上でもファイルとソケットを使って
 - 受信は利用者の承認後に転送を開始する。PNGは完全受信後に画像部分を読み、
   検証・抽出・一時ファイル再照合・保存の順に処理する。複数ファイルの展開は
   PNGの読み込みと独立した段階として、展開済みバイト数を計測する。
-- 標準LocalSendの通常ファイルは実際に一時PNGを作ってから抽出する。通常ファイルが
+- LocalSendやQuick Shareの通常ファイルは実際に一時PNGを作ってから抽出する。通常ファイルが
   含まれていたかどうかを履歴の `originalOnWire` に保存する。複数のPNGと通常ファイルを
   一緒に受け取った場合もまとめて公開する。混在時のアニメーションには
   新しく生成したPNGと、その先頭の元ファイルを使う。
 - 変換中は `MORPH_MS` と処理済みバイト数の両方でタイル進行を制限する。通信中は
   ビューの高さに転送割合を乗じる。最終成功通知までは100%にしない。
+  高速な通信へ切り替わる前の少量のサンプルは、転送全体の残り時間の予測から外す。
+  通知は状態、パーセント、キャンセル可否など画面に表示する値が変化したときだけ更新する。
 - 表紙一覧の横幅と転送時の枠は画像の縦横比に合わせる。準備中はプリセットの寸法を使い、
   デコード後は画像の実寸を優先する。ぼかし背景は縦横比が異なる元ファイルのプレビューだけに使う。
 - MediaStoreの `IS_PENDING` で全件を非公開にして書き込み、同期後にまとめて確定する。
@@ -47,8 +50,9 @@ OSによるプロセス終了後の自動再送は行わない。
 ## 受信待機
 
 Activityの再開時に方式ごとの権限を確認し、`NetworkHub` がLocalSendとNearbyの受信を並行して開始する。
+Quick Share互換がオンで利用できる場合は同じ承認画面にQuick Shareの要求も届ける。
 送信方式を切り替えると探索と送信先一覧だけが変わる。画面移動やActivityの再生成でも待機を維持する。
-Wi-Fiの変更時はLAN側だけ、端末名の変更時は両方を更新する。古い接続の通知は方式別の世代番号で除外する。
+Wi-Fiの変更時はLAN側だけ、端末名の変更時は有効な全方式を更新する。古い接続の通知は方式別の世代番号で除外する。
 最初に届いた要求だけを共通の承認画面に出す。受信・保存・履歴には実際に要求が届いた方式を使う。
 利用者が確認した受信要求と現在の要求が一致した場合だけ承認する。受信前のファイル選択は保持する。
 処理中の新規要求は断り、処理後は自動的に次の要求を受け付ける。
@@ -91,6 +95,77 @@ PINを求める相手には入力されたPINをHTTPSで送る。履歴には記
 受信成功後にURIから作業領域へコピーし、表紙IDも照合してから `ok:<UUID>` を送る。
 Nearbyによる保存先と作業領域の両方に本体が存在する間の空き容量を考慮し、
 申告サイズや実際の転送量が上限を超えた時点で中止する。
+
+## Quick Share
+
+実験的なファイル共有機能。Google Play開発者サービスの公開
+[Connections API](https://developers.google.com/nearby/connections/overview) を使い、
+その上で[共有プロトコル](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/sharing/proto/wire_format.proto)
+のファイル送受信に必要な範囲を実装している。標準アプリを開く共有インテントや非公開APIには依存しない。
+Googleがサードパーティー向けに互換性を保証している機能ではない。
+
+### 待機と通信経路
+
+- 初期状態はオフ。`QuickShareTransport` はオンの間だけ、非公開のバインドサービスを
+  `:quickshare` プロセスに起動する。同じConnectionsクライアントに2つの広告を登録できないため、
+  アプリ内Nearbyと別のクライアントで `NearbySharing` を扱う。AIDLで渡すのは識別子、
+  ファイル情報、ユーザーの判断、進捗に限る。作業ディレクトリはアプリが発行したUUIDから解決する。
+- 並行待機中はNearbyの広告を省電力モードにしてBluetooth Classicの競合を抑える。
+  送信先の探索は選択中の1方式に限定する。Quick Shareでは公開名のある端末を対象にする。
+  端末名は相手が指定した表示情報として扱い、接続の承認には毎回番号の照合を必要とする。
+- 前面ではAndroidのBLEスキャンを[Fast Initiation](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/sharing/internal/api/fast_init_ble_beacon.h)
+  のサービスデータ（FE2C、モデルID FC128E）に限定して併用する。標準サービスと広告の登録先が
+  競合する場合に備え、送信画面を開いた合図の2.8秒後に、接続中でなければ受信広告を再登録する。
+  信号が連続する間は繰り返さない。広告だけで端末を識別したり、接続を承認したりしない。
+- Quick Shareで送信先を探す間は、[通知を求めない形式](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/sharing/fast_initiation/nearby_fast_initiation.h)
+  の非接続型BLE広告を最長8秒送る。広告には毎回異なる乱数を使い、ユーザー名、ファイル名、
+  認証情報を含めない。広告枠に空きがない場合もConnectionsの探索は続く。検出がないまま
+  10秒経過したときに限り、接続開始前の探索を1回だけやり直す。
+  送信方式の変更時は探索と送信用の広告を止め、設定をオフにすると受信広告、スキャン、
+  サービスのバインドも終了する。標準サービスの無効化や設定変更は行わない。
+- Bluetooth、BLE、同一LAN、Wi-Fi Directや一時アクセスポイントへの切り替えは
+  Google Play開発者サービスが相手と交渉する。受信と大きなファイルの送信では
+  [ConnectionType.DISRUPTIVE](https://developers.google.com/android/reference/com/google/android/gms/nearby/connection/ConnectionType)
+  を指定する。接続中のWi-Fiが一時的に切れることがある。
+  対応媒体の一覧と実際に採用された媒体は異なる。Wi-Fi Directのグループをアクセスポイントとして
+  使う `WIFI_HOTSPOT` と、直接の `WIFI_DIRECT` は区別する。アプリから特定の媒体は強制しない。
+
+### セッションと承認
+
+1. バイナリの端末情報を交換し、Connectionsで暗号化接続を確立する。UKEY2と暗号化、
+   完全性検証はGoogle Play開発者サービスが処理する。公開された
+   [ConnectionInfo](https://developers.google.com/android/reference/com/google/android/gms/nearby/connection/ConnectionInfo)
+   の認証トークンから[共有セッション](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/sharing/share_session.cc)
+   と同じ4桁の番号を計算する。トークンや番号は履歴に記録しない。
+2. 暗号化されたBYTESでV1の制御フレームを交換する。連絡先証明書を持たない公開共有なので
+   `PAIRED_KEY_RESULT` は `UNABLE` を返す。本人確認を省略する経路は持たない。
+3. 送信時は `INTRODUCTION` で生成済みPNGの名前、サイズ、MIME、ペイロードIDを提示する。
+   相手の承認と送信側の番号確認がそろってから、Androidが高速化の開始に使う
+   `PROGRESS_UPDATE.start_transfer` を送り、PNGをFILEで送信する。
+   この制御フレームの進捗値は画面に使わない。
+4. 受信時は案内と送信側の承認が前後しても、案内の検証と受信側の判断を待つ。
+   承認前のFILE、範囲外のファイル数・サイズ、不正な名前、未申告IDや重複を拒否する。
+   制御フレームは最大32 KiB。ファイル以外の共有、再開要求、後続バッチは対象外。
+5. 進捗は申告済みFILEのバイト数の合計から求める。読み取り可能な場合のみ専用の
+   読み取りハンドルで先頭256バイトを確認する。ヘッダーのCRCを検査し、該当する内蔵画像か
+   通常ファイル用の表紙を表示する。先頭を読めない場合は表紙を推測しない。
+   全件のFILE到着、SUCCESSと長さの一致後、受信URIから一時領域にコピーしながら
+   SHA-256とCRC-32を計算する。この処理の進捗は通信の進捗と分ける。
+   通常ファイルも格納済みPNGも同じ一時コピーを検証・復元・保存処理に渡す。
+
+ファイル以外のデータを受け取った場合や、転送停止・タイムアウト時には未完了の結果を公開しない。
+中断時はペイロードをキャンセルし、接続と受信URIを解放する。接続の承認は60秒、
+ファイルの進捗が途絶えた場合は90秒を上限とする。
+
+### 参照した公開実装
+
+Google Nearbyの[共有処理](https://github.com/google/nearby/tree/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/sharing)
+と[通信処理](https://github.com/google/nearby/tree/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/connections)、
+[NearDrop](https://github.com/grishka/NearDrop/blob/add655c6c5a40b9ba03c0329b598f2817185f5a9/PROTOCOL.md)、
+[QShare](https://github.com/kanin-design/QShare/tree/2a26e30a978d2344c05f6927c44cedc25fecaf35)、
+[pyquickshare](https://github.com/teaishealthy/pyquickshare/tree/6110397fa8f782722b519559bc19af9ac32a8cb6)
+を参照した。これらのソース、生成クラスや実行バイナリは同梱しない。
+制御フレームの読み書きにはProtobuf Java Liteを使う。利用条件は[NOTICE](../NOTICE)に記載している。
 
 ## NFC
 
