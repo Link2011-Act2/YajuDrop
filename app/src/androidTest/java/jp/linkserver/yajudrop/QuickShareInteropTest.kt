@@ -47,21 +47,7 @@ class QuickShareInteropTest {
         val rounds = args.getString("scanRounds", "0").toInt()
         Assume.assumeTrue(rounds != 0)
         require(rounds in 1..12)
-        val options = app.prefs.options.value
-        val hub = app.hub
-        val input = File.createTempFile("discovery", ".txt", app.cacheDir)
-        var fixture: Saved? = null
-        try {
-            input.writeText("Quick Share")
-            val file = Storage(app).save(listOf(Output(input, input.name, "text/plain", false)), { _, _ -> }, {}).single()
-            fixture = file
-            rule.runOnUiThread {
-                app.prefs.update(options.copy(alias = "YajuDrop-QA", route = Route.LAN, quickShare = true))
-                app.select(listOf(file.uri))
-            }
-            rule.waitUntil(30_000) { app.files.value.preview != null &&
-                hub.nearbyState.value.ready && hub.quickState.value.ready }
-            val radio = hub.connection(Route.QUICK_SHARE) as RadioTransport
+        withSelectedFile { hub, radio ->
             val misses = mutableListOf<Int>()
             for (round in 1..rounds) {
                 val start = android.os.SystemClock.elapsedRealtime()
@@ -81,6 +67,41 @@ class QuickShareInteropTest {
                 assertTrue(hub.nearbyState.value.ready)
             }
             assertTrue("Discovery missed attempts $misses", misses.isEmpty())
+        }
+    }
+
+    /** Pair with QuickShareBeaconTest on the other phone. No connection request is sent. */
+    @Test fun signalFromSendScreen() {
+        Assume.assumeTrue(args.getString("sendBeacon") == "true")
+        withSelectedFile { hub, radio ->
+            assertFalse(radio.scanning)
+            rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
+            rule.waitUntil(5_000) { radio.scanning }
+            status("searching")
+            // Keep the actual search screen visible for a separate phone to sample BLE.
+            android.os.SystemClock.sleep(5_000)
+            rule.onNode(hasText(Route.LAN.title) and isSelectable()).performClick()
+            rule.waitUntil(5_000) { !radio.scanning && hub.quickState.value.peers.isEmpty() }
+            status("stopped")
+        }
+    }
+
+    private fun withSelectedFile(check: (NetworkHub, RadioTransport) -> Unit) {
+        val options = app.prefs.options.value
+        val hub = app.hub
+        val input = File.createTempFile("discovery", ".txt", app.cacheDir)
+        var fixture: Saved? = null
+        try {
+            input.writeText("Quick Share")
+            val file = Storage(app).save(listOf(Output(input, input.name, "text/plain", false)), { _, _ -> }, {}).single()
+            fixture = file
+            rule.runOnUiThread {
+                app.prefs.update(options.copy(alias = "YajuDrop-QA", route = Route.LAN, quickShare = true))
+                app.select(listOf(file.uri))
+            }
+            rule.waitUntil(30_000) { app.files.value.preview != null &&
+                hub.nearbyState.value.ready && hub.quickState.value.ready }
+            check(hub, hub.connection(Route.QUICK_SHARE) as RadioTransport)
         } finally {
             rule.runOnUiThread {
                 app.hub.dismiss()
@@ -160,10 +181,11 @@ class QuickShareInteropTest {
                 } else {
                     rule.waitUntil(90_000) { app.confirm.value != null || app.frame.value?.phase?.ended == true }
                     assertNotNull(app.frame.value?.error, app.confirm.value)
+                    checkPromptAfterRecreation { app.confirm.value }
                     status("compare PIN")
                 }
             } else {
-                rule.waitUntil(115_000) { app.hub.incoming.value != null }
+                rule.waitUntil(args.getString("offerTimeoutMs")?.toLong() ?: 115_000) { app.hub.incoming.value != null }
                 val offer = checkNotNull(app.hub.incoming.value)
                 assertEquals(route, offer.peer.route)
                 assertTrue("Unexpected sender", offer.peer.alias == partner)
@@ -174,6 +196,7 @@ class QuickShareInteropTest {
                     status("compare ID " + offer.peer.fingerprint.take(12))
                 } else {
                     assertTrue(offer.digits?.matches(Regex("[0-9]{4}")) == true)
+                    checkPromptAfterRecreation { app.hub.incoming.value }
                     status("compare PIN")
                 }
                 val offeredAt = android.os.SystemClock.elapsedRealtime()
@@ -186,7 +209,28 @@ class QuickShareInteropTest {
                     return
                 }
             }
-            rule.waitUntil(args.getString("transferTimeoutMs")?.toLong() ?: 300_000L) {
+            val timeout = args.getString("transferTimeoutMs")?.toLong() ?: 300_000L
+            args.getString("recreateAt")?.toInt()?.let { target ->
+                require(target in 1..90)
+                rule.waitUntil(timeout) {
+                    val frame = app.frame.value
+                    frame != null && (frame.phase.ended || frame.phase == Phase.TRANSFER && frame.percent >= target)
+                }
+                val previous = checkNotNull(app.frame.value)
+                assertEquals(previous.error ?: "Use a larger test file", Phase.TRANSFER, previous.phase)
+                val connection = checkNotNull(hub.connection(route))
+                rule.activityRule.scenario.recreate()
+                val current = checkNotNull(app.frame.value)
+                assertEquals(route, current.route)
+                assertEquals(previous.action, current.action)
+                if (current.phase == Phase.TRANSFER) {
+                    assertSame(connection, hub.connection(route))
+                    assertEquals(previous.total, current.total)
+                    assertTrue(current.bytes >= previous.bytes)
+                }
+                status("recreated at ${previous.percent}%")
+            }
+            rule.waitUntil(timeout) {
                 // Avoid driving Compose's test clock continuously while only the service is visible.
                 if (!app.visible) runBlocking {
                     withTimeoutOrNull(750) { app.frame.first { it?.phase?.ended == true } }
@@ -266,6 +310,16 @@ class QuickShareInteropTest {
             saved.forEach { app.contentResolver.delete(it.uri, null, null) }
             generated.delete()
         }
+    }
+
+    private fun checkPromptAfterRecreation(prompt: () -> Any?) {
+        if (args.getString("recreatePrompt") != "true") return
+        val before = checkNotNull(prompt())
+        rule.activityRule.scenario.recreate()
+        rule.waitForIdle()
+        assertSame(before, prompt())
+        rule.onNodeWithText("相手と同じ番号か確認してください").assertIsDisplayed()
+        status("confirmation restored")
     }
 
     @Test fun sendToQuickShare() = exercise(true)
