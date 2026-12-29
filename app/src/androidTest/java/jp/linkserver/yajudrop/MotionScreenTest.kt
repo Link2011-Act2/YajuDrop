@@ -22,9 +22,11 @@ import jp.linkserver.yajudrop.ui.Approval
 import jp.linkserver.yajudrop.ui.MotionStage
 import jp.linkserver.yajudrop.ui.PairButtons
 import jp.linkserver.yajudrop.ui.ProgressScreen
+import jp.linkserver.yajudrop.ui.tileTime
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class MotionScreenTest {
     @get:Rule val rule = createComposeRule()
@@ -72,6 +74,37 @@ class MotionScreenTest {
             if (pixel.blue > .95f && pixel.red < .05f) blue++
         }
         assertTrue("Red=$red, blue=$blue", red > 12 && blue > 12)
+    }
+
+    @Test fun resizingAndReversingRebuildsTheMosaic() {
+        var frame by mutableStateOf(initial(Action.ENCODE, Phase.ENCODE, 50))
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                MotionStage(frame, false, Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 220.dp).testTag("grid"))
+            }
+        }
+        val stage = rule.onNodeWithTag("grid")
+        for (reverse in listOf(false, true)) {
+            for (width in listOf(32, 60, 24)) {
+                val blue = Bitmap.createBitmap(width, 32, Bitmap.Config.ARGB_8888)
+                    .apply { eraseColor(android.graphics.Color.BLUE) }
+                rule.runOnUiThread {
+                    frame = frame.copy(cover = blue, action = if (reverse) Action.RECEIVE else Action.ENCODE,
+                        phase = if (reverse) Phase.DECODE else Phase.ENCODE)
+                }
+                val pixels = stage.captureToImage().toPixelMap()
+                val rows = (13f * pixels.height / pixels.width).roundToInt().coerceIn(5, 16)
+                // Compare the hue at every interior tile, outside the rounded frame corners.
+                for (row in 1 until rows - 1) for (col in 1..11) {
+                    val color = pixels[(2 * col + 1) * pixels.width / 26, (2 * row + 1) * pixels.height / (2 * rows)]
+                    val delay = tileTime(col, row, 13, rows)
+                    val start = if (reverse) .77f - delay else delay
+                    val switched = (.5f - start) / .23f >= .5f
+                    assertEquals("reverse=$reverse width=$width tile=$col,$row",
+                        switched != reverse, color.blue > color.red)
+                }
+            }
+        }
     }
 
     private fun assertHeight(action: Action, filled: Float, reduced: Boolean = false) {

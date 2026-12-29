@@ -11,7 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
@@ -60,35 +60,46 @@ internal fun tileTime(x: Int, y: Int, width: Int, height: Int): Float {
     return .77f * (.33f * x / width + .44f * (height - y - 1) / height + .23f * noise)
 }
 
-// Reveal the destination in tiles, whether it contains a photo or a file type label.
-private fun ContentDrawScope.mosaic(t: Float, reverse: Boolean) {
-    if (t <= 0f) return
-    if (t >= 1f) return drawContent()
+// Keep the geometry until the viewport changes. Only the reveal fraction and
+// the active highlights change per frame, including during a long conversion.
+private fun Modifier.mosaic(reverse: Boolean, fraction: () -> Float) = drawWithCache {
     val columns = 13
-    val rows = (columns * size.height / size.width).roundToInt().coerceIn(5, 16)
+    val rows = (columns * size.height / size.width.coerceAtLeast(1f)).roundToInt().coerceIn(5, 16)
     val dx = size.width / columns
     val dy = size.height / rows
-    val mask = Path()
-    val pulses = mutableListOf<Pair<Rect, Float>>()
-    for (row in 0 until rows) for (col in 0 until columns) {
+    val starts = FloatArray(columns * rows)
+    val tiles = Array(starts.size) { i ->
+        val row = i / columns
+        val col = i % columns
         val offset = tileTime(col, row, columns, rows)
-        val start = if (reverse) .77f - offset else offset
-        val step = ((t - start) / .23f).coerceIn(0f, 1f)
-        if (step == 0f) continue
-        val left = (col * dx).roundToInt().toFloat()
-        val top = (row * dy).roundToInt().toFloat()
-        val tile = Rect(left, top, ((col + 1) * dx).roundToInt().toFloat(),
+        starts[i] = if (reverse) .77f - offset else offset
+        Rect((col * dx).roundToInt().toFloat(), (row * dy).roundToInt().toFloat(),
+            ((col + 1) * dx).roundToInt().toFloat(),
             ((row + 1) * dy).roundToInt().toFloat())
-        if (step >= .5f) mask.addRect(tile)
-        if (step < 1f) pulses += tile to step
     }
-    clipPath(mask) { this@mosaic.drawContent() }
-    pulses.forEach { (tile, step) ->
-        val wave = sin(step * PI.toFloat())
-        val inset = tile.width * .24f * wave
-        drawRoundRect(Color.White.copy(alpha = wave * .38f),
-            Offset(tile.left + inset, tile.top + inset), Size(tile.width - 2 * inset, tile.height - 2 * inset),
-            CornerRadius(inset, inset))
+    val mask = Path()
+    val pulses = FloatArray(tiles.size)
+    onDrawWithContent {
+        val t = fraction()
+        if (t <= 0f) return@onDrawWithContent
+        if (t >= 1f) return@onDrawWithContent drawContent()
+        mask.rewind()
+        for (i in tiles.indices) {
+            val step = (t - starts[i]) / .23f
+            if (step >= .5f) mask.addRect(tiles[i])
+            pulses[i] = step
+        }
+        clipPath(mask) { this@onDrawWithContent.drawContent() }
+        for (i in tiles.indices) {
+            val step = pulses[i]
+            if (step <= 0f || step >= 1f) continue
+            val tile = tiles[i]
+            val wave = sin(step * PI.toFloat())
+            val inset = tile.width * .24f * wave
+            drawRoundRect(Color.White.copy(alpha = wave * .38f),
+                Offset(tile.left + inset, tile.top + inset), Size(tile.width - 2 * inset, tile.height - 2 * inset),
+                CornerRadius(inset, inset))
+        }
     }
 }
 
@@ -166,12 +177,13 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
                     }
                 }
                 Layer(before, Modifier.matchParentSize())
-                if (morph && after != null) {
-                    Layer(after, Modifier.matchParentSize().drawWithContent {
-                        val t = if (reduced) { if (frame.finished) 1f else 0f }
-                            else minOf(progress.value, frame.fraction, timed.value)
-                        mosaic(t, frame.phase == Phase.DECODE)
-                    }.background(colors.surfaceContainerHigh))
+                if (morph && after != null && (!reduced || frame.finished)) {
+                    val target = rememberUpdatedState(frame.fraction)
+                    val reverse = frame.phase == Phase.DECODE
+                    val reveal = if (reduced) Modifier else remember(progress, timed, reverse) {
+                        Modifier.mosaic(reverse) { minOf(progress.value, target.value, timed.value) }
+                    }
+                    Layer(after, Modifier.matchParentSize().then(reveal).background(colors.surfaceContainerHigh))
                 }
             }
         }
