@@ -1,6 +1,8 @@
 package jp.linkserver.yajudrop
 
 import android.app.ActivityManager
+import android.app.Notification
+import android.app.PendingIntent
 import android.os.Bundle
 import android.os.Process
 import android.util.Base64
@@ -210,6 +212,7 @@ class QuickShareInteropTest {
         val options = app.prefs.options.value
         val generated = File(app.cacheDir, "YajuDrop-QS-" + UUID.randomUUID())
         val saved = mutableListOf<Saved>()
+        var verifiedOffer = false
         val counts = args.getString("blocks", "32").split(',').map(String::toInt)
         require(counts.size in 1..256 && counts.all { it in 0..32768 })
         require(counts.sum() <= 32768)
@@ -277,6 +280,23 @@ class QuickShareInteropTest {
                     rule.waitUntil(90_000) { app.confirm.value != null || app.frame.value?.phase?.ended == true }
                     assertNotNull(app.frame.value?.error, app.confirm.value)
                     checkPromptAfterRecreation { app.confirm.value }
+                    if (args.getString("checkPairNotice") == "true") {
+                        val prompt = checkNotNull(app.confirm.value)
+                        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+                        rule.waitUntil(8_000) {
+                            manager.activeNotifications.any { it.id == TransferService.PROGRESS_ID &&
+                                it.notification.extras.getString(Notification.EXTRA_TITLE) == "相手と同じ番号か確認してください" }
+                        }
+                        val notice = manager.activeNotifications.single { it.id == TransferService.PROGRESS_ID }
+                        val activity = rule.activity
+                        rule.runOnUiThread { assertTrue(activity.moveTaskToBack(true)) }
+                        rule.waitUntil(5_000) { !app.visible }
+                        notice.notification.contentIntent.send()
+                        rule.waitUntil(8_000) { app.visible }
+                        assertSame(prompt, app.confirm.value)
+                        rule.onNodeWithText("相手と同じ番号か確認してください").assertIsDisplayed()
+                        status("pairing notification opened")
+                    }
                     status("compare PIN")
                 }
             } else {
@@ -287,6 +307,7 @@ class QuickShareInteropTest {
                 args.getString("expectedFirst")?.let { file ->
                     assertTrue("Unexpected first attachment", offer.names.firstOrNull() == file)
                 }
+                verifiedOffer = true
                 if (route == Route.LAN) {
                     status("compare ID " + offer.peer.fingerprint.take(12))
                 } else {
@@ -306,6 +327,9 @@ class QuickShareInteropTest {
             }
             val timeout = args.getString("transferTimeoutMs")?.toLong() ?: 300_000L
             val radioBeforeFailure = hub.connection(route)
+            val cancelIntent = args.getString("notificationAt")?.toInt()?.let {
+                checkNotification(it, expected == "cancel", timeout)
+            }
             args.getString("dropRadioAt")?.toInt()?.let { target ->
                 require(route == Route.QUICK_SHARE && expected == "disconnect" && target in 1..90)
                 rule.waitUntil(timeout) {
@@ -345,7 +369,16 @@ class QuickShareInteropTest {
                 app.frame.value?.phase?.ended == true
             }
             val result = checkNotNull(app.frame.value)
-            saved += result.saved
+            if (cancelIntent != null) {
+                val manager = app.getSystemService(android.app.NotificationManager::class.java)
+                rule.waitUntil(8_000) { manager.activeNotifications.none { it.id == TransferService.PROGRESS_ID } }
+                try {
+                    cancelIntent.send()
+                    fail("Cancel action outlived the transfer")
+                } catch (_: PendingIntent.CanceledException) {
+                    status("notification released")
+                }
+            }
             assertEquals(route, result.route)
             val phase = when (expected) {
                 "cancel" -> Phase.CANCELLED
@@ -430,6 +463,10 @@ class QuickShareInteropTest {
         } finally {
             rule.runOnUiThread {
                 observer.cancel()
+                // A notification or rotation assertion can fail after the file has been published.
+                val frame = app.frame.value
+                if (verifiedOffer && frame?.action == Action.RECEIVE &&
+                    frame.route == route && frame.peer == partner) saved += frame.saved
                 app.cancel()
                 app.hub.dismiss()
                 app.dismiss()
@@ -439,6 +476,57 @@ class QuickShareInteropTest {
             saved.forEach { app.contentResolver.delete(it.uri, null, null) }
             generated.deleteRecursively()
         }
+    }
+
+    /** Leave the app, then tap its actual ongoing notification or its cancel action. */
+    private fun checkNotification(percent: Int, cancel: Boolean, timeout: Long): PendingIntent {
+        require(percent in 1..80)
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+        assertTrue("Allow notifications on this test device", manager.areNotificationsEnabled())
+        rule.waitUntil(timeout) {
+            val frame = app.frame.value
+            frame != null && (frame.phase.ended || frame.phase == Phase.TRANSFER && frame.percent >= percent)
+        }
+        val before = checkNotNull(app.frame.value)
+        assertEquals("Use a larger file", Phase.TRANSFER, before.phase)
+        val connection = checkNotNull(app.hub.connection(checkNotNull(before.route)))
+        val activity = rule.activity
+        rule.runOnUiThread { assertTrue(activity.moveTaskToBack(true)) }
+        rule.waitUntil(5_000) { !app.visible }
+        fun transferNotice() = manager.activeNotifications.singleOrNull {
+            it.id == TransferService.PROGRESS_ID
+        }?.notification?.takeIf {
+            it.extras.getString(Notification.EXTRA_TITLE) == before.status &&
+                it.extras.getInt(Notification.EXTRA_PROGRESS) > 0
+        }
+        rule.waitUntil(8_000) { transferNotice() != null }
+        val notification = checkNotNull(transferNotice())
+        val shown = notification.extras.getInt(Notification.EXTRA_PROGRESS)
+        assertEquals(100, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertTrue(notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0)
+        assertEquals(app.packageName, notification.contentIntent.creatorPackage)
+        val action = checkNotNull(notification.actions).single { it.title.toString() == "キャンセル" }
+        assertEquals(app.packageName, action.actionIntent.creatorPackage)
+        assertTrue(shown in 1..checkNotNull(app.frame.value).percent)
+        status("notification " + (if (cancel) "cancel" else "open") + " at $shown%")
+        if (args.getString("invokeNotification") == "true") {
+            // Use the real PendingIntent registered with Android. This tests its action;
+            // an end-to-end tap in the vendor's shade is a separate manual check.
+            (if (cancel) action.actionIntent else notification.contentIntent).send()
+        }
+        rule.waitUntil(30_000) { if (cancel) app.frame.value?.phase?.ended == true else app.visible }
+        val after = checkNotNull(app.frame.value)
+        assertEquals(before.route, after.route)
+        if (cancel) {
+            assertEquals(Phase.CANCELLED, after.phase)
+            assertFalse(app.visible)
+        } else {
+            assertEquals("Use a larger file", Phase.TRANSFER, after.phase)
+            assertSame(connection, app.hub.connection(checkNotNull(after.route)))
+            assertTrue(after.bytes >= before.bytes)
+            assertEquals(before.total, after.total)
+        }
+        return action.actionIntent
     }
 
     private fun checkPromptAfterRecreation(prompt: () -> Any?) {

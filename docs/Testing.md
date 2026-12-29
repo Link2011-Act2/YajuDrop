@@ -104,6 +104,17 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
    転送中も試す場合は数十MiB以上のデータで `-e recreateAt 15` を追加する。
    15%以上になったところで再生成し、転送の向きと接続、バイト数の連続性を検査する。
 
+通知のテストは通知を許可して十分大きなファイルを選び、片方の試験に
+`-e notificationAt 6` を付ける。転送が6%に達するとアプリが背面に移る。
+`notification open` が出たら30秒以内に進行中の通知をタップする。
+同じ接続で転送を続けられることと、通知に表示された進捗が実際の転送量を超えていないことを確認する。
+中止も試す場合は `-e expect cancel` を併用し、`notification cancel` が出たら
+通知の「キャンセル」を押す。いずれの場合も転送終了後に以前の操作が無効になることを検査する。
+`-e invokeNotification true` では、Androidに登録した通知から実際の `PendingIntent` を取り出して
+呼び出す。通知欄の見え方やタップ操作は機種ごとに、オプションを付けずに別途確認する。
+送信側の `-e checkPairNotice true` は、番号の確認が必要になった時点で通知の案内を確認し、
+通知から同じ確認画面に戻る操作を試す。試験中も番号照合は両端末で行う。
+
 探索だけを繰り返す場合は、送信試験のメソッド名を `rediscoverStockPeer` に変更して
 `-e scanRounds 6` を付ける。相手は受信画面を開いたままにする。試験は接続要求を送らず、
 Quick ShareとLocalSendを往復し、各回の再発見、前回の候補の消去、Nearby待機の継続を確認する。

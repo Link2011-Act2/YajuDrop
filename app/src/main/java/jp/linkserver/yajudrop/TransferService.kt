@@ -14,11 +14,19 @@ import kotlinx.coroutines.flow.*
 internal data class TransferNotice(
     val title: String, val percent: Int, val indeterminate: Boolean, val canCancel: Boolean,
 ) {
-    constructor(frame: Frame) : this(frame.status, frame.percent, frame.total == 0L && !frame.finished, frame.canCancel)
+    constructor(frame: Frame, comparing: Boolean = false, enteringPin: Boolean = false) : this(
+        when {
+            frame.phase == Phase.CONNECT && comparing -> "相手と同じ番号か確認してください"
+            frame.phase == Phase.CONNECT && enteringPin -> "PINを入力してください"
+            else -> frame.status
+        },
+        frame.percent, frame.total == 0L && !frame.finished, frame.canCancel,
+    )
 }
 
 class TransferService : Service() {
     companion object {
+        internal const val PROGRESS_ID = 71
         const val RESULT_ID = 72
     }
 
@@ -26,13 +34,16 @@ class TransferService : Service() {
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private var monitor: Job? = null
     private var lock: PowerManager.WakeLock? = null
+    private var cancelKey: String? = null
+    private var cancelAction: PendingIntent? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "cancel") {
-            app.cancel()
-            if (!app.active) finish()
+            // A tap can still be in flight when the next transfer starts.
+            if (cancelKey != null && intent.getStringExtra("session") == cancelKey) app.cancel()
+            if (monitor == null && !app.active) stopSelf(startId)
             return START_NOT_STICKY
         }
         if (monitor?.isActive == true) return START_NOT_STICKY
@@ -46,7 +57,11 @@ class TransferService : Service() {
         try {
             manager.createNotificationChannel(NotificationChannel("transfers", "転送と変換", NotificationManager.IMPORTANCE_LOW))
             val initial = TransferNotice(frame)
-            startForeground(71, notification(initial), type)
+            cancelKey = java.util.UUID.randomUUID().toString()
+            cancelAction = PendingIntent.getService(this, 1, Intent(this, TransferService::class.java)
+                .setAction("cancel").putExtra("session", cancelKey),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+            startForeground(PROGRESS_ID, notification(initial), type)
             lock = getSystemService(PowerManager::class.java).newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK, "YajuDrop:transfer").apply {
                 setReferenceCounted(false)
@@ -55,10 +70,13 @@ class TransferService : Service() {
             monitor = app.scope.launch {
                 // An unchanged percentage during a long transfer needs no timer or Binder call.
                 var shown = initial
-                app.frame.filterNotNull().takeWhile { !it.phase.ended }
-                    .map(::TransferNotice).distinctUntilChanged().conflate().collect { next ->
+                combine(app.frame.filterNotNull(), app.confirm, app.pin) { current, confirmation, pin ->
+                    if (current.phase.ended) null
+                    else TransferNotice(current, confirmation != null, pin != null)
+                }.takeWhile { it != null }.filterNotNull().distinctUntilChanged().conflate()
+                    .collect { next ->
                         if (shown != next) {
-                            manager.notify(71, notification(next))
+                            manager.notify(PROGRESS_ID, notification(next))
                             shown = next
                         }
                         delay(800)
@@ -91,16 +109,23 @@ class TransferService : Service() {
         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
 
     private fun notification(notice: TransferNotice): Notification {
-        val cancel = PendingIntent.getService(this, 1, Intent(this, TransferService::class.java)
-            .setAction("cancel"), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, "transfers")
             .setSmallIcon(R.drawable.ic_drop).setContentTitle(notice.title).setContentIntent(openApp())
+            .apply {
+                // The sender may need to return immediately to compare the pairing code.
+                if (app.frame.value?.route != null) {
+                    setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                }
+            }
             .setProgress(100, notice.percent, notice.indeterminate)
             .setOngoing(true).setOnlyAlertOnce(true)
-            .apply { if (notice.canCancel) addAction(0, "キャンセル", cancel) }.build()
+            .apply { if (notice.canCancel) addAction(0, "キャンセル", cancelAction) }.build()
     }
 
     private fun releaseMonitor() {
+        cancelKey = null
+        cancelAction?.cancel()
+        cancelAction = null
         monitor?.cancel()
         monitor = null
         lock?.takeIf { it.isHeld }?.release()
