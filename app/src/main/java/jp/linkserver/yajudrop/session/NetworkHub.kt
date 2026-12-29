@@ -67,10 +67,15 @@ class NetworkHub(
     fun listen(allowed: Set<Route>, searchRoute: Route?, refresh: Route? = null) {
         if (!visible() || busy()) return
         searching = searchRoute
+        // Resolve eligibility before starting either radio. A remembered opt-in on a device
+        // that can no longer use Quick Share must not put Nearby into low-power mode.
         for ((route, receiver) in receivers) {
             receiver.enabled = route in allowed && (route != Route.QUICK_SHARE || prefs.options.value.quickShare)
+            if (!receiver.enabled) receiver.stop()
+        }
+        for ((route, receiver) in receivers) {
+            if (!receiver.enabled) continue
             when {
-                !receiver.enabled -> receiver.stop()
                 receiver.needsStart() -> receiver.start()
                 route == refresh && receiver.state.value.ready && incoming.value == null -> {
                     if (route != Route.LAN) receiver.stopScan()
@@ -179,7 +184,7 @@ class NetworkHub(
         }
 
         fun needsStart() = alias != prefs.options.value.alias || restartRequired ||
-            route == Route.NEARBY && shareRadio != prefs.options.value.quickShare ||
+            route == Route.NEARBY && shareRadio != quick.enabled ||
             (connection == null && !state.value.starting)
 
         fun stop(next: Discovery = Discovery(route)) {
@@ -201,7 +206,7 @@ class NetworkHub(
             val token = generation.get()
             val name = prefs.options.value.alias
             alias = name
-            shareRadio = prefs.options.value.quickShare
+            shareRadio = quick.enabled
             state.value = Discovery(route, starting = true)
 
             fun found(peer: Peer) {

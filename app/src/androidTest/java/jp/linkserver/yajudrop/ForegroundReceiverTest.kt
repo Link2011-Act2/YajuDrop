@@ -195,6 +195,26 @@ class ForegroundReceiverTest {
         mode(Route.LAN).assertIsSelected()
     }
 
+    @Test fun unavailableQuickShareRestoresIndependentNearbyAdvertising() {
+        val hub = app.hub
+        val lan = hub.connection(Route.LAN)
+        rule.runOnUiThread { app.prefs.update(app.prefs.options.value.copy(quickShare = true)) }
+        rule.waitUntil(20_000) { hub.quickState.value.ready && hub.nearbyState.value.ready }
+        val shared = hub.connection(Route.NEARBY)
+        rule.runOnUiThread { hub.listen(setOf(Route.LAN, Route.NEARBY), null) }
+        waitForBoth()
+        assertTrue(app.prefs.options.value.quickShare)
+        assertNull(hub.connection(Route.QUICK_SHARE))
+        val independent = hub.connection(Route.NEARBY)
+        assertNotSame(shared, independent)
+        rule.runOnUiThread { hub.listen(setOf(Route.LAN, Route.NEARBY), null) }
+        assertSame(independent, hub.connection(Route.NEARBY))
+        rule.runOnUiThread { hub.listen(Route.entries.toSet(), null) }
+        rule.waitUntil(20_000) { hub.quickState.value.ready && hub.nearbyState.value.ready }
+        assertNotSame(independent, hub.connection(Route.NEARBY))
+        assertSame(lan, hub.connection(Route.LAN))
+    }
+
     @Test fun rapidSwitchesPreserveBothListenersAndRenamingRefreshesBoth() {
         val originalLan = app.hub.connection(Route.LAN)
         val originalNearby = app.hub.connection(Route.NEARBY)
