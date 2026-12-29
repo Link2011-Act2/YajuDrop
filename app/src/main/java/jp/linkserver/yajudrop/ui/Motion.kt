@@ -144,11 +144,15 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
     Box(modifier.aspectRatio(frame.coverRatio ?: (4f / 3f)).clip(stageShape).background(colors.surfaceContainerHigh)
         .border(2.dp, colors.outlineVariant, stageShape)
         .semantics { contentDescription = frame.status }, contentAlignment = Alignment.Center) {
-        if (before == null) {
+        // A known cover can still be entirely above the frame while the first
+        // packet arrives. Keep the waiting indicator behind it until it is visible.
+        val arriving = frame.receiving && frame.phase == Phase.TRANSFER && !reduced && frame.percent == 0
+        if (before == null || arriving) {
             if (frame.phase.ended) Glyph(Symbol.FILE, Modifier.size(56.dp), colors.onSurfaceVariant)
             else if (reduced) Text(frame.action.label)
             else LoadingIndicator(Modifier.size(72.dp))
-        } else {
+        }
+        if (before != null) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 alpha = opacity
                 val p = progress.value.coerceIn(0f, frame.fraction)

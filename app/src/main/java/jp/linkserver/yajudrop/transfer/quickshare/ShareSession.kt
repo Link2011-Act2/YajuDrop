@@ -47,6 +47,7 @@ internal class ShareSession(
     private var coverReported = false
     private var lastActivity = 0L
     private var lastReport = 0L
+    private var reportedBytes = 0L
     private var closed = false
     private var terminal: Long? = null
     private val flushed = CompletableDeferred<Unit>()
@@ -273,7 +274,11 @@ internal class ShareSession(
         lastActivity = SystemClock.elapsedRealtime()
         while (!delivered.isCompleted) {
             withTimeoutOrNull(1500) { delivered.join() }
+            if (delivered.isCompleted) break
             if (SystemClock.elapsedRealtime() - lastActivity > 90_000) throw SocketTimeoutException()
+            // A burst may stop just before the next UI sample during a Wi-Fi
+            // handover. Flush only real bytes the previous report did not include.
+            report()
         }
         delivered.await()
     }
@@ -281,11 +286,13 @@ internal class ShareSession(
     private fun report() {
         val files = ledger ?: return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastReport >= 55 || files.complete) {
+        val complete = files.complete
+        if (complete || files.transferred > reportedBytes && now - lastReport >= 70) {
             events.progress(token, files.transferred, files.total, quality)
             lastReport = now
+            reportedBytes = files.transferred
         }
-        if (files.complete) delivered.complete(Unit)
+        if (complete) delivered.complete(Unit)
     }
 
     private val callback = object : PayloadCallback() {

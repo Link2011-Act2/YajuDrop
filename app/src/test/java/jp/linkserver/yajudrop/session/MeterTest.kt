@@ -35,6 +35,28 @@ class MeterTest {
         assertFalse(TransferNotice(frame.copy(finished = true)).indeterminate)
     }
 
+    @Test fun firstBytesAndAlreadySampledRadioUpdatesAreNotDropped() {
+        meter.progress(0, 100_000)
+        now += 2
+        meter.progress(500, 100_000)
+        assertEquals(500, frame.bytes)
+        assertEquals(0, frame.percent)
+        now += 4 // Two Binder callbacks can be dispatched close together after a pause.
+        meter.progress(1500, 100_000)
+        assertEquals(1500, frame.bytes)
+        assertEquals(1, frame.percent)
+        meter.phase(Phase.TRANSFER) { it.copy(route = Route.NEARBY) }
+        meter.progress(0, 100_000)
+        now++
+        meter.progress(1, 100_000)
+        assertEquals(1, frame.bytes)
+        meter.progress(100, 100_000)
+        assertEquals(1, frame.bytes)
+        now += 70
+        meter.progress(1500, 100_000)
+        assertEquals(1500, frame.bytes)
+    }
+
     @Test fun percentagesUseIntegerBytesAndRequireConfirmation() {
         for (n in 0L..100) {
             now += 100L

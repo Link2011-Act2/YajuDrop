@@ -103,6 +103,9 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
    試験後に元のIPv4アドレスと3方式の待機に戻るまで待ち、同じ端末のLocalSendの登録APIに
    元の指紋を指定してHTTPSで接続する。公式LocalSendとの相互運用は別途試験する。
    通信速度や単独のインターフェース名だけで経路を断定しない。
+   Wi-Fiを一時的にオフにできる端末では、512 KiB程度のファイルでも両方向を試す。
+   受信開始時の0%表示と待機表示、最初のバイト数、通信経路の変更中に進捗が先行しないことを確認する。
+   端末の設定がオフでも一時アクセスポイントが使われる場合がある。終了後は元の接続に戻す。
 7. `-e expect reject` は受信側で拒否、`-e expect timeout` は承認せずに待つ。
    `-e expect cancel` はYajuDropで転送中にキャンセル、`-e expect disconnect` は
    相手側で切断する。受信ファイルが公開されず、再接続できることを確認する。

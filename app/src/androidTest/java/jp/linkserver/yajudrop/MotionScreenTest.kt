@@ -169,6 +169,15 @@ class MotionScreenTest {
         Route.entries.forEach { mode(it).assertIsDisplayed().performClick().assertIsSelected() }
     }
 
+    @Test fun knownCoverAtZeroStillShowsAnActivityIndicator() {
+        render(initial(Action.RECEIVE, Phase.TRANSFER, 0))
+        val pixels = rule.onNodeWithTag("stage").captureToImage().toPixelMap()
+        val background = pixels[pixels.width / 8, pixels.height / 2]
+        val middle = pixels[pixels.width / 2, pixels.height / 2]
+        assertNotEquals("The receiver appears blank", background, middle)
+        assertFalse("The cover moved before the first byte", middle.blue > .95f && middle.green < .05f)
+    }
+
     @Test fun unidentifiedIncomingFileDoesNotShowAnAssumedPreset() {
         var frame by mutableStateOf(initial(Action.RECEIVE, Phase.TRANSFER, 80)
             .copy(cover = null, original = null, title = "表.xlsx", route = Route.QUICK_SHARE))
