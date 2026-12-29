@@ -42,8 +42,18 @@ class NetworkHub(
         scope.launch {
             incoming.collectLatest { item ->
                 if (item != null) {
+                    // Play services can switch Wi-Fi as soon as the *control* link
+                    // opens. Protect the first offer while the user is deciding too.
+                    protectTransfer(item.peer.route)
                     delay(70000)
                     dismiss(item)
+                } else if (quick.restartRequired) {
+                    // Accepting clears the prompt just before publishing PREPARE.
+                    // Leave an accepted transfer in charge of restarting the radio.
+                    yield()
+                    if (quick.enabled && quick.restartRequired && visible() && !busy() && incoming.value == null) {
+                        quick.start()
+                    }
                 }
             }
         }
@@ -129,9 +139,8 @@ class NetworkHub(
     }
 
     fun protectTransfer(route: Route?) {
-        // A Quick Share control connection may already start a Wi-Fi handover before
-        // the file prompt. It must not displace a live LAN or YajuDrop Nearby transfer.
         if (route == null || route == Route.QUICK_SHARE || !quick.enabled) return
+        if (quick.connection == null && !quick.state.value.starting) return
         quick.stop()
         quick.restartRequired = true
     }
@@ -216,6 +225,13 @@ class NetworkHub(
         }
 
         fun start(recovering: Boolean = false) {
+            // A permission change or Activity recreation can call listen() again
+            // while a different route's dialog is still on screen.
+            val offered = incoming.value?.peer?.route
+            if (route == Route.QUICK_SHARE && offered != null && offered != route) {
+                restartRequired = true
+                return
+            }
             val link = lanLink
             if (route == Route.LAN && link == null) return stop(wifiUnavailable())
             stop()

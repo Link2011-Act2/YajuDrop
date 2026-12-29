@@ -421,6 +421,11 @@ class QuickShareInteropTest {
                     assertTrue("Unexpected first attachment", offer.names.firstOrNull() == file)
                 }
                 verifiedOffer = true
+                if (route != Route.QUICK_SHARE && enabled) {
+                    rule.waitUntil(5_000) { hub.connection(Route.QUICK_SHARE) == null && !hub.quickState.value.starting }
+                    assertTrue(selected.value.ready)
+                    status("other offer protected")
+                }
                 if (route == Route.LAN) {
                     status("compare ID " + offer.peer.fingerprint.take(12))
                 } else {
@@ -434,6 +439,9 @@ class QuickShareInteropTest {
                     assertNull(app.frame.value)
                     if (expected == "timeout") {
                         assertTrue(android.os.SystemClock.elapsedRealtime() - offeredAt >= 45_000L)
+                    }
+                    if (route != Route.QUICK_SHARE && enabled) {
+                        rule.waitUntil(20_000) { hub.quickState.value.ready }
                     }
                     return
                 }
@@ -589,6 +597,10 @@ class QuickShareInteropTest {
                 val peer = runBlocking { client.register(local.address, local.port, originalLan.fingerprint) }
                 assertEquals(local.alias, peer.alias)
                 status("original LAN registration verified")
+            }
+            if (route != Route.QUICK_SHARE && enabled && app.visible) {
+                rule.waitUntil(25_000) { hub.quickState.value.ready && hub.nearbyState.value.ready }
+                status("both radios restored")
             }
             status("done")
         } finally {

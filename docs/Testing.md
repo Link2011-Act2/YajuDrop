@@ -184,6 +184,10 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 
 ### 従来の方式との共存
 
+`ForegroundReceiverTest#pendingLocalSendProtectsTheLinkUntilTheDecision` は、端末内で
+LocalSendの受信確認中にActivityを再生成し、Quick Shareの一時停止、LocalSendとNearbyの
+待機の維持、拒否後と受信完了後の再開を検査する。
+
 Android 10～12Lの試験端末ではWi-Fiに接続し、位置情報を「次回から表示しない」で拒否してから
 `QuickShareInteropTest#deniedLocationKeepsLocalSend` を `-e deniedLocation true` で実行する。
 Quick Shareの有効・無効による案内の切り替え、設定への導線、LocalSendの待機を検査する。
@@ -208,7 +212,8 @@ Quick Shareを利用できることを検査する。
 または `-e transport LAN` を付け、送信側に `-e localAlias YD-QA-A -e quickPeer YD-QA-B`、
 受信側に `-e localAlias YD-QA-B -e quickPeer YD-QA-A` を指定する。LAN試験は同一Wi-Fiに接続し
 端末IDを、Nearbyでは双方の番号を照合する。Quick Share互換が有効な場合と両方に
-`-e quickEnabled false` を付けた場合を比べる。YajuDrop同士の結果は標準Quick Shareとの
+`-e quickEnabled false` を付けた場合を比べる。有効時は受信確認中にQuick Shareが止まり、
+処理後に前面で両方の無線方式が待機に戻ることも検査する。YajuDrop同士の結果は標準Quick Shareとの
 相互運用試験とは分けて記録する。
 
 ### 大容量の直接受信
