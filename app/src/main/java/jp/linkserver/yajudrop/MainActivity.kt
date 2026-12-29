@@ -13,9 +13,17 @@ class MainActivity : ComponentActivity() {
         setContent { YajuApp(application as YajuDrop, this) }
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as YajuDrop).visible = true
+    }
+
     override fun onStop() {
         super.onStop()
         val app = application as YajuDrop
-        if (!isChangingConfigurations && !app.active) app.hub.stop()
+        if (!isChangingConfigurations) {
+            app.visible = false
+            if (!app.active) app.hub.stop()
+        }
     }
 }

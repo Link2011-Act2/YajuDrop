@@ -51,7 +51,7 @@ internal class HttpRequest(socket: InputStream, private val output: OutputStream
         requireHttp(length == null || length <= MAX_JSON, 413)
         val data = ByteArrayOutputStream()
         body.pump(MAX_JSON.toLong()) { bytes, n, _ -> data.write(bytes, 0, n) }
-        return JSONObject(data.toString("UTF-8"))
+        return jsonObject(data.toString("UTF-8"))
     }
 
     private class Body(val input: InputStream, var remaining: Long, val chunked: Boolean) : InputStream() {

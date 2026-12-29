@@ -112,9 +112,10 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
                 OutlinedButton(app::cancel, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("キャンセル") }
             }
         } else {
+            frame.note?.let { Text(it, color = colors.onSurfaceVariant) }
             frame.error?.let {
                 Text(it, color = colors.error)
-                if (app.retryable) Button(app::retry, Modifier.fillMaxWidth()) {
+                if (frame.phase == Phase.FAILED && app.retryable) Button(app::retry, Modifier.fillMaxWidth()) {
                     Text(if (frame.action == Action.SEND) "もう一度送信" else "もう一度変換")
                 }
             }

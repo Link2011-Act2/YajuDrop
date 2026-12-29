@@ -44,12 +44,13 @@ class LocalServer(
                         continue
                     }
                     sockets.add(socket)
-                    launch(start = CoroutineStart.UNDISPATCHED) {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             yield()
                             socket.use { serve(it) }
-                        } catch (_: IOException) {
-                            // Peer disconnected before receiving its HTTP response.
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            // TLS negotiation or writing the response failed for this peer only.
                         } finally {
                             sockets.remove(socket)
                             runCatching { socket.close() }

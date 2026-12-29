@@ -1,6 +1,6 @@
 package jp.linkserver.yajudrop
 
-import android.graphics.Bitmap
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -8,6 +8,7 @@ import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
+import jp.linkserver.yajudrop.transfer.nearby.NearbyTransport
 import kotlinx.coroutines.*
 import org.junit.*
 import org.junit.Assert.*
@@ -80,5 +81,41 @@ class DeviceTest {
         assertEquals(288, preview.part(Part(apk, entry)).width)
         val malformed = File(dir,"broken").apply { writeText("broken") }
         assertEquals(420, preview.part(Part(malformed, entry)).width)
+    }
+
+    @Test fun saveFailureRollsBackTheWholeGroup() {
+        val storage = Storage(context)
+        val prefix = "yd-${UUID.randomUUID()}"
+        val items = List(2) { index ->
+            val file = File(dir, "save-$index").apply { writeText("test") }
+            Output(file, "$prefix-$index.txt", "text/plain", false)
+        }
+        assertThrows(IOException::class.java) {
+            storage.save(items, { done, _ -> if (done > 4L) throw IOException("disk full") }, {})
+        }
+        context.contentResolver.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf("_id"), "_display_name LIKE ?", arrayOf("$prefix%"), null)!!.use {
+            assertEquals(0, it.count)
+        }
+    }
+
+    @Test fun nearbyAdvertiseAndDiscover() {
+        val permissions = buildList {
+            if (android.os.Build.VERSION.SDK_INT >= 31) addAll(listOf("BLUETOOTH_CONNECT", "BLUETOOTH_SCAN", "BLUETOOTH_ADVERTISE"))
+            if (android.os.Build.VERSION.SDK_INT >= 33) add("NEARBY_WIFI_DEVICES") else add("ACCESS_FINE_LOCATION")
+            if (android.os.Build.VERSION.SDK_INT >= 37) add("ACCESS_LOCAL_NETWORK")
+        }
+        Assume.assumeTrue(permissions.all {
+            context.checkSelfPermission("android.permission.$it") == PackageManager.PERMISSION_GRANTED
+        })
+        runBlocking {
+            for (receive in listOf(false, true)) {
+                val transport = NearbyTransport(context, "YajuDrop-QA", {}, {}, { false }, {})
+                try {
+                    withTimeout(15000) { transport.start(receive) }
+                    delay(500)
+                } finally { transport.close() }
+            }
+        }
     }
 }

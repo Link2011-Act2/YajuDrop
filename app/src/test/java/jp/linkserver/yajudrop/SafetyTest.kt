@@ -1,0 +1,47 @@
+package jp.linkserver.yajudrop
+
+import jp.linkserver.yajudrop.data.safeName
+import jp.linkserver.yajudrop.session.Action
+import jp.linkserver.yajudrop.transfer.*
+import jp.linkserver.yajudrop.transfer.tap.Tap
+import jp.linkserver.yajudrop.ui.flight
+import jp.linkserver.yajudrop.ui.tileTime
+import org.junit.Assert.*
+import org.junit.Test
+
+class SafetyTest {
+    @Test fun uniqueSafeDownloadNames() {
+        val used = mutableSetOf<String>()
+        assertEquals("x.pdf", safeName("x.pdf", used))
+        assertEquals("X (1).PDF", safeName("X.PDF", used))
+        assertEquals("x (2).pdf", safeName("x.pdf", used))
+        val long = safeName("📁".repeat(100) + ".zip", used)
+        assertTrue(long.toByteArray().size <= 210 && long.endsWith(".zip"))
+        assertEquals(long, String(long.toByteArray()))
+        assertEquals("x_gnp.exe", safeName("x\u202egnp.exe", used))
+        assertFalse(safeName("../x", used).contains('/'))
+    }
+
+    @Test fun nfcRequiresExactApplicationAndAReceiver() {
+        val select = byteArrayOf(0, 0xa4.toByte(), 4, 0, 10, 0xf0.toByte(), 89, 65, 74, 85, 68, 82, 79, 80, 1, 0)
+        val peer = Peer(Route.LAN, "YajuDrop", "192.168.1.1", 53317, "ABCDEF01".repeat(8))
+        assertEquals(2, Tap.respond(select).size)
+        Tap.receiver = peer
+        try {
+            assertEquals(peer, Tap.parse(Tap.respond(select)))
+            assertEquals(2, Tap.respond(select.copyOf(7)).size)
+            assertThrows(IllegalArgumentException::class.java) { Tap.parse(ByteArray(41)) }
+        } finally { Tap.receiver = null }
+    }
+
+    @Test fun movementAndMosaicOrder() {
+        for (step in 0..4) {
+            val p = step / 4f
+            assertEquals(-p, flight(Action.SEND, p), .0001f)
+            assertEquals(p - 1, flight(Action.RECEIVE, p), .0001f)
+        }
+        val starts = (0..8).flatMap { y -> (0..12).map { x -> tileTime(x, y, 13, 9) } }
+        assertTrue(starts.all { it in 0f..0.77f })
+        assertTrue(starts.distinct().size > 95)
+    }
+}

@@ -20,6 +20,7 @@ internal class Pipeline(
     private val request: Request,
     private val transport: Transport?,
     private val confirmation: suspend (String, String) -> Boolean,
+    private val requestPin: suspend (String, Boolean) -> String,
     private val commit: () -> Unit,
 ) : TransferEvents {
     private val meter = Meter(frame)
@@ -48,6 +49,12 @@ internal class Pipeline(
     }
 
     override suspend fun confirm(alias: String, digits: String) = confirmation(alias, digits)
+    override suspend fun pin(alias: String, incorrect: Boolean) = requestPin(alias, incorrect)
+
+    override fun items(first: String, count: Int) {
+        if (!job.isActive) return
+        frame.update { it?.copy(title = first.displayName(), count = count) }
+    }
 
     private suspend fun settle(minimum: Long) {
         meter.finish()
@@ -72,9 +79,16 @@ internal class Pipeline(
             val all = outputs + retained
             val saved = if (all.isEmpty()) emptyList() else {
                 meter.phase(Phase.SAVE)
-                storage.save(all, progress) {
-                    commit()
-                    meter.phase(Phase.COMMIT)
+                try {
+                    storage.save(all, progress) {
+                        commit()
+                        meter.phase(Phase.COMMIT)
+                    }
+                } catch (e: Exception) {
+                    // A failed optional local copy must never cause the sender to retry a delivered file.
+                    if (request.action != Action.SEND || e is CancellationException) throw e
+                    frame.update { it?.copy(note = "この端末にPNGを保存できませんでした") }
+                    emptyList()
                 }
             }
             val visible = saved.take(outputs.size)

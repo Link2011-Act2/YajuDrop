@@ -18,6 +18,28 @@ internal fun requireHttp(value: Boolean, status: Int = 400) {
     if (!value) throw HttpError(status)
 }
 
+// Android's JSONTokener descends recursively. Bound nesting before parsing untrusted metadata.
+internal fun jsonObject(text: String): JSONObject {
+    var depth = 0
+    var escaped = false
+    var quoted = false
+    for (c in text) {
+        if (escaped) { escaped = false; continue }
+        if (c == '"') { quoted = !quoted; continue }
+        if (quoted) {
+            if (c == '\\') escaped = true
+            continue
+        }
+        when (c) {
+            '{', '[' -> requireHttp(++depth <= 16)
+            '}', ']' -> requireHttp(--depth >= 0)
+            '\'', '/', '#' -> throw HttpError(400)
+        }
+    }
+    requireHttp(depth == 0 && !quoted)
+    return JSONObject(text)
+}
+
 fun localAddress(address: String): InetAddress {
     require(address.matches(Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")))
     return InetAddress.getByName(address).also { require(it.isLocal()) }

@@ -31,7 +31,9 @@ class NoSpace : IOException()
 interface TransferEvents {
     fun bytes(done: Long, total: Long)
     fun preset(id: String)
+    fun items(first: String, count: Int) {}
     suspend fun confirm(alias: String, digits: String): Boolean
+    suspend fun pin(alias: String, incorrect: Boolean): String = throw PinRequired()
 }
 
 interface Incoming {

@@ -9,7 +9,6 @@ import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.tasks.await
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 
 private const val SERVICE = "jp.linkserver.yajudrop.v1"
@@ -94,7 +93,7 @@ class NearbyTransport(
                 val code = link.invitation.await()
                 if (!events.confirm(peer.alias, code)) {
                     client.rejectConnection(peer.address)
-                    throw Rejected()
+                    throw CancellationException("Device confirmation cancelled")
                 }
                 link.connect(events)
             }
@@ -132,7 +131,8 @@ class NearbyTransport(
                         Payload.Type.BYTES -> {
                             val bytes = data.asBytes() ?: throw InvalidContainer()
                             if (digits == null) {
-                                if (String(bytes, Charsets.UTF_8) != "ok:${meta?.transfer}") throw InvalidContainer()
+                                val outgoing = meta ?: throw InvalidContainer()
+                                if (String(bytes, Charsets.UTF_8) != "ok:${outgoing.transfer}") throw InvalidContainer()
                                 ack.complete(Unit)
                                 return
                             }

@@ -8,6 +8,9 @@ import org.junit.Assert.*
 import org.junit.rules.TemporaryFolder
 import java.io.*
 import java.net.InetAddress
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
+import org.json.JSONObject
 import javax.net.ssl.SSLException
 import kotlin.random.Random
 
@@ -63,5 +66,75 @@ class LocalSendTest {
         assertEquals("abcde", request("Transfer-Encoding: chunked").body.reader().readText())
         assertThrows(HttpError::class.java) { request("Content-Length: 1\r\nTransfer-Encoding: chunked") }
         assertThrows(HttpError::class.java) { request("Content-Length: 1\r\nContent-Length: 2") }
+        assertThrows(HttpError::class.java) { jsonObject("[".repeat(1024) + "]".repeat(1024)) }
+        assertThrows(HttpError::class.java) { jsonObject("""{"id":{"id":"id","fileName":"../x","size":0}}""").remoteFiles() }
+        assertThrows(HttpError::class.java) { jsonObject("""{"id":{"id":"id","fileName":"x","size":-1}}""").remoteFiles() }
+    }
+
+    @Test fun receiverCancelClosesSession() = runBlocking {
+        withTimeout(15000) {
+            val send = async {
+                runCatching {
+                    val file = temp.newFile().apply { writeBytes(Random.nextBytes(2000000)) }
+                    client.send(server.me, Outgoing(file, "mur", "test.png"), events)
+                }
+            }
+            val request = offer.await()
+            val cancel = object : TransferEvents by events {
+                override fun bytes(done: Long, total: Long) {
+                    if (done > 0) request.reject()
+                }
+            }
+            val result = runCatching { request.receive(temp.newFolder(), cancel) }
+            assertTrue(result.exceptionOrNull() is Rejected)
+            assertTrue(send.await().isFailure)
+        }
+    }
+
+    @Test fun pinChallengeIsAnsweredOnlyAfterUserInput() = runBlocking {
+        val fixture = receiver.context(PeerTrust()).serverSocketFactory
+            .createServerSocket(0, 3, InetAddress.getByName("127.0.0.1")) as SSLServerSocket
+        fixture.use { socket ->
+            socket.soTimeout = 12000
+            val peer = server.me.copy(port = socket.localPort)
+            val input = Outgoing(temp.newFile().apply { writeText("payload") }, "mur", "p.png")
+            val handler = async(Dispatchers.IO) {
+                repeat(3) { attempt ->
+                    (socket.accept() as SSLSocket).use { connection ->
+                        connection.soTimeout = 5000
+                        val request = HttpRequest(connection.inputStream, connection.outputStream)
+                        when (attempt) {
+                            0 -> {
+                                assertEquals("prepare-upload", request.path)
+                                assertFalse("pin" in request.query)
+                                request.json()
+                                connection.outputStream.reply(401)
+                            }
+                            1 -> {
+                                assertEquals("0421", request.query["pin"])
+                                assertEquals(input.name, request.json().getJSONObject("files")
+                                    .getJSONObject(input.id).getString("fileName"))
+                                connection.outputStream.reply(200, JSONObject().put("sessionId", "session")
+                                    .put("files", JSONObject().put(input.id, "token")))
+                            }
+                            else -> {
+                                assertEquals("upload", request.path)
+                                assertFalse("pin" in request.query)
+                                assertEquals("payload", request.body.reader().readText())
+                                connection.outputStream.reply(200)
+                            }
+                        }
+                    }
+                }
+            }
+            client.send(peer, input, object : TransferEvents by events {
+                override suspend fun pin(alias: String, incorrect: Boolean): String {
+                    assertEquals(peer.alias, alias)
+                    assertFalse(incorrect)
+                    return "0421"
+                }
+            })
+            handler.await()
+        }
     }
 }

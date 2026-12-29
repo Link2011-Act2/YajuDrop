@@ -2,6 +2,7 @@ package jp.linkserver.yajudrop.ui
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.core.graphics.scale
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -21,7 +22,7 @@ import kotlin.math.*
 /** Fit the foreground and stretch a heavily downsampled copy behind it. Neither modifies the PNG. */
 internal class Plate(bitmap: Bitmap) {
     val image = bitmap.asImageBitmap()
-    val blur = Bitmap.createScaledBitmap(bitmap, 10, 10, true).asImageBitmap()
+    val blur = bitmap.scale(10, 10).asImageBitmap()
 }
 
 private fun DrawScope.plate(p: Plate) {
@@ -94,9 +95,13 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
     LaunchedEffect(timed) {
         if (timed.value < 1) timed.animateTo(1f, tween(((1f - timed.value) * MORPH_MS).toInt(), easing = LinearEasing))
     }
-    val progress = key(frame.phase, frame.started) {
-        animateFloatAsState(frame.fraction, if (reduced) snap() else tween(190, easing = LinearOutSlowInEasing),
-            label = "転送位置")
+    val progress = remember(frame.phase, frame.started) {
+        val recent = SystemClock.elapsedRealtime() - frame.started < 160
+        Animatable(if (!reduced && transferring && recent) 0f else frame.fraction)
+    }
+    LaunchedEffect(progress, frame.fraction) {
+        if (reduced) progress.snapTo(frame.fraction)
+        else progress.animateTo(frame.fraction, tween(185, easing = LinearOutSlowInEasing))
     }
     val stageShape = RoundedCornerShape(32.dp)
     val colors = MaterialTheme.colorScheme

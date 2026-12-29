@@ -10,6 +10,9 @@ internal const val PRIVATE = "yjTp"
 private const val IMAGE_LIMIT = 8 * SLICE
 private val signature = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
 
+internal fun hasPngSignature(bytes: ByteArray) =
+    bytes.size >= signature.size && signature.indices.all { bytes[it] == signature[it] }
+
 internal fun DataOutputStream.chunk(type: String, body: ByteArray, len: Int = body.size) {
     val name = type.toByteArray(Charsets.US_ASCII)
     val crc = CRC32()
@@ -75,6 +78,26 @@ internal class PngReader(source: InputStream) {
 
     fun isData() = kind == 2
 
+    /** Reuse one short buffer across all file chunks, including multi-gigabyte inputs. */
+    fun data(seq: Int, remaining: Long, buffer: ByteArray, consume: (Int) -> Unit) {
+        valid(type == PRIVATE && kind == 2 && length in 6..SLICE + 5 && length - 5 <= remaining)
+        val crc = CRC32()
+        crc.update(PRIVATE.toByteArray())
+        crc.update(kind)
+        input.readFully(buffer, 0, 4)
+        valid(ByteBuffer.wrap(buffer, 0, 4).int == seq)
+        crc.update(buffer, 0, 4)
+        var left = length - 5
+        while (left != 0) {
+            val n = minOf(left, buffer.size)
+            input.readFully(buffer, 0, n)
+            crc.update(buffer, 0, n)
+            consume(n)
+            left -= n
+        }
+        valid(input.readInt() == crc.value.toInt())
+    }
+
     fun begin(out: DataOutputStream) {
         out.write(signature)
         out.chunk("IHDR", ihdr)
@@ -89,9 +112,21 @@ internal class PngReader(source: InputStream) {
         var decoded = 0
         val buf = ByteArray(BLOCK)
         var seen = false
+        val ancillary = mutableSetOf<String>()
         try {
             while (type != PRIVATE && type != "IEND") {
                 valid(++imageChunks <= 4096)
+                if (type != "IDAT") {
+                    valid(!seen && ancillary.add(type))
+                    valid(length == when (type) {
+                        "sRGB" -> 1
+                        "gAMA" -> 4
+                        "cHRM" -> 32
+                        "sBIT" -> if (ihdr[9].toInt() == 2) 3 else 4
+                        "pHYs" -> 9
+                        else -> throw InvalidContainer()
+                    })
+                }
                 val data = read(imageBudget)
                 imageBudget -= data.size
                 if (type == "IDAT") {
@@ -112,8 +147,12 @@ internal class PngReader(source: InputStream) {
                             break
                         }
                     }
-                } else {
-                    valid(!seen && type in setOf("sRGB", "gAMA", "cHRM", "sBIT", "pHYs"))
+                } else when (type) {
+                    "sRGB" -> valid(data[0].toInt() in 0..3)
+                    "gAMA" -> valid(ByteBuffer.wrap(data).int > 0)
+                    "cHRM" -> valid((0..7).all { ByteBuffer.wrap(data).getInt(it * 4) >= 0 })
+                    "sBIT" -> valid(data.all { it.toInt() in 1..8 })
+                    "pHYs" -> valid(data.last().toInt() in 0..1)
                 }
                 out?.chunk(type, data)
                 next()

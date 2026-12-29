@@ -81,7 +81,13 @@ internal class Upload(
                 stream.mark(256)
                 val header = runCatching { OpenYjtp.peek(stream) }.getOrNull()
                 stream.reset()
-                if (header != null) events.preset(header.preset)
+                if (header != null) {
+                    events.preset(header.preset)
+                    stream.mark(MAX_MANIFEST + 256)
+                    val entries = OpenYjtp.peekEntries(stream)
+                    stream.reset()
+                    events.items(entries.first().name, entries.size)
+                }
             }
             val count = file.outputStream().use { out ->
                 stream.pump(f.length) { b, n, _ ->

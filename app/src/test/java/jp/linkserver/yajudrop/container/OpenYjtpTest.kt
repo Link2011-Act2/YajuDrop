@@ -38,10 +38,27 @@ class OpenYjtpTest {
         val prefix = data.inputStream()
         assertEquals(Header("future-01", 1), OpenYjtp.peek(prefix))
         assertTrue(data.size - prefix.available() < 128)
+        assertEquals("a", OpenYjtp.peekEntries(data.inputStream()).single().name)
         val preview = ByteArrayOutputStream()
         OpenYjtp.display(data.inputStream(), preview)
         assertArrayEquals(base, preview.toByteArray())
         assertEquals(0xabcdef, ImageIO.read(data.inputStream()).getRGB(5, 2) and 0xffffff)
+    }
+
+    @Test fun markerNeedsFullSignatureAndColorChunksAreChecked() {
+        val data = encode(file("document", byteArrayOf(1)))
+        assertFalse(OpenYjtp.marked(data.clone().apply { this[1] = 0 }))
+        val offset = data.asList().windowed(4).indexOf("IDAT".toByteArray().toList()) - 4
+        fun insert(vararg values: ByteArray): ByteArray {
+            val chunks = ByteArrayOutputStream().also { out ->
+                values.forEach { DataOutputStream(out).chunk("sRGB", it) }
+            }
+            return data.copyOf(offset) + chunks.toByteArray() + data.copyOfRange(offset, data.size)
+        }
+        assertEquals(1L, decode(insert(byteArrayOf(1))).single().entry.size)
+        rejects(insert(byteArrayOf(4)))
+        rejects(insert(byteArrayOf(0, 0)))
+        rejects(insert(byteArrayOf(1), byteArrayOf(1)))
     }
 
     @Test fun restoresMultipleIncludingEmptyAndDuplicateNames() {
@@ -154,5 +171,20 @@ class OpenYjtpTest {
             assertThrows(InvalidContainer::class.java) { file(it) }
         }
         assertThrows(InvalidContainer::class.java) { Header("mur", MAX_FILES + 1) }
+    }
+
+    @Test fun implausibleDirectoryAndExtraRecordsRejected() {
+        val parts = listOf(file("a"), file("b"))
+        val archive = temp.newFile()
+        val bytes = ByteArrayOutputStream().also { Archive.write(parts, it) { _, _ -> } }.toByteArray()
+        val tooBig = bytes.clone().also {
+            ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(it.size - 10, Int.MAX_VALUE)
+        }
+        for (damaged in listOf(tooBig, bytes + byteArrayOf(0))) {
+            archive.writeBytes(damaged)
+            assertThrows(InvalidContainer::class.java) {
+                Archive.extract(archive, parts.map { it.entry }, temp.newFolder()) { _, _ -> }
+            }
+        }
     }
 }

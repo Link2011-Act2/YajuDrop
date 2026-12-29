@@ -70,7 +70,11 @@ class NetworkHub(
         state.value = Discovery(opts.route, receiving, starting = true)
         fun found(peer: Peer) {
             if (token == generation.get()) state.update { current ->
-                current.copy(peers = (current.peers.filterNot { it.key == peer.key } + peer).takeLast(64))
+                val peers = current.peers
+                val position = peers.indexOfFirst { it.key == peer.key }
+                val next = if (position == -1) (peers + peer).takeLast(64)
+                    else peers.toMutableList().apply { set(position, peer) }
+                current.copy(peers = next)
             }
         }
         fun warn(msg: String) {
@@ -94,7 +98,9 @@ class NetworkHub(
                     withContext(Dispatchers.IO) { lan.start() }
                 } else {
                     val nearby = NearbyTransport(context, opts.alias, ::found, { id ->
-                        state.update { it.copy(peers = it.peers.filterNot { p -> p.address == id }) }
+                        if (token == generation.get()) state.update {
+                            it.copy(peers = it.peers.filterNot { p -> p.address == id })
+                        }
                     }, ::pending, ::warn)
                     transport = nearby
                     nearby.start(receiving)

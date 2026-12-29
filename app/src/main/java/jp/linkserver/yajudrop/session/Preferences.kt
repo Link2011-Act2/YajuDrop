@@ -1,11 +1,11 @@
 package jp.linkserver.yajudrop.session
 
-import jp.linkserver.yajudrop.data.*
-
 import android.content.Context
-import android.net.Uri
 import android.os.Build
-import jp.linkserver.yajudrop.session.Action
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import jp.linkserver.yajudrop.data.Preset
+import jp.linkserver.yajudrop.data.Saved
 import jp.linkserver.yajudrop.transfer.Route
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -51,17 +51,23 @@ class Preferences(context: Context) {
                 Route.entries.firstOrNull { it.name == row.optString("route") },
                 List(files.length()) { j ->
                     val f = files.getJSONObject(j)
-                    Saved(Uri.parse(f.getString("uri")), f.getString("name"), f.getString("mime"))
+                    Saved(f.getString("uri").toUri(), f.getString("name"), f.getString("mime"))
                 }, row.optBoolean("ordinary"))
         }
     }.getOrDefault(emptyList()))
 
     fun update(value: Options) {
         options.value = value
-        prefs.edit().putString("preset", value.preset.id).putString("theme", value.theme.name)
-            .putBoolean("dynamic", value.dynamic).putBoolean("reduced", value.reduced)
-            .putString("alias", value.alias).putString("route", value.route.name)
-            .putBoolean("history", value.history).putBoolean("retain", value.retainPng).apply()
+        prefs.edit {
+            putString("preset", value.preset.id)
+            putString("theme", value.theme.name)
+            putBoolean("dynamic", value.dynamic)
+            putBoolean("reduced", value.reduced)
+            putString("alias", value.alias)
+            putString("route", value.route.name)
+            putBoolean("history", value.history)
+            putBoolean("retain", value.retainPng)
+        }
     }
 
     @Synchronized fun record(item: Record?) {
@@ -76,7 +82,7 @@ class Preferences(context: Context) {
                 .put("title", row.title).put("count", row.count).put("peer", row.peer)
                 .put("route", row.route?.name).put("files", files).put("ordinary", row.originalOnWire))
         }
-        prefs.edit().putString("records", data.toString()).apply()
+        prefs.edit { putString("records", data.toString()) }
         records.value = list
     }
 }

@@ -42,6 +42,7 @@ data class Frame(
     val finished: Boolean = false,
     val started: Long = SystemClock.elapsedRealtime(),
     val saved: List<Saved> = emptyList(),
+    val note: String? = null,
     val error: String? = null,
 ) {
     val fraction get() = when {

@@ -5,7 +5,6 @@ import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
-import org.json.JSONObject
 import java.net.*
 import java.util.concurrent.ConcurrentHashMap
 
@@ -84,7 +83,7 @@ class LanTransport(
             }
             if (!packet.address.isLocal()) continue
             val host = packet.address.hostAddress ?: continue
-            val json = runCatching { JSONObject(String(buf, 0, packet.length, Charsets.UTF_8)) }.getOrNull() ?: continue
+            val json = runCatching { jsonObject(String(buf, 0, packet.length, Charsets.UTF_8)) }.getOrNull() ?: continue
             val peer = runCatching { json.peer(host) }.getOrNull() ?: continue
             if (peer.fingerprint == local.fingerprint) continue
             found(peer)

@@ -136,7 +136,7 @@ fun History(prefs: Preferences) {
                 ListItem(
                     modifier = Modifier.clip(MaterialTheme.shapes.medium),
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                    headlineContent = {
+                    content = {
                         Text(row.title + if (row.count > 1) " ほか${row.count - 1}個" else "",
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },

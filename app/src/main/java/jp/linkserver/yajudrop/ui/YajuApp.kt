@@ -4,7 +4,6 @@ import android.Manifest.permission.*
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.nfc.NfcAdapter
 import android.nfc.tech.IsoDep
 import android.os.Build
@@ -13,13 +12,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.*
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
 import jp.linkserver.pyrite.screen.*
 import jp.linkserver.pyrite.theme.*
 import jp.linkserver.yajudrop.*
@@ -34,11 +39,10 @@ enum class Tab(val label: String, val symbol: Symbol) {
 }
 
 private fun permissions(route: Route) = buildList {
-    val api = Build.VERSION.SDK_INT
-    if (api >= 37) add(ACCESS_LOCAL_NETWORK)
+    if (Build.VERSION.SDK_INT >= 37) add(ACCESS_LOCAL_NETWORK)
     if (route == Route.NEARBY) {
-        if (api >= 31) addAll(listOf(BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT, BLUETOOTH_SCAN))
-        if (api >= 33) add(NEARBY_WIFI_DEVICES)
+        if (Build.VERSION.SDK_INT >= 31) addAll(listOf(BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT, BLUETOOTH_SCAN))
+        if (Build.VERSION.SDK_INT >= 33) add(NEARBY_WIFI_DEVICES)
         else addAll(listOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION))
     }
 }
@@ -50,6 +54,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val discovery by app.hub.state.collectAsStateWithLifecycle()
     val incoming by app.hub.incoming.collectAsStateWithLifecycle()
     val auth by app.confirm.collectAsStateWithLifecycle()
+    val pin by app.pin.collectAsStateWithLifecycle()
     val selection by app.files.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var tab by rememberSaveable { mutableStateOf(Tab.SEND) }
@@ -62,6 +67,12 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         Appearance.SYSTEM -> isSystemInDarkTheme()
         Appearance.LIGHT -> false
         Appearance.DARK -> true
+    }
+    SideEffect {
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
     }
     fun denied() = permissions(options.route).filter { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) {
@@ -76,7 +87,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             !activity.getPreferences(0).getBoolean("askedNotification", false)) {
             requested.add(POST_NOTIFICATIONS)
-            activity.getPreferences(0).edit().putBoolean("askedNotification", true).apply()
+            activity.getPreferences(0).edit { putBoolean("askedNotification", true) }
         }
         if (requested.isNotEmpty()) permission.launch(requested.toTypedArray())
         else {
@@ -108,6 +119,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         discovery.local != null && tap?.isEnabled == true
     val canRead = tapActive && !discovery.receiving && selection.sources.isNotEmpty()
     var tapError by remember { mutableStateOf(false) }
+    var tapped by remember(canRead) { mutableStateOf<Peer?>(null) }
     LifecycleResumeEffect(canRead, discovery.local, tapActive) {
         if (tapActive && discovery.receiving) Tap.receiver = discovery.local
         if (canRead) {
@@ -116,7 +128,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                     val peer = runCatching { Tap.read(IsoDep.get(tag) ?: error("NFC")) }.getOrNull()
                     app.scope.launch {
                         if (peer != null) app.hub.connect(peer.address, peer.port, peer.fingerprint) {
-                            app.begin(Action.SEND, it)
+                            tapped = it
                         } else tapError = true
                     }
                 }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null)
@@ -164,7 +176,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                             app.prefs.update(options.copy(route = it))
                         }, openPermissions = {
                             activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:${activity.packageName}")))
+                                "package:${activity.packageName}".toUri()))
                         })
                     Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back) { page = it }
                     Page.PRESETS -> PresetScreen(options, app.prefs::update, back)
@@ -180,6 +192,25 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         auth?.let { confirmation ->
             Approval(confirmation.device, confirmation.digits, emptyList(), null, null,
                 { confirmation.result.complete(true) }, { confirmation.result.complete(false) }, true)
+        }
+        tapped?.let { peer ->
+            SendConfirm(peer, { tapped = null; app.begin(Action.SEND, peer) }, { tapped = null })
+        }
+        pin?.let { prompt ->
+            var value by remember(prompt) { mutableStateOf("") }
+            AlertDialog(onDismissRequest = app::cancel, title = { Text("PINを入力") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("${prompt.device} に表示されたPINを入力してください")
+                        OutlinedTextField(value, { value = it.filter(Char::isDigit).take(16) },
+                            singleLine = true, label = { Text("PIN") }, isError = prompt.incorrect,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+                        if (prompt.incorrect) Text("PINが違います", color = MaterialTheme.colorScheme.error)
+                    }
+                }, confirmButton = {
+                    Button({ prompt.result.complete(value) }, enabled = value.isNotEmpty()) { Text("送信") }
+                }, dismissButton = { TextButton(app::cancel) { Text("キャンセル") } })
         }
     }
 }
@@ -197,7 +228,8 @@ private fun Approval(alias: String, digits: String?, names: List<String>, size: 
                     Text(digits, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp)
                 }
                 if (names.isNotEmpty()) {
-                    Text(names.first(), maxLines = 3)
+                    val title = names.first()
+                    if (!title.matches(Regex("YajuDrop-[a-f0-9]{8}\\.png"))) Text(title.displayName(), maxLines = 3)
                     Text("${names.size}個のファイル ・ ${amount(size ?: 0)}")
                 }
             }

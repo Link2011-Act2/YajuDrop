@@ -3,6 +3,7 @@ package jp.linkserver.yajudrop
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.edit
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.session.*
@@ -16,6 +17,7 @@ import javax.net.ssl.SSLException
 data class Selection(val sources: List<Source> = emptyList(), val preview: android.graphics.Bitmap? = null,
     val loading: Boolean = false, val message: String? = null)
 data class Confirmation(val device: String, val digits: String, val result: CompletableDeferred<Boolean>)
+data class PinPrompt(val device: String, val incorrect: Boolean, val result: CompletableDeferred<String>)
 
 class YajuDrop : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -23,9 +25,11 @@ class YajuDrop : Application() {
     private val storage by lazy { Storage(this) }
     val frame = MutableStateFlow<Frame?>(null)
     val confirm = MutableStateFlow<Confirmation?>(null)
+    val pin = MutableStateFlow<PinPrompt?>(null)
     val files = MutableStateFlow(Selection())
     val hub by lazy { NetworkHub(this, scope, prefs, { active }, { frame.value == null }) }
     val active get() = frame.value?.phase?.ended == false
+    var visible = false
     private val journal by lazy { getSharedPreferences("session", MODE_PRIVATE) }
     private var selectionJob: Job? = null
     private lateinit var recovery: Job
@@ -44,7 +48,7 @@ class YajuDrop : Application() {
         }
         recovery = scope.launch(Dispatchers.IO) {
             storage.recover()
-            journal.edit().clear().commit()
+            journal.edit(commit = true) { clear() }
         }
     }
 
@@ -82,11 +86,17 @@ class YajuDrop : Application() {
 
     private fun begin(req: Request) {
         if (active || running != null || pending != null) return
+        if (req.action == Action.SEND && hub.connection == null) {
+            frame.value = null
+            hub.start(false)
+            return
+        }
         val names = req.incoming?.names ?: req.sources.map { it.name }
         val first = names.firstOrNull() ?: "ファイル"
         frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias,
             names.size.coerceAtLeast(1), req.preview)
         last = if (req.incoming == null) req else null
+        selectionJob?.cancel()
         committed = false
         pending = req
         try {
@@ -106,11 +116,15 @@ class YajuDrop : Application() {
         val task = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 recovery.join()
-                journal.edit().putString("active", request.action.name).commit()
+                journal.edit(commit = true) { putString("active", request.action.name) }
                 Pipeline(this@YajuDrop, storage, prefs, frame, request, hub.connection, { alias, digits ->
                     val prompt = Confirmation(alias, digits, CompletableDeferred())
                     confirm.value = prompt
                     try { prompt.result.await() } finally { confirm.value = null }
+                }, { alias, incorrect ->
+                    val prompt = PinPrompt(alias, incorrect, CompletableDeferred())
+                    pin.value = prompt
+                    try { prompt.result.await() } finally { pin.value = null }
                 }, {
                     synchronized(this@YajuDrop) {
                         coroutineContext.ensureActive()
@@ -123,7 +137,7 @@ class YajuDrop : Application() {
                 frame.update { it?.copy(phase = if (cancelled) Phase.CANCELLED else Phase.FAILED,
                     error = if (cancelled) null else errorText(e, it.phase)) }
             } finally {
-                journal.edit().clear().commit()
+                journal.edit(commit = true) { clear() }
             }
         }
         running = task
@@ -131,6 +145,7 @@ class YajuDrop : Application() {
             scope.launch {
                 running = null
                 if (active) frame.update { it?.copy(phase = Phase.CANCELLED) }
+                if (!visible || (request.action == Action.SEND && frame.value?.phase == Phase.DONE)) hub.stop()
                 finish()
             }
         }

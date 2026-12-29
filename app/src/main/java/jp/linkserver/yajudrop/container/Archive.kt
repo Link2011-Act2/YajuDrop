@@ -1,6 +1,8 @@
 package jp.linkserver.yajudrop.container
 
 import java.io.*
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.*
 
 /** Only numbered STORED entries are part of the format. Never use a remote name as a path. */
@@ -57,8 +59,8 @@ internal object Archive {
                 part
             }.also { valid(zip.nextEntry == null) }
         }
-        // Bound the central directory before asking the platform to index it.
         valid(file.length() - total in 0..(entries.size * 256L + 256))
+        checkDirectory(file, entries.size)
         ZipFile(file).use { archive ->
             valid(archive.size() == entries.size)
             val records = archive.entries()
@@ -69,5 +71,34 @@ internal object Archive {
             valid(!records.hasMoreElements())
         }
         return parts
+    }
+
+    /** Do not let a forged EOCD cause ZipFile to index the payload as a giant directory. */
+    private fun checkDirectory(file: File, count: Int) = RandomAccessFile(file, "r").use { input ->
+        fun read(at: Long, length: Int): ByteBuffer {
+            valid(at >= 0 && at <= input.length() - length)
+            input.seek(at)
+            return ByteBuffer.wrap(ByteArray(length).also(input::readFully)).order(ByteOrder.LITTLE_ENDIAN)
+        }
+        val end = input.length() - 22
+        val trailer = read(end, 22)
+        valid(trailer.int == 0x06054b50 && trailer.int == 0)
+        valid(trailer.short.toInt() == count && trailer.short.toInt() == count)
+        val size = trailer.int.toLong() and 0xffffffffL
+        val offset = trailer.int.toLong() and 0xffffffffL
+        valid(trailer.short.toInt() == 0 && size in count * 46L..count * 256L)
+        if (offset != 0xffffffffL) {
+            valid(offset + size == end)
+        } else {
+            val locator = read(end - 20, 20)
+            valid(locator.int == 0x07064b50 && locator.int == 0)
+            val position = locator.long
+            valid(position == end - 76 && locator.int == 1)
+            val zip64 = read(position, 56)
+            valid(zip64.int == 0x06064b50 && zip64.long == 44L)
+            zip64.int // versions
+            valid(zip64.long == 0L && zip64.long == count.toLong() && zip64.long == count.toLong())
+            valid(zip64.long == size && zip64.long == position - size)
+        }
     }
 }

@@ -8,6 +8,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns.*
 import android.provider.OpenableColumns
+import androidx.core.content.edit
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.transfer.NoSpace
 import java.io.*
@@ -33,7 +34,7 @@ class Storage(private val context: Context) {
                 if (it.moveToFirst() && it.getInt(0) == 1) resolver.delete(uri, null, null)
             }
         }
-        pending.edit().clear().commit()
+        pending.edit(commit = true) { clear() }
     }
 
     fun source(uri: Uri): Source {
@@ -56,13 +57,14 @@ class Storage(private val context: Context) {
     fun stage(sources: List<Source>, dir: File, progress: Progress): List<Part> {
         require(sources.size in 1..MAX_FILES)
         val total = sources.sumOf { it.size?.coerceAtMost(MAX_CONTENT) ?: 0 }
+        val knownSize = sources.all { it.size != null }
         require(total <= MAX_CONTENT)
         checkSpace(total)
         var done = 0L
         return sources.mapIndexed { i, src ->
             val part = (resolver.openInputStream(src.uri) ?: throw FileNotFoundException()).use { input ->
                 input.stage(File(dir, "source-$i"), src.name, src.mime, MAX_CONTENT - done) {
-                    progress(done + it, if (sources.any { s -> s.size == null }) 0L else total)
+                    progress(done + it, if (knownSize) total else 0L)
                 }
             }
             if (src.size != null && part.entry.size != src.size) throw IOException("Provider length changed")
@@ -124,7 +126,7 @@ class Storage(private val context: Context) {
             })
             committing()
             resolver.applyBatch(MediaStore.AUTHORITY, operations)
-            pending.edit().clear().commit()
+            pending.edit(commit = true) { clear() }
             return rows
         } catch (e: Exception) {
             rows.forEach { runCatching { resolver.delete(it.uri, null, null) } }

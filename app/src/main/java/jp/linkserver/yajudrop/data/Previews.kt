@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Size
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import jp.linkserver.yajudrop.container.OpenYjtp
 import jp.linkserver.yajudrop.container.Part
@@ -18,12 +19,29 @@ private const val EDGE = 640
 class Previews(private val context: Context) {
     private val resolver = context.contentResolver
 
-    fun source(src: Source): Bitmap = generate(src.name, src.mime, src.uri, null)
+    fun source(src: Source): Bitmap {
+        if (src.mime == "image/png" || src.name.endsWith(".png", ignoreCase = true)) {
+            // ImageDecoder can map the entire provider file. For our PNGs only read the display plane.
+            val cover = runCatching {
+                resolver.openInputStream(src.uri)?.buffered()?.use { input ->
+                    val prefix = ByteArray(41)
+                    input.mark(prefix.size)
+                    DataInputStream(input).readFully(prefix)
+                    input.reset()
+                    if (OpenYjtp.marked(prefix)) actual(input) else null
+                }
+            }.getOrElse { return tile(src.name) }
+            if (cover != null) return cover
+        }
+        return generate(src.name, src.mime, src.uri, null)
+    }
     fun part(part: Part): Bitmap = generate(part.entry.name, part.entry.mime, null, part.file)
 
-    fun actual(png: File): Bitmap {
+    fun actual(png: File): Bitmap = png.inputStream().buffered().use { actual(it) }
+
+    private fun actual(input: InputStream): Bitmap {
         val display = ByteArrayOutputStream()
-        png.inputStream().buffered().use { OpenYjtp.display(it, display) }
+        OpenYjtp.display(input, display)
         val bytes = display.toByteArray()
         return checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
     }
@@ -64,8 +82,7 @@ class Previews(private val context: Context) {
         PdfRenderer(fd).use { renderer ->
             renderer.openPage(0).use { page ->
                 val scale = EDGE.toFloat() / maxOf(page.width, page.height)
-                Bitmap.createBitmap((page.width * scale).toInt(), (page.height * scale).toInt(),
-                    Bitmap.Config.ARGB_8888).apply {
+                createBitmap((page.width * scale).toInt(), (page.height * scale).toInt()).apply {
                     eraseColor(Color.WHITE)
                     page.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 }
@@ -116,7 +133,7 @@ class Previews(private val context: Context) {
 
     fun tile(name: String): Bitmap {
         val label = name.substringAfterLast('.', "").take(5).uppercase().ifBlank { "FILE" }
-        val result = Bitmap.createBitmap(420, 420, Bitmap.Config.ARGB_8888)
+        val result = createBitmap(420, 420)
         val canvas = Canvas(result)
         val ink = Paint(Paint.ANTI_ALIAS_FLAG)
         canvas.drawColor(0xffdadbff.toInt())

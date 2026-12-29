@@ -37,7 +37,8 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, discov
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.weight(1f).widthIn(max = 620.dp).fillMaxWidth()) {
+            Box(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .widthIn(max = 620.dp).fillMaxWidth()) {
                 state.SaveableStateProvider(tab.name) {
                     if (tab == Tab.HISTORY) History(app.prefs)
                     else {
@@ -59,13 +60,14 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, discov
                             }
                             when {
                                 waiting -> {
-                                    Hero(true, "受信待機中", options.alias, "待機を終了", app.hub::stop, Symbol.DOWNLOAD)
+                                    Hero(true, if (discovery.starting) "受信の準備中" else "受信待機中",
+                                        options.alias, "待機を終了", app.hub::stop, Symbol.DOWNLOAD)
                                     discovery.local?.let { LocalInfo(it) }
                                     if (options.route == Route.NEARBY) Hint("相手の端末で「${options.alias}」を選んでください")
                                 }
                                 selection.loading -> LinearWavyProgressIndicator(Modifier.fillMaxWidth())
                                 selection.sources.isEmpty() -> {
-                                    Hero(false, when {
+                                    Hero(receive, when {
                                         receive -> "ファイルを復元"
                                         convert -> "PNGを作る"
                                         else -> "ファイルを送る"
@@ -188,7 +190,7 @@ fun Hint(text: String) {
 
 @Composable
 private fun LocalInfo(peer: Peer) {
-    ListItem(headlineContent = { Text("${peer.address}:${peer.port}") },
+    ListItem(content = { Text("${peer.address}:${peer.port}") },
         supportingContent = { Text("端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}") },
         leadingContent = { Glyph(Symbol.WIFI) }, modifier = Modifier.clip(MaterialTheme.shapes.medium))
 }
@@ -268,10 +270,12 @@ private fun Destinations(app: YajuDrop, state: Discovery, tap: Boolean, search: 
         }
         if (tap) Hint("端末をかざしても送信できます")
         state.peers.forEach { peer ->
-            ListItem(headlineContent = { Text(peer.alias) }, leadingContent = { Glyph(Symbol.PHONE) },
+            ListItem(content = { Text(peer.alias) }, leadingContent = { Glyph(Symbol.PHONE) },
                 supportingContent = { Text(if (peer.route == Route.LAN) "${peer.address} ・ ${peer.fingerprint.take(12)}" else "Nearby") },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                modifier = Modifier.clip(MaterialTheme.shapes.medium).clickable { target = peer })
+                modifier = Modifier.clip(MaterialTheme.shapes.medium).clickable {
+                    if (peer.route == Route.NEARBY) app.begin(Action.SEND, peer) else target = peer
+                })
         }
         if (state.local != null) TextButton({ manual = true }) { Text("IPアドレスで接続") }
     }
@@ -289,12 +293,14 @@ private fun Destinations(app: YajuDrop, state: Discovery, tap: Boolean, search: 
             dismissButton = { TextButton({ manual = false }) { Text("キャンセル") } })
     }
     target?.let { peer ->
-        AlertDialog(onDismissRequest = { target = null }, title = { Text("${peer.alias} に送信") },
-            text = {
-                Text(if (peer.route == Route.LAN)
-                    "${peer.address}\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}"
-                    else "接続後、相手と同じ番号か確認してください")
-            }, confirmButton = { Button({ target = null; app.begin(Action.SEND, peer) }) { Text("送信") } },
-            dismissButton = { TextButton({ target = null }) { Text("キャンセル") } })
+        SendConfirm(peer, { target = null; app.begin(Action.SEND, peer) }, { target = null })
     }
+}
+
+@Composable
+fun SendConfirm(peer: Peer, send: () -> Unit, dismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text("${peer.alias} に送信") },
+        text = { Text("${peer.address}\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}") },
+        confirmButton = { Button(send) { Text("送信") } },
+        dismissButton = { TextButton(dismiss) { Text("キャンセル") } })
 }

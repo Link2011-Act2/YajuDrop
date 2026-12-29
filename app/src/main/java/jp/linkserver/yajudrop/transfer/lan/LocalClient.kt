@@ -55,13 +55,14 @@ class LocalClient(private val me: Peer, private val identity: Identity) {
                             401 -> throw PinRequired()
                             403 -> throw Rejected()
                             409 -> throw Busy()
+                            429 -> throw Busy()
                             422 -> throw jp.linkserver.yajudrop.container.InvalidContainer()
                         }
                         if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
                         val data = ByteArrayOutputStream()
                         it.body?.byteStream()?.pump(MAX_JSON.toLong()) { b, n, _ -> data.write(b, 0, n) }
                         val reply = if (path == "upload" || path == "cancel") JSONObject()
-                            else JSONObject(data.toString("UTF-8"))
+                            else jsonObject(data.toString("UTF-8"))
                         reply
                     }
                     continuation.resume(result)
@@ -87,7 +88,16 @@ class LocalClient(private val me: Peer, private val identity: Identity) {
         val descriptor = JSONObject().put("fileName", payload.name).put("id", payload.id)
             .put("size", size).put("fileType", "image/png")
         val offer = JSONObject().put("info", me.json()).put("files", JSONObject().put(payload.id, descriptor))
-        val reply = request(client, peer.address, peer.port, "prepare-upload", offer)
+        var pin: String? = null
+        var reply: JSONObject? = null
+        while (reply == null) {
+            try {
+                val query = pin?.let { mapOf("pin" to it) }.orEmpty()
+                reply = request(client, peer.address, peer.port, "prepare-upload", offer, query)
+            } catch (_: PinRequired) {
+                pin = withTimeout(90000) { events.pin(peer.alias, pin != null) }
+            }
+        }
         val session = reply.getString("sessionId")
         val token = reply.getJSONObject("files").optString(payload.id)
         if (token.isEmpty()) throw Rejected()

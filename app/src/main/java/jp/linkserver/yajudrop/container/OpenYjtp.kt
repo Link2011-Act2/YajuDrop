@@ -8,9 +8,17 @@ object OpenYjtp {
     /** Reads exactly the signature, IHDR and first private chunk, even on a live socket. */
     fun peek(source: InputStream): Header = Manifest.header(PngReader(source).record(0, 74, 0))
 
+    /** Names are hints until the complete stream has passed validation. */
+    fun peekEntries(source: InputStream): List<Entry> {
+        val png = PngReader(source)
+        val header = Manifest.header(png.record(0, 74, 0))
+        png.advance()
+        return Manifest.entries(png.record(1, MAX_MANIFEST, 0), header.count)
+    }
+
     /** A malformed container carrying our marker must not silently become a regular LocalSend file. */
     fun marked(prefix: ByteArray): Boolean =
-        prefix.size >= 41 && prefix[0] == (-119).toByte() &&
+        prefix.size >= 41 && hasPngSignature(prefix) &&
             String(prefix, 37, 4, Charsets.US_ASCII) == PRIVATE
 
     fun encode(
@@ -72,19 +80,20 @@ object OpenYjtp {
             val crc = java.util.zip.CRC32()
             var count = 0L
             var seq = 0
+            val buffer = ByteArray(BLOCK)
             raw.outputStream().use { out ->
                 while (png.isData()) {
                     valid(count % SLICE == 0L && count < max)
-                    val bytes = png.record(2, SLICE, seq++)
-                    valid(bytes.isNotEmpty() && bytes.size <= max - count)
-                    digest.update(bytes)
-                    if (info.count == 1) {
-                        contentHash.update(bytes)
-                        crc.update(bytes)
+                    png.data(seq++, max - count, buffer) { n ->
+                        digest.update(buffer, 0, n)
+                        if (info.count == 1) {
+                            contentHash.update(buffer, 0, n)
+                            crc.update(buffer, 0, n)
+                        }
+                        out.write(buffer, 0, n)
+                        count += n
+                        progress(count.coerceAtMost(total), total)
                     }
-                    out.write(bytes)
-                    count += bytes.size
-                    progress(count.coerceAtMost(total), total)
                     png.advance()
                 }
             }
