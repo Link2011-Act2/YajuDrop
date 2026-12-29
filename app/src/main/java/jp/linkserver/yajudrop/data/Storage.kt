@@ -9,7 +9,6 @@ import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns.*
 import android.provider.OpenableColumns
-import androidx.core.content.edit
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.transfer.NoSpace
 import java.io.*
@@ -36,14 +35,36 @@ class Storage(private val context: Context) {
     fun recover() {
         work.deleteRecursively()
         work.mkdirs()
+        recoverDownloads()
+    }
+
+    // A provider can be temporarily unavailable at boot. Keep those rows in the journal
+    // even across subsequent saves. Never remove a file already published before a crash.
+    private fun recoverDownloads(): Set<String> {
         val outstanding = pending.getStringSet("uris", emptySet()).orEmpty()
-        for (value in outstanding) runCatching {
+        val remaining = outstanding.filterTo(mutableSetOf()) { value ->
             val uri = Uri.parse(value)
-            resolver.query(uri, arrayOf(IS_PENDING), null, null, null)?.use {
-                if (it.moveToFirst() && it.getInt(0) == 1) resolver.delete(uri, null, null)
+            try {
+                val unpublished = resolver.query(uri, arrayOf(IS_PENDING), null, null, null)?.use {
+                    it.moveToFirst() && it.getInt(0) == 1
+                }
+                when (unpublished) {
+                    false -> false // Missing or already published.
+                    true -> resolver.delete(uri, "$IS_PENDING=1", null) != 1
+                    null -> true
+                }
+            } catch (_: Exception) {
+                true
             }
         }
-        pending.edit(commit = true) { clear() }
+        if (remaining.size != outstanding.size) record(remaining)
+        return remaining
+    }
+
+    private fun record(uris: Set<String>): Boolean {
+        val editor = pending.edit()
+        if (uris.isEmpty()) editor.remove("uris") else editor.putStringSet("uris", uris.toSet())
+        return editor.commit()
     }
 
     fun source(uri: Uri): Source {
@@ -95,6 +116,8 @@ class Storage(private val context: Context) {
         val total = outputs.sumOf { it.file.length() }
         checkSpace(total)
         val rows = mutableListOf<Saved>()
+        val retained = recoverDownloads()
+        val registered = retained.toMutableSet()
         val names = mutableMapOf<String, MutableSet<String>>()
         var done = 0L
         try {
@@ -111,9 +134,9 @@ class Storage(private val context: Context) {
                 }
                 val uri = resolver.insert(downloads, values) ?: throw IOException("Insert failed")
                 rows += Saved(uri, name, mime)
+                registered.add(uri.toString())
                 // A failed journal write must roll the whole group back. KTX edit returns Unit.
-                if (!pending.edit().putStringSet("uris", rows.map { it.uri.toString() }.toSet()).commit())
-                    throw IOException("Journal failed")
+                if (!record(registered)) throw IOException("Journal failed")
                 val length = item.file.length()
                 val descriptor = resolver.openFileDescriptor(uri, "w") ?: throw IOException("Open failed")
                 android.os.ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { out ->
@@ -136,11 +159,17 @@ class Storage(private val context: Context) {
             })
             committing()
             resolver.applyBatch(MediaStore.AUTHORITY, operations)
-            pending.edit(commit = true) { clear() }
-            return rows
         } catch (e: Exception) {
-            rows.forEach { runCatching { resolver.delete(it.uri, null, null) } }
+            rows.forEach { row ->
+                runCatching {
+                    if (resolver.delete(row.uri, null, null) == 1) registered.remove(row.uri.toString())
+                }
+            }
+            record(registered)
             throw e
         }
+        // If this final commit fails, the next recovery sees IS_PENDING=0.
+        record(retained)
+        return rows
     }
 }
