@@ -77,6 +77,10 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
    PINを照合する。試験はネットワーク上のバイト数と進捗の整合、表紙の切り替え、
    復元したサイズとSHA-256を検査する。端末内の試験ファイルは自動で回収する。
    標準側の受信ファイルだけは対象を確認して試験後に削除する。
+   標準側で送信先が見えても「選択されていません」と表示される場合は、
+   ファイルアプリで対象のPNGを選び、共有メニューからQuick Shareを開き直す。
+   テスト用アプリから共有する場合も `ACTION_SEND` に読み取り可能な `content://` のURIを
+   `EXTRA_STREAM` と `ClipData` で渡し、読み取り権限を一時付与する。
 
 ```sh
 adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropTest#receiveFromQuickShare -e quickPeer <peer> -e blocks 1024 -e ordinary false -e preset AKIRA -e expectedCover MUR jp.linkserver.yajudrop.test/androidx.test.runner.AndroidJUnitRunner
@@ -116,6 +120,12 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
    転送中も試す場合は数十MiB以上のデータで `-e recreateAt 15` を追加する。
    15%以上になったところで再生成し、転送の向きと接続、バイト数の連続性を検査する。
 
+受信試験で `-e expect cancel -e cancelDuring SAVE` を指定すると、通信後に保存済みのバイト数が
+0と全体の間にある時点で自動的にキャンセルする。受信先の公開済み・保存中の行が試験前と一致し、
+作業ディレクトリが空になることを検査する。`READ`（受信後の読み込み）、`VERIFY`（PNGの検証）、
+`ENCODE`（通常ファイルの格納）、`EXPAND`（複数ファイルの展開）、`DECODE`（復元）も指定できる。
+処理途中を観測できるよう、数十～数百MiBの試験ファイルを使う。
+
 通知のテストは通知を許可して十分大きなファイルを選び、片方の試験に
 `-e notificationAt 6` を付ける。転送が6%に達するとアプリが背面に移る。
 `notification open` が出たら30秒以内に進行中の通知をタップする。
@@ -151,10 +161,15 @@ Quick ShareとLocalSendを往復し、各回の再発見、前回の候補の消
    CRCを変更せずに標準側から送る。受信試験で `-e expect damaged` と変更後のPNG名を指定し、
    エラーになり、通常ファイル扱いでの再格納や部分的な保存が起きないことを確認する。
 
+大容量の送信試験では `-e prepareInBackground true` で試験データの生成中だけ
+YajuDropを背面に移せる。`quick=inputs ready` が出たら、60秒以内にYajuDropを前面に戻し、
+相手側でQuick Shareの受信画面を開く。`-e transferTimeoutMs` はPNG作成と転送それぞれの待ち時間に
+適用する。接続・番号照合の待ち時間にはPNG作成時間を含めない。
+
 ### 標準側に届いた試験PNGを独立に照合する
 
 送信試験で生成したPNGは、[検査ツール](../tools/check_quick_share.py)でも確認できる。
-Python 3.10以降の標準ライブラリだけを使う。元のサイズをバイト単位で順に渡す。
+Python 3.9以降の標準ライブラリだけを使う。元のサイズをバイト単位で順に渡す。
 既定の表紙はMUR。別の表紙を選んだ場合は `--preset` にプリセットIDを指定する。
 
 ```sh
@@ -170,8 +185,21 @@ adb -s <受信側> exec-out cat "/sdcard/Download/Quick Share/YajuDrop-xxxxxxxx.
 ```
 
 PNGの全チャンクのCRC、OpenYJTPのヘッダーと連番、全体および各ファイルのSHA-256、
-各ファイルのCRCと試験用バイト列を検査する。ファイルを展開して保存する処理はない。
+各ファイルのCRCと試験用バイト列を検査する。複数ファイルではZIP64を含む中央ディレクトリの
+名前・サイズ・位置も照合する。ファイルを展開して保存する処理はない。
 標準側のPNGの内容と、送り返したときのAndroidでの復元結果はそれぞれ確認する。
+
+標準側の端末にテストAPKも入っていれば、受信したファイルを「変換」から直接検査できる。
+次の例のファイル名と `wireSize` は実際に届いたPNGの名前とバイト数に置き換える。
+`sizes` と `namedBundle` は送信時の指定に合わせる。
+
+```sh
+adb -s <受信側> shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropTest#restoreStockDownload -e stockPng YajuDrop-xxxxxxxx.png -e wireSize <PNGのバイト数> -e sizes 4294967313,0,17 -e namedBundle true jp.linkserver.yajudrop.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+書類選択画面が開いたら90秒以内に対象の試験PNGを選ぶ。ファイル名、容量、表紙、復元後の
+ファイル名とSHA-256を検査する。復元した試験結果だけを削除し、受け取ったPNGは残す。
+逆方向の送信は別途試験する。
 
 ### BLEの実機確認
 

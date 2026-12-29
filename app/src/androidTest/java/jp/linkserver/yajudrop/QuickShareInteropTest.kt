@@ -6,7 +6,9 @@ import android.app.PendingIntent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.Environment
 import android.os.Process
+import android.provider.MediaStore
 import android.util.Base64
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -301,6 +303,119 @@ class QuickShareInteropTest {
         }
     }
 
+    /** Count only our receive directory, including rows still hidden during publication. */
+    @Suppress("DEPRECATION")
+    private fun receivedRows(): Set<Long> {
+        val downloads = MediaStore.setIncludePending(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+        val folder = Environment.DIRECTORY_DOWNLOADS + "/YajuDrop/Received/"
+        return checkNotNull(app.contentResolver.query(downloads, arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.RELATIVE_PATH}=?", arrayOf(folder), null)).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getLong(0)) }
+        }
+    }
+
+    /** Pick the exact PNG saved by the stock receiver through Android's document picker. */
+    @Test fun restoreStockDownload() {
+        val requested = args.getString("stockPng")
+        Assume.assumeNotNull(requested)
+        require(requested!!.matches(Regex("YajuDrop-[a-f0-9]{8}\\.png")))
+        val wireSize = requireNotNull(args.getString("wireSize")).toLong()
+        val sizes = fixtureSizes()
+        val options = app.prefs.options.value
+        val before = receivedRows()
+        var restoring = false
+        try {
+            app.prefs.update(options.copy(history = false, retainPng = false))
+            rule.onNodeWithText("変換").performClick()
+            rule.onNodeWithText("元に戻す").performClick()
+            rule.onNodeWithText("PNGを選ぶ").performScrollTo().performClick()
+            status("choose stock download")
+            rule.waitUntil(90_000) { app.files.value.sources.isNotEmpty() }
+            val source = app.files.value.sources.single()
+            assertEquals(requested, source.name)
+            assertEquals(wireSize, source.size)
+            rule.waitUntil(20_000) { app.files.value.preview != null }
+            val preset = Preset.valueOf(args.getString("expectedCover", "MUR"))
+            val bounds = rule.onNodeWithContentDescription("プレビュー").fetchSemanticsNode().size
+            assertEquals(preset.aspectRatio * bounds.height, bounds.width.toFloat(), 1f)
+            restoring = true
+            rule.onNodeWithText("復元して保存").performScrollTo().performClick()
+            status("restoring stock download")
+            val result = waitForResult(args.getString("transferTimeoutMs")?.toLong() ?: 300_000L)
+            assertEquals(result.error, Phase.DONE, result.phase)
+            assertEquals(Action.EXTRACT, result.action)
+            assertTrue("Unexpected cover", preset.image(app).sameAs(result.cover))
+            verifyRestored(result, sizes)
+        } finally {
+            val outputs = rule.runOnUiThread {
+                val frame = app.frame.value
+                app.cancel()
+                app.dismiss()
+                app.clearSelection()
+                app.prefs.update(options)
+                if (restoring && frame?.action == Action.EXTRACT) frame.saved else emptyList()
+            }
+            outputs.forEach { app.contentResolver.delete(it.uri, null, null) }
+        }
+        assertEquals(before, receivedRows())
+    }
+
+    private fun fixtureSizes(): List<Long> {
+        val sizes = args.getString("sizes")?.split(',')?.map(String::toLong)
+            ?: args.getString("blocks", "32").split(',').map { it.toInt() * 65536L }
+        val testLimit = 8L shl 30
+        require(sizes.size in 1..256 && sizes.all { it in 0..testLimit })
+        require(sizes.sum() <= testLimit)
+        return sizes
+    }
+
+    private fun waitForResult(timeout: Long): Frame {
+        rule.waitUntil(timeout) {
+            // Avoid driving Compose's test clock continuously while only the service is visible.
+            if (!app.visible) runBlocking {
+                withTimeoutOrNull(750) { app.frame.first { it?.phase?.ended == true } }
+            }
+            app.frame.value?.phase?.ended == true
+        }
+        return checkNotNull(app.frame.value)
+    }
+
+    private fun verifyRestored(result: Frame, sizes: List<Long>) {
+        assertEquals(sizes.size, result.saved.size)
+        assertEquals(sizes.size, result.saved.map { it.uri }.distinct().size)
+        val storage = Storage(app)
+        val publishedNames = mutableSetOf<String>()
+        val remaining = sizes.toMutableList()
+        val pattern = ByteArray(65536) { it.toByte() }
+        val buffer = ByteArray(65536)
+        for ((index, output) in result.saved.withIndex()) {
+            val published = storage.source(output.uri)
+            assertTrue("Saved names must be unique", publishedNames.add(published.name.lowercase()))
+            assertTrue("The displayed file name differs from the published one", published.name == output.name)
+            if (args.getString("namedBundle") == "true") {
+                assertTrue(output.name.endsWith("-資料 ${index + 1}.bin"))
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            var length = 0L
+            app.contentResolver.openInputStream(output.uri)!!.use { input ->
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                    length += n
+                }
+            }
+            if (args.getString("namedBundle") == "true") assertEquals(sizes[index], length)
+            published.size?.let { assertEquals(it, length) }
+            assertTrue("Unexpected file length $length", remaining.remove(length))
+            val expectedDigest = MessageDigest.getInstance("SHA-256")
+            repeat((length / pattern.size).toInt()) { expectedDigest.update(pattern) }
+            expectedDigest.update(pattern, 0, (length % pattern.size).toInt())
+            assertArrayEquals(expectedDigest.digest(), digest.digest())
+        }
+        status("digest verified for ${sizes.size} file(s)")
+    }
+
     private fun exercise(send: Boolean) {
         val partner = targetName()
         Assume.assumeTrue(!partner.isNullOrBlank())
@@ -318,14 +433,18 @@ class QuickShareInteropTest {
         val generated = File(app.cacheDir, "YajuDrop-QS-" + UUID.randomUUID())
         val saved = mutableListOf<Saved>()
         var verifiedOffer = false
-        val sizes = args.getString("sizes")?.split(',')?.map(String::toLong)
-            ?: args.getString("blocks", "32").split(',').map { it.toInt() * 65536L }
-        val testLimit = 8L shl 30
-        require(sizes.size in 1..256 && sizes.all { it in 0..testLimit })
-        require(sizes.sum() <= testLimit)
+        val sizes = fixtureSizes()
         val expected = args.getString("expect", "done")
+        val timeout = args.getString("transferTimeoutMs")?.toLong() ?: 300_000L
         require(expected in setOf("done", "cancel", "reject", "disconnect", "timeout", "damaged"))
         require(!send || expected != "damaged")
+        val cancelDuring = args.getString("cancelDuring")?.let(Phase::valueOf)
+        if (cancelDuring != null) {
+            require(!send && expected == "cancel" && !args.containsKey("notificationAt"))
+            require(cancelDuring in setOf(Phase.READ, Phase.VERIFY, Phase.ENCODE, Phase.EXPAND, Phase.DECODE, Phase.SAVE))
+        }
+        val beforeRows = if (cancelDuring != null) receivedRows() else null
+        var cancelledDuring: Phase? = null
         val samples = TransferSamples()
         val reportPhases = args.getString("reportPhases") == "true"
         val observer = app.scope.launch {
@@ -335,6 +454,12 @@ class QuickShareInteropTest {
             app.frame.collect { frame ->
                 if (frame?.route == route) {
                     samples.see(frame)
+                    if (frame.phase == cancelDuring && cancelledDuring == null &&
+                        frame.bytes > 0 && frame.bytes < frame.total && !frame.finished) {
+                        cancelledDuring = frame.phase
+                        app.cancel()
+                        status("cancel during ${frame.phase} at ${frame.bytes}/${frame.total}")
+                    }
                     if (reportPhases && previous != frame.phase) {
                         status("phase ${frame.phase.name} at ${android.os.SystemClock.elapsedRealtime()}")
                         previous = frame.phase
@@ -372,6 +497,15 @@ class QuickShareInteropTest {
                 status("local ID " + checkNotNull(selected.value.local).fingerprint.take(12))
             }
             if (send) {
+                // Large synthetic inputs can take minutes to generate on a real device.
+                // Allow both screens to leave discovery until the fixtures are ready.
+                val prepareInBackground = args.getString("prepareInBackground") == "true"
+                if (prepareInBackground) {
+                    val activity = rule.activity
+                    rule.runOnUiThread { assertTrue(activity.moveTaskToBack(true)) }
+                    rule.waitUntil(5_000) { !app.visible }
+                    status("generating inputs")
+                }
                 val buffer = ByteArray(65536) { it.toByte() }
                 check(generated.mkdir())
                 val inputs = sizes.mapIndexed { i, size ->
@@ -385,6 +519,10 @@ class QuickShareInteropTest {
                 }
                 saved += Storage(app).save(inputs, { _, _ -> }, {})
                 inputs.forEach { it.file.delete() }
+                if (prepareInBackground) {
+                    status("inputs ready")
+                    rule.waitUntil(60_000) { app.visible && selected.value.ready && hub.nearbyState.value.ready }
+                }
                 rule.runOnUiThread { app.select(saved.map { it.uri }) }
                 rule.waitUntil(12000) { app.files.value.preview != null }
                 rule.onNode(hasText(route.title) and isSelectable()).performClick()
@@ -397,6 +535,15 @@ class QuickShareInteropTest {
                 if (route == Route.LAN) {
                     status("compare ID " + peer.fingerprint.take(12))
                 } else {
+                    // Creating a multi-GiB PNG on a slower phone can take longer than
+                    // the connection timeout. Wait for the radio phase independently.
+                    // Advance Compose's test clock throughout the mosaic animation.
+                    rule.waitUntil(timeout) {
+                        val phase = app.frame.value?.phase
+                        phase == Phase.CONNECT || phase?.ended == true
+                    }
+                    val prepared = checkNotNull(app.frame.value)
+                    assertEquals(prepared.error, Phase.CONNECT, prepared.phase)
                     rule.waitUntil(90_000) { app.confirm.value != null || app.frame.value?.phase?.ended == true }
                     assertNotNull(app.frame.value?.error, app.confirm.value)
                     assertEquals(Phase.CONNECT, app.frame.value?.phase)
@@ -460,7 +607,6 @@ class QuickShareInteropTest {
                     return
                 }
             }
-            val timeout = args.getString("transferTimeoutMs")?.toLong() ?: 300_000L
             val radioBeforeFailure = hub.connection(route)
             val cancelIntent = args.getString("notificationAt")?.toInt()?.let {
                 checkNotification(it, expected == "cancel", timeout)
@@ -496,14 +642,7 @@ class QuickShareInteropTest {
                 }
                 status("recreated at ${previous.percent}%")
             }
-            rule.waitUntil(timeout) {
-                // Avoid driving Compose's test clock continuously while only the service is visible.
-                if (!app.visible) runBlocking {
-                    withTimeoutOrNull(750) { app.frame.first { it?.phase?.ended == true } }
-                }
-                app.frame.value?.phase?.ended == true
-            }
-            val result = checkNotNull(app.frame.value)
+            val result = waitForResult(timeout)
             if (cancelIntent != null) {
                 val manager = app.getSystemService(android.app.NotificationManager::class.java)
                 rule.waitUntil(8_000) { manager.activeNotifications.none { it.id == TransferService.PROGRESS_ID } }
@@ -523,6 +662,17 @@ class QuickShareInteropTest {
             assertEquals(result.error, phase, result.phase)
             if (phase != Phase.DONE) {
                 assertTrue(result.saved.isEmpty())
+                if (cancelDuring != null) {
+                    rule.runOnUiThread {
+                        assertEquals(cancelDuring, cancelledDuring)
+                        samples.check(sizes.sum(), false)
+                        args.getString("wireSize")?.let { assertEquals(it.toLong(), samples.bytes) }
+                    }
+                    assertEquals(beforeRows, receivedRows())
+                    assertTrue(checkNotNull(Storage(app).work.list()).isEmpty())
+                    if (app.visible) rule.waitUntil(25_000) { selected.value.ready }
+                    status("no published or pending files after cancellation")
+                }
                 if (send && expected == "reject") assertEquals("相手が受信を拒否しました", result.error)
                 if (send && expected == "timeout") assertEquals("接続がタイムアウトしました", result.error)
                 if (args.containsKey("dropRadioAt")) {
@@ -584,41 +734,7 @@ class QuickShareInteropTest {
                     }
                 }
             }
-            if (!send) {
-                assertEquals(sizes.size, result.saved.size)
-                assertEquals(sizes.size, result.saved.map { it.uri }.distinct().size)
-                val storage = Storage(app)
-                val publishedNames = mutableSetOf<String>()
-                val remaining = sizes.toMutableList()
-                val pattern = ByteArray(65536) { it.toByte() }
-                val buffer = ByteArray(65536)
-                for ((index, output) in result.saved.withIndex()) {
-                    val published = storage.source(output.uri)
-                    assertTrue("Saved names must be unique", publishedNames.add(published.name.lowercase()))
-                    assertTrue("The displayed file name differs from the published one", published.name == output.name)
-                    if (args.getString("namedBundle") == "true") {
-                        assertTrue(output.name.endsWith("-資料 ${index + 1}.bin"))
-                    }
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    var length = 0L
-                    app.contentResolver.openInputStream(output.uri)!!.use { input ->
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            digest.update(buffer, 0, n)
-                            length += n
-                        }
-                    }
-                    if (args.getString("namedBundle") == "true") assertEquals(sizes[index], length)
-                    published.size?.let { assertEquals(it, length) }
-                    assertTrue("Unexpected file length $length", remaining.remove(length))
-                    val expectedDigest = MessageDigest.getInstance("SHA-256")
-                    repeat((length / pattern.size).toInt()) { expectedDigest.update(pattern) }
-                    expectedDigest.update(pattern, 0, (length % pattern.size).toInt())
-                    assertArrayEquals(expectedDigest.digest(), digest.digest())
-                }
-                status("digest verified for ${sizes.size} file(s)")
-            }
+            if (!send) verifyRestored(result, sizes)
             if (originalLan != null) {
                 val manager = app.getSystemService(ConnectivityManager::class.java)
                 rule.waitUntil(60_000) {
