@@ -7,7 +7,7 @@ Android APIから分離し、JVM上でもファイルとソケットを使って
 |---|---|
 | `container` | PNG構文、目録、分割ストリーム、無圧縮ZIP、整合性検証 |
 | `data` | 内蔵表紙、プレビュー、SAF、MediaStore、保存名 |
-| `session` | 処理段階、進捗、選択した通信方式、設定、履歴 |
+| `session` | 処理段階、進捗、送信方式、両方式の受信待機、設定、履歴 |
 | `transfer/lan` | LocalSend v2の探索とHTTPS、Android Keystore |
 | `transfer/nearby` | Google Play開発者サービスの接続とペイロード照合 |
 | `transfer/tap` | Reader ModeとHCEのAPDU |
@@ -30,6 +30,8 @@ Android APIから分離し、JVM上でもファイルとソケットを使って
   新しく生成したPNGと、その先頭の元ファイルを使う。
 - 変換中は `MORPH_MS` と処理済みバイト数の両方でタイル進行を制限する。通信中は
   ビューの高さに転送割合を乗じる。最終成功通知までは100%にしない。
+- 表紙一覧の横幅と転送時の枠は画像の縦横比に合わせる。準備中はプリセットの寸法を使い、
+  デコード後は画像の実寸を優先する。ぼかし背景は縦横比が異なる元ファイルのプレビューだけに使う。
 - MediaStoreの `IS_PENDING` で全件を非公開にして書き込み、同期後にまとめて確定する。
   例外時はこの処理が作成したURIだけを削除する。再起動時には記録した未公開URIと
   アプリ内の作業ファイルを回収する。履歴は直近100件。消去しても保存したファイルは削除しない。
@@ -44,9 +46,10 @@ OSによるプロセス終了後の自動再送は行わない。
 
 ## 受信待機
 
-Activityの再開時に選択中の通信方式と権限を確認し、`NetworkHub` が受信を開始する。
-タブの移動や設定画面の表示、Activityの再生成では接続を維持する。方式・端末名の変更時は
-旧接続を閉じ、以前の接続から遅れて届くイベントを世代番号で区別する。
+Activityの再開時に方式ごとの権限を確認し、`NetworkHub` がLocalSendとNearbyの受信を並行して開始する。
+送信方式を切り替えると探索と送信先一覧だけが変わる。画面移動やActivityの再生成でも待機を維持する。
+Wi-Fiの変更時はLAN側だけ、端末名の変更時は両方を更新する。古い接続の通知は方式別の世代番号で除外する。
+最初に届いた要求だけを共通の承認画面に出す。受信・保存・履歴には実際に要求が届いた方式を使う。
 利用者が確認した受信要求と現在の要求が一致した場合だけ承認する。受信前のファイル選択は保持する。
 処理中の新規要求は断り、処理後は自動的に次の要求を受け付ける。
 バックグラウンド移行時に承認前の要求を断り、探索と広告を停止する。
@@ -80,7 +83,7 @@ PINを求める相手には入力されたPINをHTTPSで送る。履歴には記
 [接続時の認証](https://developers.google.com/nearby/connections/android/manage-connections) と
 [ペイロードの配送順](https://developers.google.com/nearby/connections/android/exchange-data)
 に従い、1接続1転送、サービスID `jp.linkserver.yajudrop.v1`、P2P_POINT_TO_POINTを使う。
-Nearbyを選ぶと受信用の広告を開始し、転送タブでファイルを選んでいる間だけ
+アプリが前面にある間は受信用の広告を出す。転送タブでファイルを選び、送信方式がNearbyの間だけ
 [送信先の探索](https://developers.google.com/nearby/connections/android/discover-devices)を併用する。
 転送を開始すると探索を止め、転送が終わると受信用の広告を再開する。
 両者が番号を照合した後、BYTESで版・UUID・FILE ID（10進文字列）・長さ・表紙IDを送る。
@@ -93,7 +96,7 @@ Nearbyによる保存先と作業領域の両方に本体が存在する間の�
 
 [HCE](https://developer.android.com/develop/connectivity/nfc/hce) のカテゴリotherを使用する。
 LocalSendで待機中のアプリが前面にあり、端末がロック解除されているときだけ応答する。
-転送タブでファイルを選択するとReader Modeに切り替わる。この間もLANからの受信要求は扱う。
+転送タブでファイルとLocalSendを選択するとReader Modeに切り替わる。この間も両方式の受信要求は扱う。
 送信側はReader ModeのIsoDepで `00 A4 04 00 0A F0 59 41 4A 55 44 52 4F 50 01 00`
 を送る。応答は版1、IPv4の4バイト、TCPポートの2バイト、証明書指紋の32バイト、
 成功ステータス `90 00`。ポートはビッグエンディアン。LAN登録時に同じ指紋を要求する。
