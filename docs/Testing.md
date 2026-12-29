@@ -143,6 +143,24 @@ adb -s <送信側> shell am instrument -w -r -e class jp.linkserver.yajudrop.Qui
   の両方を調べる。サービスが別々に届く場合もある。Bluetoothアドレスや広告本文は記録しない。
   標準サービスの広告やBloomフィルターの偽陽性もあるので、相手の確認と往復転送は別途実施する。
 
+### Quick Share用プロセスの終了と復帰
+
+試験専用の端末で実行する。次のテストは自アプリと同じUIDを持つ
+`:quickshare` プロセスを確認し、それだけを終了する。標準Quick ShareやGoogle Play開発者サービスは終了しない。
+
+```sh
+adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropTest#recoverIdleRadio -e restartQuick true jp.linkserver.yajudrop.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+- 探索と受信待機が復帰し、LocalSendとNearbyの待受が置き換わっていないことを検査する。
+  `-e repeatFailure true` を追加すると、再度停止した際に自動起動を繰り返さず、
+  再検索ボタンで復帰できることを確認する。
+- 別の実行で `-e disableDuringRecovery true` を追加し、復帰の途中で設定をオフにすると
+  停止したままになることを確認する。
+- 実機2台の転送中は `-e expect disconnect -e dropRadioAt 10` を送信側か受信側の試験に加える。
+  10%以上転送した時点で停止させ、転送失敗、未完了の結果を公開しないこと、
+  確認画面の破棄と待機の復帰を確認する。通常の試験ではプロセスを終了しない。
+
 ### 従来の方式との共存
 
 両端末にテストAPKを入れ、受信試験を先に開始する。両方に同じ `-e transport NEARBY`

@@ -125,6 +125,9 @@ Googleがサードパーティー向けに互換性を保証している機能�
   10秒経過したときに限り、接続開始前の探索を1回だけやり直す。
   送信方式の変更時は探索と送信用の広告を止め、設定をオフにすると受信広告、スキャン、
   サービスのバインドも終了する。標準サービスの無効化や設定変更は行わない。
+- 前面で待機している間に専用プロセスとの接続が失われた場合は、その方式だけを再起動する。
+  自動復帰は1分に1回まで。設定をオフにした場合やバックグラウンドに移った場合は中止する。
+  転送中に切れた場合は失敗として処理し、ファイルを自動で再送しない。
 - Bluetooth、BLE、同一LAN、Wi-Fi Directや一時アクセスポイントへの切り替えは
   Google Play開発者サービスが相手と交渉する。受信と大きなファイルの送信では
   [ConnectionType.DISRUPTIVE](https://developers.google.com/android/reference/com/google/android/gms/nearby/connection/ConnectionType)

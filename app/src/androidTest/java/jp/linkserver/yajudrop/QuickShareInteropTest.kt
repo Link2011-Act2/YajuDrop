@@ -1,6 +1,8 @@
 package jp.linkserver.yajudrop
 
+import android.app.ActivityManager
 import android.os.Bundle
+import android.os.Process
 import android.util.Base64
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -83,6 +85,59 @@ class QuickShareInteropTest {
             rule.onNode(hasText(Route.LAN.title) and isSelectable()).performClick()
             rule.waitUntil(5_000) { !radio.scanning && hub.quickState.value.peers.isEmpty() }
             status("stopped")
+        }
+    }
+
+    // Opt-in fault injection. Only the test app's own private, secondary process is eligible.
+    private fun stopTestRadio() {
+        val processes = app.getSystemService(ActivityManager::class.java).runningAppProcesses
+        val radio = checkNotNull(processes.singleOrNull {
+            it.uid == Process.myUid() && it.pid != Process.myPid() &&
+                it.processName == "${app.packageName}:quickshare"
+        })
+        Process.killProcess(radio.pid)
+    }
+
+    @Test fun recoverIdleRadio() {
+        Assume.assumeTrue(args.getString("restartQuick") == "true")
+        withSelectedFile { hub, radio ->
+            val lan = hub.connection(Route.LAN)
+            val nearby = hub.connection(Route.NEARBY)
+            rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
+            rule.waitUntil(8_000) { radio.scanning }
+            stopTestRadio()
+            rule.waitUntil(8_000) { hub.connection(Route.QUICK_SHARE) !== radio }
+            assertFalse(radio.scanning)
+            assertNull(hub.incoming.value)
+            if (args.getString("disableDuringRecovery") == "true") {
+                rule.runOnUiThread { app.prefs.update(app.prefs.options.value.copy(quickShare = false)) }
+                rule.waitUntil(10_000) {
+                    hub.nearbyState.value.ready && !hub.quickState.value.starting &&
+                        hub.connection(Route.QUICK_SHARE) == null
+                }
+                android.os.SystemClock.sleep(1_500)
+                assertNull(hub.connection(Route.QUICK_SHARE))
+                assertSame(lan, hub.connection(Route.LAN))
+                assertFalse(app.prefs.options.value.quickShare)
+                rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).assertDoesNotExist()
+                return@withSelectedFile
+            }
+            rule.waitUntil(25_000) {
+                hub.quickState.value.ready &&
+                    (hub.connection(Route.QUICK_SHARE) as? RadioTransport)?.scanning == true
+            }
+            assertSame(lan, hub.connection(Route.LAN))
+            assertSame(nearby, hub.connection(Route.NEARBY))
+            assertNull(app.frame.value)
+            if (args.getString("repeatFailure") == "true") {
+                stopTestRadio()
+                rule.waitUntil(8_000) { hub.quickState.value.warning != null }
+                assertNull(hub.connection(Route.QUICK_SHARE))
+                rule.onNodeWithContentDescription("端末を再検索").performScrollTo().performClick()
+                rule.waitUntil(25_000) { hub.quickState.value.ready }
+                assertSame(nearby, hub.connection(Route.NEARBY))
+                assertSame(lan, hub.connection(Route.LAN))
+            }
         }
     }
 
@@ -224,6 +279,18 @@ class QuickShareInteropTest {
                 }
             }
             val timeout = args.getString("transferTimeoutMs")?.toLong() ?: 300_000L
+            val radioBeforeFailure = hub.connection(route)
+            args.getString("dropRadioAt")?.toInt()?.let { target ->
+                require(route == Route.QUICK_SHARE && expected == "disconnect" && target in 1..90)
+                rule.waitUntil(timeout) {
+                    val frame = app.frame.value
+                    frame != null && (frame.phase.ended || frame.phase == Phase.TRANSFER && frame.percent >= target)
+                }
+                val before = checkNotNull(app.frame.value)
+                assertEquals(Phase.TRANSFER, before.phase)
+                stopTestRadio()
+                status("radio stopped at ${before.percent}%")
+            }
             args.getString("recreateAt")?.toInt()?.let { target ->
                 require(target in 1..90)
                 rule.waitUntil(timeout) {
@@ -262,6 +329,16 @@ class QuickShareInteropTest {
             assertEquals(result.error, phase, result.phase)
             if (phase != Phase.DONE) {
                 assertTrue(result.saved.isEmpty())
+                if (args.containsKey("dropRadioAt")) {
+                    assertEquals("接続が切れました", result.error)
+                    rule.waitUntil(25_000) {
+                        hub.connection(route) !== radioBeforeFailure && hub.quickState.value.ready
+                    }
+                    assertTrue(hub.nearbyState.value.ready)
+                    assertNull(app.confirm.value)
+                    assertNull(app.hub.incoming.value)
+                    status("ready after interruption")
+                }
                 if (expected == "damaged") {
                     assertEquals("このPNGからファイルを復元できません", result.error)
                     rule.runOnUiThread {

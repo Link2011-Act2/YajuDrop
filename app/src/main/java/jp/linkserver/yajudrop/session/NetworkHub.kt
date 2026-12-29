@@ -3,6 +3,7 @@ package jp.linkserver.yajudrop.session
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.SystemClock
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
 import jp.linkserver.yajudrop.transfer.nearby.NearbyTransport
@@ -157,6 +158,7 @@ class NetworkHub(
         private var search: Job? = null
         private var alias: String? = null
         private var shareRadio = false
+        private var lastRadioRestart: Long? = null
 
         fun stopScan() {
             search?.cancel()
@@ -201,7 +203,23 @@ class NetworkHub(
             state.value = next
         }
 
-        fun start() {
+        // A bound secondary process can be reclaimed independently. Recover only
+        // its idle listener. Never resubmit a transfer or spin on repeated failures.
+        private fun quickShareStopped() {
+            val now = SystemClock.elapsedRealtime()
+            val recent = lastRadioRestart?.let { now - it < 60_000 } == true
+            when {
+                busy() -> restartRequired = true
+                !enabled || !visible() -> stop()
+                recent -> stop(Discovery(route, warning = "Quick Shareが停止しました"))
+                else -> {
+                    lastRadioRestart = now
+                    start(recovering = true)
+                }
+            }
+        }
+
+        fun start(recovering: Boolean = false) {
             stop()
             val token = generation.get()
             val name = prefs.options.value.alias
@@ -234,6 +252,8 @@ class NetworkHub(
             starting = scope.launch {
                 var transport: Transport? = null
                 try {
+                    // Give Play services time to release the dead client's registration.
+                    if (recovering) delay(1_000)
                     val local = if (route == Route.LAN) {
                         val listener = LanTransport(context, name, ::found, ::pending, ::warn) {
                             scope.launch failure@{
@@ -255,12 +275,7 @@ class NetworkHub(
                             QuickShareTransport(context, name, ::found, ::lost, ::pending,
                                 onWithdraw = { claim(it) },
                                 onSearchFailure = { warn("周辺の端末を検索できません") },
-                                onStop = {
-                                    if (token == generation.get()) {
-                                        if (busy()) restartRequired = true
-                                        else stop(Discovery(route, warning = "Quick Shareが停止しました"))
-                                    }
-                                })
+                                onStop = { if (token == generation.get()) quickShareStopped() })
                         } else NearbyTransport(context, name, ::found, ::lost, ::pending, shareRadio)
                         transport = listener
                         startingRadio = listener
