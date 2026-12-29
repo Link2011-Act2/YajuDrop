@@ -13,7 +13,9 @@ import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.tasks.await
+import java.io.DataInputStream
 import java.io.File
+import java.io.IOException
 import java.net.SocketTimeoutException
 
 /** One encrypted connection, one explicit PIN decision, one file offer. Confined to Main. */
@@ -42,6 +44,7 @@ internal class ShareSession(
     private val incoming = mutableMapOf<Long, Payload>()
     private var firstId: Long? = null
     private val headerUri = CompletableDeferred<Uri>()
+    private var coverReported = false
     private var lastActivity = 0L
     private var lastReport = 0L
     private var closed = false
@@ -166,13 +169,24 @@ internal class ShareSession(
             // then be used as the input to OpenYJTP without staging it a second time.
             var copied = 0L
             var reported = SystemClock.elapsedRealtime()
-            events.verifying(token, 0, intro.size)
             intro.files.forEachIndexed { index, meta ->
                 ensureActive()
                 val source = files[index].asFile() ?: throw TransferStopped()
                 val input = source.asUri()?.let(context.contentResolver::openInputStream)
                     ?: ParcelFileDescriptor.AutoCloseInputStream(source.asParcelFileDescriptor())
-                val part = input.use { stream ->
+                val part = input.buffered().use { stream ->
+                    if (index == 0) {
+                        // Small FILEs can jump straight to SUCCESS. Identify the first
+                        // file on the same handle we stage, before starting the landing.
+                        if (!coverReported) {
+                            val prefix = ByteArray(minOf(meta.size, PROBE_BYTES.toLong()).toInt())
+                            stream.mark(PROBE_BYTES)
+                            DataInputStream(stream).readFully(prefix)
+                            stream.reset()
+                            reportCover(prefix)
+                        }
+                        events.verifying(token, 0, intro.size)
+                    }
                     stream.stage(dir.quickFile(index), meta.name, meta.mime, meta.size) { written ->
                         ensureActive()
                         val now = SystemClock.elapsedRealtime()
@@ -196,20 +210,29 @@ internal class ShareSession(
     // Read at most the signature, IHDR and first record from a separate read-only handle.
     // Never decode an image, publish content or advance the transport's file offset here.
     private suspend fun probe(uri: Uri) {
-        val prefix = ByteArray(256)
-        val preset = try {
+        val prefix = ByteArray(PROBE_BYTES)
+        try {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
                 if (fd.statSize < prefix.size) return
                 if (Os.pread(fd.fileDescriptor, prefix, 0, prefix.size, 0L) != prefix.size) return
             } ?: return
-            if (OpenYjtp.marked(prefix)) OpenYjtp.peek(prefix.inputStream()).preset
-            else if (prefix.any { it != 0.toByte() }) null else return
         } catch (_: Exception) {
-            return // No early access or invalid header. Full validation follows SUCCESS.
+            return // Scoped storage may not allow a second read while receiving.
         }
+        if (prefix.all { it == 0.toByte() }) return // Preallocated, not written yet.
         withContext(Dispatchers.Main.immediate) {
-            if (!closed && failure == null) events.cover(token, preset)
+            if (!closed && failure == null) reportCover(prefix)
         }
+    }
+
+    private fun reportCover(prefix: ByteArray) {
+        val preset = try {
+            if (OpenYjtp.marked(prefix)) OpenYjtp.peek(prefix.inputStream()).preset else null
+        } catch (_: IOException) {
+            return // Keep the neutral preview. Full validation will reject the damaged PNG.
+        }
+        events.cover(token, preset)
+        coverReported = true
     }
 
     private suspend fun pair() {
@@ -318,7 +341,7 @@ internal class ShareSession(
                 val before = files.transferred
                 files.update(pid, update.bytesTransferred, update.totalBytes, ok)
                 if (before < files.transferred || ok) lastActivity = SystemClock.elapsedRealtime()
-                if (pid == firstId && !headerUri.isCompleted && update.bytesTransferred >= 4096 && !ok) {
+                if (pid == firstId && !headerUri.isCompleted && update.bytesTransferred >= PROBE_BYTES && !ok) {
                     incoming[pid]?.asFile()?.asUri()?.let { headerUri.complete(it) }
                 }
                 report()
@@ -370,6 +393,8 @@ internal class ShareSession(
     }
 
     private companion object {
+        const val PROBE_BYTES = 256
+
         // The provider can block on disk. Drain releases even if the binding has already
         // closed, without keeping any radio, Service or Activity alive for this work.
         val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))

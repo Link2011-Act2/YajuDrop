@@ -258,9 +258,10 @@ class QuickShareInteropTest {
         val generated = File(app.cacheDir, "YajuDrop-QS-" + UUID.randomUUID())
         val saved = mutableListOf<Saved>()
         var verifiedOffer = false
-        val counts = args.getString("blocks", "32").split(',').map(String::toInt)
-        require(counts.size in 1..256 && counts.all { it in 0..32768 })
-        require(counts.sum() <= 32768)
+        val sizes = args.getString("sizes")?.split(',')?.map(String::toLong)
+            ?: args.getString("blocks", "32").split(',').map { it.toInt() * 65536L }
+        require(sizes.size in 1..256 && sizes.all { it in 0..(2L shl 30) })
+        require(sizes.sum() <= (2L shl 30))
         val expected = args.getString("expect", "done")
         require(expected in setOf("done", "cancel", "reject", "disconnect", "timeout", "damaged"))
         require(!send || expected != "damaged")
@@ -302,10 +303,13 @@ class QuickShareInteropTest {
             if (send) {
                 val buffer = ByteArray(65536) { it.toByte() }
                 check(generated.mkdir())
-                val inputs = counts.mapIndexed { i, count ->
+                val inputs = sizes.mapIndexed { i, size ->
                     val part = File(generated, i.toString())
-                    part.outputStream().use { output -> repeat(count) { output.write(buffer) } }
-                    val suffix = if (counts.size == 1) "" else "-資料 ${i + 1}"
+                    part.outputStream().use { output ->
+                        repeat((size / buffer.size).toInt()) { output.write(buffer) }
+                        output.write(buffer, 0, (size % buffer.size).toInt())
+                    }
+                    val suffix = if (sizes.size == 1) "" else "-資料 ${i + 1}"
                     Output(part, "${generated.name}$suffix.bin", BINARY, false)
                 }
                 saved += Storage(app).save(inputs, { _, _ -> }, {})
@@ -447,7 +451,7 @@ class QuickShareInteropTest {
                     assertEquals("このPNGからファイルを復元できません", result.error)
                     rule.runOnUiThread {
                         assertFalse("Damaged container treated as an ordinary file", samples.encoded)
-                        samples.check(counts.sum() * 65536L, false)
+                        samples.check(sizes.sum(), false)
                     }
                 }
                 status(expected)
@@ -456,7 +460,8 @@ class QuickShareInteropTest {
             assertEquals(if (send) Action.SEND else Action.RECEIVE, result.action)
             assertNotNull(result.cover)
             rule.runOnUiThread {
-                samples.check(counts.sum() * 65536L, android.animation.ValueAnimator.areAnimatorsEnabled() && !options.reduced)
+                val motion = android.animation.ValueAnimator.areAnimatorsEnabled() && !options.reduced
+                samples.check(sizes.sum(), motion)
                 args.getString("wireSize")?.let { assertEquals(it.toLong(), samples.bytes) }
                 status("bytes verified ${samples.bytes} in ${samples.updates} updates, early cover ${samples.early}")
                 if (args.getString("earlyCover") == "true") assertTrue(samples.early)
@@ -469,15 +474,17 @@ class QuickShareInteropTest {
                 }
                 args.getString("expectedCover")?.let {
                     val expectedCover = Preset.valueOf(it).image(app)
-                    assertTrue(expectedCover.sameAs(samples.firstCover))
-                    assertTrue(expectedCover.sameAs(result.cover))
-                    assertNotSame(samples.firstCover, result.cover)
+                    assertTrue("Wrong PNG after receipt", expectedCover.sameAs(result.cover))
+                    if (samples.firstCover != null || motion) {
+                        assertTrue("Wrong or missing cover at landing", expectedCover.sameAs(samples.firstCover))
+                        assertNotSame("Expected a fresh PNG decode", samples.firstCover, result.cover)
+                    }
                 }
             }
             if (!send) {
-                assertEquals(counts.size, result.saved.size)
-                assertEquals(counts.size, result.saved.map { it.uri }.distinct().size)
-                val remaining = counts.toMutableList()
+                assertEquals(sizes.size, result.saved.size)
+                assertEquals(sizes.size, result.saved.map { it.uri }.distinct().size)
+                val remaining = sizes.toMutableList()
                 val pattern = ByteArray(65536) { it.toByte() }
                 val buffer = ByteArray(65536)
                 for ((index, output) in result.saved.withIndex()) {
@@ -494,15 +501,14 @@ class QuickShareInteropTest {
                             length += n
                         }
                     }
-                    val blocks = (length / pattern.size).toInt()
-                    assertEquals(length, blocks * pattern.size.toLong())
-                    if (args.getString("namedBundle") == "true") assertEquals(counts[index], blocks)
-                    assertTrue(remaining.remove(blocks))
+                    if (args.getString("namedBundle") == "true") assertEquals(sizes[index], length)
+                    assertTrue("Unexpected file length $length", remaining.remove(length))
                     val expectedDigest = MessageDigest.getInstance("SHA-256")
-                    repeat(blocks) { expectedDigest.update(pattern) }
+                    repeat((length / pattern.size).toInt()) { expectedDigest.update(pattern) }
+                    expectedDigest.update(pattern, 0, (length % pattern.size).toInt())
                     assertArrayEquals(expectedDigest.digest(), digest.digest())
                 }
-                status("digest verified for ${counts.size} file(s)")
+                status("digest verified for ${sizes.size} file(s)")
             }
             status("done")
         } finally {
@@ -610,8 +616,8 @@ class QuickShareInteropTest {
             if (frame.phase != Phase.TRANSFER || (frame.total == 0L && !frame.finished)) return
             if (frame.highBandwidth == false && frame.total > 1_000_000 &&
                 frame.measuredAt - frame.started < 60_000 && frame.remainingSeconds != null) invalid = true
-            if (frame.cover != null && frame.bytes < frame.total) {
-                early = true
+            if (frame.cover != null) {
+                if (frame.bytes < frame.total) early = true
                 if (firstCover == null) firstCover = frame.cover
             }
             if (frame.bytes !in bytes..frame.total || (total != 0L && total != frame.total)) invalid = true

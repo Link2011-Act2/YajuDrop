@@ -85,9 +85,13 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 5. 通常のバイナリでも手順4を繰り返す。1ブロックは0～255のバイト列を256回繰り返した
    65,536バイト。例として `python -c "open('sample.bin','wb').write(bytes(range(256))*8192)"`
    で生成した2 MiBのファイルを `-e blocks 32 -e ordinary true` で受信する。
-   `-e expectedCover MUR` は外し、受信後に格納と復元を経ることを確認する。
+   `-e preset AKIRA` の場合は `-e expectedCover AKIRA` で受信後に格納と復元を経ることを確認する。
    何件かまとめて送る場合は各ファイルのブロック数を `-e blocks 32,64,96` のように指定する。
-   受信中に先頭を読める環境では `-e earlyCover true` で早期表示も検査する。
+   ブロック境界以外は `-e sizes 17,257,65537` のようにバイト数を指定する。`sizes` は
+   `blocks` より優先される。各ファイルで0から始まる同じバイト列を指定した長さで切る。
+   `-e expectedCover MUR` は受信後の実PNGと、アニメーション有効時の着地までの表紙を検査する。
+   小さなファイルでは完了時に初めて先頭を読める場合がある。転送途中の表示も確認するときは、
+   大きなファイルで `-e earlyCover true` を指定する。全バイト到着後だけの表示は早期表示に数えない。
    空ファイルは `-e blocks 0` で試せる。標準側から送るときは送信前の選択件数を確認する。
    標準アプリが0バイトの入力を選択対象から外した場合、受信試験の成功には数えない。
 6. 送受信の役割を入れ替える。少量のデータと数十MiB以上のデータの両方を試す。
