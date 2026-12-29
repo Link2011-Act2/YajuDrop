@@ -72,6 +72,32 @@ class QuickShareInteropTest {
         }
     }
 
+    /** Run on Android 10–12L with location refused permanently and Wi-Fi connected. */
+    @Test fun deniedLocationKeepsLocalSend() {
+        Assume.assumeTrue(args.getString("deniedLocation") == "true")
+        val hub = app.hub
+        val original = app.prefs.options.value
+        try {
+            rule.runOnUiThread { app.prefs.update(original.copy(quickShare = false)) }
+            rule.waitUntil(15_000) { hub.lanState.value.ready }
+            val lan = checkNotNull(hub.connection(Route.LAN))
+            rule.onNodeWithText("Nearbyには正確な位置情報の許可が必要です").assertIsDisplayed()
+            rule.onNodeWithContentDescription("設定").performClick()
+            rule.onNodeWithText("Quick Share互換").performScrollTo().performClick()
+            rule.onNodeWithText("Quick Shareには正確な位置情報の許可が必要です")
+                .performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("設定を開く").assertHasClickAction()
+            rule.onNodeWithContentDescription("戻る").performClick()
+            rule.onNodeWithText("NearbyとQuick Shareには正確な位置情報の許可が必要です").assertIsDisplayed()
+            rule.onNodeWithText("LocalSendで受信待機中").assertIsDisplayed()
+            assertSame(lan, hub.connection(Route.LAN))
+            assertNull(hub.connection(Route.NEARBY))
+            assertNull(hub.connection(Route.QUICK_SHARE))
+        } finally {
+            rule.runOnUiThread { app.prefs.update(original) }
+        }
+    }
+
     /** Pair with QuickShareBeaconTest on the other phone. No connection request is sent. */
     @Test fun signalFromSendScreen() {
         Assume.assumeTrue(args.getString("sendBeacon") == "true")

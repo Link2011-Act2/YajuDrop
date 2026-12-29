@@ -51,9 +51,13 @@ private fun permissions(route: Route) = buildList {
     }
 }
 
-private fun accessMessage(missing: List<String>, sendRoute: Route?): String? {
+private fun accessMessage(missing: List<String>, sendRoute: Route?, quickEnabled: Boolean = false): String? {
     if (missing.isEmpty() || sendRoute != null && permissions(sendRoute).none { it in missing }) return null
-    val subject = sendRoute?.title ?: if (permissions(Route.LAN).any { it in missing }) "送受信" else "Nearby"
+    val subject = sendRoute?.title ?: when {
+        permissions(Route.LAN).any { it in missing } -> "送受信"
+        quickEnabled -> "NearbyとQuick Share"
+        else -> "Nearby"
+    }
     return when {
         ACCESS_FINE_LOCATION in missing -> "${subject}には正確な位置情報の許可が必要です"
         READ_EXTERNAL_STORAGE in missing -> "${subject}にはファイルへのアクセス許可が必要です"
@@ -193,7 +197,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 when (screen) {
                     Page.HOME -> Home(app, options, tab, selection, lan, nearby,
                         if (issue == null) quick else Discovery(Route.QUICK_SHARE, warning = issue), extract,
-                        accessMessage(missing, searchRoute), blocked,
+                        accessMessage(missing, searchRoute, options.quickShare && issue == null), blocked,
                         canRead && !tapError, reduced, openSettings = { page = Page.SETTINGS },
                         onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
                         pick = {

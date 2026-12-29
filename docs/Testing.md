@@ -163,6 +163,11 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 
 ### 従来の方式との共存
 
+Android 10～12Lの試験端末ではWi-Fiに接続し、位置情報を「次回から表示しない」で拒否してから
+`QuickShareInteropTest#deniedLocationKeepsLocalSend` を `-e deniedLocation true` で実行する。
+Quick Shareの有効・無効による案内の切り替え、設定への導線、LocalSendの待機を検査する。
+試験後は端末の設定から位置情報の許可を元に戻す。
+
 両端末にテストAPKを入れ、受信試験を先に開始する。両方に同じ `-e transport NEARBY`
 または `-e transport LAN` を付け、送信側に `-e localAlias YD-QA-A -e quickPeer YD-QA-B`、
 受信側に `-e localAlias YD-QA-B -e quickPeer YD-QA-A` を指定する。LAN試験は同一Wi-Fiに接続し
