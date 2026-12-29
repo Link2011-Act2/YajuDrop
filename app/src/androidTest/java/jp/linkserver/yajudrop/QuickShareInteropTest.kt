@@ -392,6 +392,8 @@ class QuickShareInteropTest {
                 } else {
                     rule.waitUntil(90_000) { app.confirm.value != null || app.frame.value?.phase?.ended == true }
                     assertNotNull(app.frame.value?.error, app.confirm.value)
+                    assertEquals(Phase.CONNECT, app.frame.value?.phase)
+                    assertEquals("接続中", app.frame.value?.status)
                     checkPromptAfterRecreation { app.confirm.value }
                     if (args.getString("checkPairNotice") == "true") {
                         val prompt = checkNotNull(app.confirm.value)

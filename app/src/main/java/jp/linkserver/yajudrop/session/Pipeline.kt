@@ -38,7 +38,7 @@ internal class Pipeline(
 
     override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {
         if (!job.isActive) return
-        if (frame.value?.phase == Phase.CONNECT) meter.phase(Phase.TRANSFER)
+        if (frame.value?.phase?.connecting == true) meter.phase(Phase.TRANSFER)
         if (frame.value?.phase == Phase.TRANSFER) meter.progress(done, total, highBandwidth)
     }
 
@@ -54,7 +54,11 @@ internal class Pipeline(
 
     override fun useLocalCover() = preset(request.preset.id)
 
-    override suspend fun confirm(alias: String, digits: String) = confirmation(alias, digits)
+    override suspend fun confirm(alias: String, digits: String): Boolean {
+        val approved = confirmation(alias, digits)
+        if (approved && job.isActive && frame.value?.phase == Phase.CONNECT) meter.phase(Phase.APPROVAL)
+        return approved
+    }
     override suspend fun pin(alias: String, incorrect: Boolean) = requestPin(alias, incorrect)
 
     override fun items(first: String, count: Int) {
@@ -114,8 +118,9 @@ internal class Pipeline(
         val parts = storage.stage(request.sources, dir, progress)
         val png = encode(parts, request.preview ?: previews.part(parts.first()))
         if (request.action == Action.ENCODE) return listOf(png)
-        meter.phase(Phase.CONNECT)
-        checkNotNull(transport).send(request.peer!!, Outgoing(png.file, request.preset.id, png.name), this)
+        val peer = checkNotNull(request.peer)
+        meter.phase(if (peer.route == Route.LAN) Phase.APPROVAL else Phase.CONNECT)
+        checkNotNull(transport).send(peer, Outgoing(png.file, request.preset.id, png.name), this)
         commit()
         settle(0)
         if (options.retainPng) retained += png

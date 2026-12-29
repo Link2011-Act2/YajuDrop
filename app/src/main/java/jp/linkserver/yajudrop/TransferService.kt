@@ -16,8 +16,8 @@ internal data class TransferNotice(
 ) {
     constructor(frame: Frame, comparing: Boolean = false, enteringPin: Boolean = false) : this(
         when {
-            frame.phase == Phase.CONNECT && comparing -> "相手と同じ番号か確認してください"
-            frame.phase == Phase.CONNECT && enteringPin -> "PINを入力してください"
+            frame.phase.connecting && comparing -> "相手と同じ番号か確認してください"
+            frame.phase.connecting && enteringPin -> "PINを入力してください"
             else -> frame.status
         },
         frame.percent, frame.total == 0L && !frame.finished, frame.canCancel,

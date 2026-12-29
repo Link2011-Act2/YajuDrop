@@ -214,7 +214,7 @@ class YajuDrop : Application() {
         e is SecurityException -> "アクセスが許可されていません"
         e is FileNotFoundException -> "ファイルが見つかりません"
         phase == Phase.SAVE || phase == Phase.COMMIT -> "保存できません。空き容量を確認してください"
-        phase == Phase.CONNECT || phase == Phase.TRANSFER -> "転送できません。接続を確認してください"
+        phase.connecting || phase == Phase.TRANSFER -> "転送できません。接続を確認してください"
         phase == Phase.VERIFY || phase == Phase.EXPAND || phase == Phase.DECODE -> "復元できません。ファイルを確認してください"
         else -> "ファイルを処理できません"
     }

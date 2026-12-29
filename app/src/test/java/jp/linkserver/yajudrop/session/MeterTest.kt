@@ -14,9 +14,11 @@ class MeterTest {
     private val frame get() = checkNotNull(state.value)
 
     @Test fun notificationShowsWhoseTurnItIsWithoutIncludingTheCode() {
-        val waiting = frame.copy(action = Action.SEND, phase = Phase.CONNECT)
+        val connecting = frame.copy(action = Action.SEND, phase = Phase.CONNECT)
+        assertEquals("接続中", TransferNotice(connecting).title)
+        assertEquals("相手と同じ番号か確認してください", TransferNotice(connecting, comparing = true).title)
+        val waiting = connecting.copy(phase = Phase.APPROVAL)
         assertEquals("相手の承認を待っています", TransferNotice(waiting).title)
-        assertEquals("相手と同じ番号か確認してください", TransferNotice(waiting, comparing = true).title)
         assertEquals("PINを入力してください", TransferNotice(waiting, enteringPin = true).title)
         assertEquals("受信中", TransferNotice(frame, comparing = true).title)
     }
