@@ -1,6 +1,8 @@
 package jp.linkserver.yajudrop
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import jp.linkserver.yajudrop.data.*
@@ -27,6 +29,30 @@ class ScreenTest {
         rule.onNode(hasText("Project Pyrite") and hasClickAction()).performScrollTo().assertIsDisplayed()
         rule.onNodeWithContentDescription("戻る").performClick()
         rule.onNodeWithText("端末名").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun themesAndSelectedCoverRemainAccessible() {
+        val application = app
+        val prefs = application.prefs
+        val old = prefs.options.value
+        try {
+            fun render(theme: Appearance, dynamic: Boolean): Float {
+                rule.runOnUiThread {
+                    prefs.update(old.copy(theme = theme, dynamic = dynamic, preset = Preset.YAJU))
+                }
+                rule.waitForIdle()
+                rule.onNodeWithContentDescription("設定").assertHasClickAction()
+                rule.onNodeWithContentDescription(Preset.YAJU.title).assertIsSelected()
+                val screen = rule.onRoot().captureToImage().toPixelMap()
+                return screen[4, screen.height / 2].luminance()
+            }
+            assertTrue(render(Appearance.LIGHT, false) > render(Appearance.DARK, false))
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                assertTrue(render(Appearance.LIGHT, true) > render(Appearance.DARK, true))
+            }
+        } finally {
+            rule.runOnUiThread { prefs.update(old) }
+        }
     }
 
     @Test fun convertRotateAndRestore() {
@@ -65,6 +91,27 @@ class ScreenTest {
             file.delete()
             application.prefs.update(options)
             rule.runOnUiThread { application.dismiss(); application.clearSelection() }
+        }
+    }
+
+    @Test fun reviewSelectionRemovesOnlyTheChosenFile() {
+        val application = app
+        val file = File(application.cacheDir, "source-${UUID.randomUUID()}").apply { writeText("file") }
+        val prefix = UUID.randomUUID().toString()
+        val rows = Storage(application).save(List(2) { Output(file, "$prefix-$it.txt", "text/plain", false) }, { _, _ -> }, {})
+        try {
+            rule.onNodeWithText("変換").performClick()
+            rule.runOnUiThread { application.select(rows.map { it.uri }) }
+            rule.waitUntil(6000) { application.files.value.preview != null }
+            rule.onNodeWithText("選択したファイルを確認").performScrollTo().performClick()
+            rule.onNodeWithContentDescription("${rows[0].name} を選択から外す").performClick()
+            rule.waitUntil(6000) { application.files.value.sources.size == 1 }
+            assertEquals(rows[1].uri, application.files.value.sources.single().uri)
+            rule.onNodeWithText(rows[1].name).performScrollTo().assertIsDisplayed()
+        } finally {
+            rule.runOnUiThread { application.clearSelection() }
+            rows.forEach { application.contentResolver.delete(it.uri, null, null) }
+            file.delete()
         }
     }
 }

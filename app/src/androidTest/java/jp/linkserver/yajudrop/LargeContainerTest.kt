@@ -13,6 +13,52 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class LargeContainerTest {
+    /** Cross both ZIP64 boundaries: an individual member and the central directory offset. */
+    @Test fun zip64Bundle() {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("zip64") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val size = (1L shl 32) + 5
+        val dir = File(app.cacheDir, UUID.randomUUID().toString())
+        check(app.cacheDir.usableSpace > size * 4)
+        check(dir.mkdir())
+        try {
+            val source = File(dir, "sparse")
+            RandomAccessFile(source, "rw").use {
+                it.writeByte(42)
+                it.seek(size - 1)
+                it.writeByte(73)
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val crc = java.util.zip.CRC32()
+            source.inputStream().use {
+                it.pump(size) { b, n, _ -> digest.update(b, 0, n); crc.update(b, 0, n) }
+            }
+            val first = Part(source, Entry("large.bin", "application/octet-stream", size, digest.digest(), crc.value))
+            val second = byteArrayOf(13, 10).inputStream().stage(File(dir, "small"), "末尾.txt", "text/plain")
+            val png = File(dir, "out.png")
+            png.outputStream().buffered(BLOCK).use {
+                OpenYjtp.encode(Preset.MUR.png(app), Preset.MUR.id, listOf(first, second), it)
+            }
+            assertTrue(png.length() > size)
+            source.delete()
+            val files = png.inputStream().buffered(BLOCK).use {
+                OpenYjtp.decode(it, File(dir, "restored"))
+            }
+            assertEquals(2, files.size)
+            assertEquals(size, files.first().file.length())
+            assertArrayEquals(first.entry.sha256, files.first().entry.sha256)
+            assertEquals(second.entry.name, files.last().entry.name)
+            assertArrayEquals(second.file.readBytes(), files.last().file.readBytes())
+            RandomAccessFile(files.first().file, "r").use {
+                assertEquals(42, it.read())
+                it.seek(size - 1)
+                assertEquals(73, it.read())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     /** Explicit opt-in to avoid multi-GB flash writes on every developer test run. */
     @Test fun beyondSignedInt() {
         Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("largeFile") == "true")

@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -9,6 +10,7 @@ import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
 import jp.linkserver.yajudrop.transfer.nearby.NearbyTransport
+import jp.linkserver.yajudrop.ui.shareIntent
 import kotlinx.coroutines.*
 import org.junit.*
 import org.junit.Assert.*
@@ -58,9 +60,30 @@ class DeviceTest {
         cleanup.addAll(saved)
         assertEquals(name, saved.first().name)
         assertEquals(3, saved.map { it.name }.distinct().size)
+        val intent = context.shareIntent(saved)
+        assertEquals(Intent.ACTION_SEND_MULTIPLE, intent.action)
+        assertEquals(3, intent.clipData!!.itemCount)
+        assertEquals(0, intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         saved.forEachIndexed { i, result ->
             assertEquals(contents[i], context.contentResolver.openInputStream(result.uri)!!.reader().use { it.readText() })
         }
+    }
+
+    @Test fun sharePngAsAnUnmodifiedFile() {
+        val file = File(dir, "container.png")
+        val part = "test".byteInputStream().stage(File(dir, "in"), "test.txt", "text/plain")
+        file.outputStream().use { OpenYjtp.encode(Preset.MUR.png(context), "mur", listOf(part), it) }
+        val saved = Storage(context).save(listOf(Output(file, "yd-${UUID.randomUUID()}.png", "image/png", true)),
+            { _, _ -> }, {})
+        cleanup += saved
+        val intent = context.shareIntent(saved)
+        assertEquals(Intent.ACTION_SEND, intent.action)
+        assertEquals("application/octet-stream", intent.type)
+        val uri = intent.clipData!!.getItemAt(0).uri
+        assertEquals(saved.single().uri, uri)
+        val result = context.contentResolver.openInputStream(uri)!!.use { OpenYjtp.decode(it, File(dir, "out")) }
+        assertEquals("test", result.single().file.readText())
     }
 
     @Test fun keyStoreTlsAndLocalRegistration() = runBlocking {
@@ -79,8 +102,46 @@ class DeviceTest {
         val preview = Previews(context)
         val entry = Entry("app.apk", "application/vnd.android.package-archive", apk.length(), ByteArray(32), 0)
         assertEquals(288, preview.part(Part(apk, entry)).width)
+        val extracted = apk.copyTo(File(dir, "payload"))
+        assertEquals(288, preview.part(Part(extracted, entry)).width)
         val malformed = File(dir,"broken").apply { writeText("broken") }
         assertEquals(420, preview.part(Part(malformed, entry)).width)
+    }
+
+    @Test fun previewPdfFirstPageAndFullAspectRatioImage() {
+        val file = File(dir, "document")
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            listOf(android.graphics.Color.GREEN, android.graphics.Color.RED).forEachIndexed { i, color ->
+                val page = pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(300, 150, i + 1).create())
+                page.canvas.drawColor(color)
+                pdf.finishPage(page)
+            }
+            file.outputStream().use(pdf::writeTo)
+        } finally { pdf.close() }
+        val preview = Previews(context)
+        val entry = Entry("表紙.pdf", "application/pdf", file.length(), ByteArray(32), 0)
+        val page = preview.part(Part(file, entry))
+        assertEquals(640, page.width)
+        assertEquals(320, page.height)
+        assertEquals(android.graphics.Color.GREEN, page.getPixel(300, 150))
+        val photo = context.assets.open("presets/akira.jpg").use { it.stage(File(dir, "photo"), "画像.jpg", "image/jpeg") }
+        val thumbnail = preview.part(photo)
+        assertEquals(640, thumbnail.width)
+        assertEquals(528f / 720, thumbnail.height.toFloat() / thumbnail.width, .002f)
+    }
+
+    @Test fun videoThumbnailAndEmbeddedAlbumArt() {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        fun pixel(name: String, mime: String): Int {
+            val part = assets.open(name).use { it.stage(File(dir, "media"), name, mime) }
+            val image = Previews(context).part(part)
+            return image.getPixel(image.width / 2, image.height / 2)
+        }
+        val frame = pixel("blue.mp4", "video/mp4")
+        assertTrue(android.graphics.Color.blue(frame) > 220 && android.graphics.Color.red(frame) < 40)
+        val art = pixel("silence.mp3", "audio/mpeg")
+        assertTrue(android.graphics.Color.red(art) > 220 && android.graphics.Color.blue(art) < 40)
     }
 
     @Test fun saveFailureRollsBackTheWholeGroup() {
@@ -102,7 +163,8 @@ class DeviceTest {
     @Test fun nearbyAdvertiseAndDiscover() {
         val permissions = buildList {
             if (android.os.Build.VERSION.SDK_INT >= 31) addAll(listOf("BLUETOOTH_CONNECT", "BLUETOOTH_SCAN", "BLUETOOTH_ADVERTISE"))
-            if (android.os.Build.VERSION.SDK_INT >= 33) add("NEARBY_WIFI_DEVICES") else add("ACCESS_FINE_LOCATION")
+            if (android.os.Build.VERSION.SDK_INT >= 33) add("NEARBY_WIFI_DEVICES")
+            else addAll(listOf("ACCESS_FINE_LOCATION", "READ_EXTERNAL_STORAGE"))
             if (android.os.Build.VERSION.SDK_INT >= 37) add("ACCESS_LOCAL_NETWORK")
         }
         Assume.assumeTrue(permissions.all {

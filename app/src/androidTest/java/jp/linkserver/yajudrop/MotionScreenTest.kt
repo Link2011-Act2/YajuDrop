@@ -63,6 +63,24 @@ class MotionScreenTest {
     @Test fun outgoingQuarter() = assertHeight(Action.SEND, .75f)
     @Test fun reducedMotionKeepsImageInFrame() = assertHeight(Action.SEND, 1f, true)
 
+    @Test fun decodingRevealsTheActualOriginal() {
+        render(initial(Action.RECEIVE, Phase.DECODE, 100).copy(finished = true))
+        val pixels = rule.onNodeWithTag("stage").captureToImage().toPixelMap()
+        val color = pixels[pixels.width / 2, pixels.height / 2]
+        assertTrue(color.red > .95f && color.blue < .05f)
+    }
+
+    @Test fun confirmationRequiredForFullProgressAndCancelTracksCommit() {
+        val transfer = initial(Action.SEND, Phase.TRANSFER, 100)
+        assertTrue(transfer.fraction < 1f)
+        assertTrue(transfer.canCancel)
+        assertFalse(transfer.copy(finished = true).canCancel)
+        assertEquals(1f, transfer.copy(finished = true).fraction, 0f)
+        assertFalse(transfer.copy(phase = Phase.SAVE).canCancel)
+        assertTrue(transfer.copy(action = Action.RECEIVE, phase = Phase.SAVE).canCancel)
+        assertFalse(transfer.copy(action = Action.RECEIVE, phase = Phase.COMMIT).canCancel)
+    }
+
     @Test fun compactErrorScreenAllowsLargeFontsAndDarkTheme() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
         val error = "ファイルを読み込めません"
