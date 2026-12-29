@@ -25,7 +25,7 @@ data class Request(
     val sources: List<Source> = emptyList(),
     val peer: Peer? = null,
     val incoming: Incoming? = null,
-    val preview: Bitmap? = null,
+    val preview: FilePreview? = null,
 )
 
 data class Frame(
@@ -34,7 +34,7 @@ data class Frame(
     val title: String,
     val peer: String? = null,
     val count: Int = 1,
-    val original: Bitmap? = null,
+    val original: FilePreview? = null,
     val cover: Bitmap? = null,
     val bytes: Long = 0,
     val total: Long = 0,

@@ -4,12 +4,22 @@ import jp.linkserver.yajudrop.data.safeName
 import jp.linkserver.yajudrop.session.Action
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
+import jp.linkserver.yajudrop.ui.fileTypeLabel
 import jp.linkserver.yajudrop.ui.flight
 import jp.linkserver.yajudrop.ui.tileTime
 import org.junit.Assert.*
 import org.junit.Test
 
 class SafetyTest {
+    @Test fun fileTypeUsesTheLastExtensionOrAPlainLabel() {
+        assertEquals("XLSX ファイル", fileTypeLabel("売上.12月.xLsX"))
+        assertEquals("7Z ファイル", fileTypeLabel("資料.7z"))
+        assertEquals("SQLITE ファイル", fileTypeLabel("data.sqlite"))
+        for (name in listOf("README", ".env", "名前.", "報告.2026 年", "test.x\nls")) {
+            assertEquals(name, "ファイル", fileTypeLabel(name))
+        }
+    }
+
     @Test fun uniqueSafeDownloadNames() {
         val used = mutableSetOf<String>()
         assertEquals("x.pdf", safeName("x.pdf", used))

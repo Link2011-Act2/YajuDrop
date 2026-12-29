@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import jp.linkserver.pyrite.theme.PyriteTheme
+import jp.linkserver.yajudrop.data.FilePreview
 import jp.linkserver.yajudrop.data.Preset
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.ui.MotionStage
@@ -28,7 +29,7 @@ class MotionScreenTest {
     private val source = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
     private val cover = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLUE) }
     private fun initial(action: Action, phase: Phase, percent: Int) = Frame(action, phase, "cover",
-        original = source, cover = cover, bytes = percent.toLong(), total = 100,
+        original = FilePreview.Image(source), cover = cover, bytes = percent.toLong(), total = 100,
         started = SystemClock.elapsedRealtime() - 3000)
     private fun render(frame: Frame, reduced: Boolean = false) {
         rule.setContent {
@@ -105,6 +106,36 @@ class MotionScreenTest {
         val pixels = rule.onNodeWithTag("stage").captureToImage().toPixelMap()
         val color = pixels[pixels.width / 2, pixels.height / 2]
         assertTrue(color.red > .95f && color.blue < .05f)
+    }
+
+    @Test fun fileTypeLabelTurnsIntoTheCoverAndBack() {
+        var frame by mutableStateOf(initial(Action.SEND, Phase.ENCODE, 0).copy(
+            original = FilePreview.Generic, title = "売上.xlsx"
+        ))
+        rule.setContent {
+            PyriteTheme(darkTheme = true, dynamicColor = false) {
+                MotionStage(frame, false, Modifier.widthIn(max = 220.dp).testTag("stage"))
+            }
+        }
+        val stage = rule.onNodeWithTag("stage")
+        fun blueFraction(): Float {
+            val pixels = stage.captureToImage().toPixelMap()
+            var blue = 0
+            for (x in 2..17) for (y in 2..17) {
+                val pixel = pixels[pixels.width * x / 20, pixels.height * y / 20]
+                if (pixel.blue > .95f && pixel.red < .05f) blue++
+            }
+            return blue / 256f
+        }
+        rule.onNodeWithText("XLSX ファイル").assertIsDisplayed()
+        assertEquals(0f, blueFraction(), .01f)
+        rule.runOnUiThread { frame = frame.copy(bytes = 50) }
+        assertTrue(blueFraction() in 0.15f..0.85f)
+        rule.runOnUiThread { frame = frame.copy(bytes = 100, finished = true) }
+        assertEquals(1f, blueFraction(), .01f)
+        rule.runOnUiThread { frame = frame.copy(action = Action.RECEIVE, phase = Phase.DECODE) }
+        assertEquals(0f, blueFraction(), .01f)
+        rule.onNodeWithText("XLSX ファイル").assertIsDisplayed()
     }
 
     @Test fun allCoversFillTheirFrameFromPreparationToLanding() {

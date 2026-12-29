@@ -234,14 +234,19 @@ private fun Selected(selection: Selection, restore: Boolean, pick: () -> Unit, r
     var review by rememberSaveable { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val image = selection.preview
-            if (image != null) {
-                if (restore) {
-                    Image(image.asImageBitmap(), "プレビュー", Modifier.align(Alignment.CenterHorizontally)
-                        .heightIn(max = 240.dp).aspectRatio(image.width.toFloat() / image.height)
-                        .clip(MaterialTheme.shapes.medium), contentScale = ContentScale.Fit)
-                } else Photo(image, "プレビュー",
-                    Modifier.fillMaxWidth().height(154.dp).clip(MaterialTheme.shapes.medium))
+            when (val preview = selection.preview) {
+                FilePreview.Generic -> FileTypePreview(sources.first().name,
+                    Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                is FilePreview.Image -> {
+                    val image = preview.bitmap
+                    if (restore) {
+                        Image(image.asImageBitmap(), "プレビュー", Modifier.align(Alignment.CenterHorizontally)
+                            .heightIn(max = 240.dp).aspectRatio(image.width.toFloat() / image.height)
+                            .clip(MaterialTheme.shapes.medium), contentScale = ContentScale.Fit)
+                    } else Photo(image, "プレビュー",
+                        Modifier.fillMaxWidth().height(154.dp).clip(MaterialTheme.shapes.medium))
+                }
+                null -> Unit
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(start = 6.dp)) {

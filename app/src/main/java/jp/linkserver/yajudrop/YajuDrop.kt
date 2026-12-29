@@ -14,7 +14,7 @@ import java.io.*
 import java.net.SocketTimeoutException
 import javax.net.ssl.SSLException
 
-data class Selection(val sources: List<Source> = emptyList(), val preview: android.graphics.Bitmap? = null,
+data class Selection(val sources: List<Source> = emptyList(), val preview: FilePreview? = null,
     val loading: Boolean = false, val message: String? = null)
 data class Confirmation(val device: String, val digits: String, val result: CompletableDeferred<Boolean>)
 data class PinPrompt(val device: String, val incorrect: Boolean, val result: CompletableDeferred<String>)

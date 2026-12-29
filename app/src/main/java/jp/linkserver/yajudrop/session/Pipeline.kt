@@ -116,7 +116,7 @@ internal class Pipeline(
         return emptyList()
     }
 
-    private suspend fun encode(parts: List<Part>, preview: Bitmap): Output {
+    private suspend fun encode(parts: List<Part>, preview: FilePreview): Output {
         val preset = request.preset
         val file = File(dir, "encoded.png")
         storage.checkSpace(parts.sumOf { it.entry.size })

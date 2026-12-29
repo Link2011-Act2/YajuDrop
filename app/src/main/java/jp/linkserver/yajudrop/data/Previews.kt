@@ -16,10 +16,15 @@ import java.io.*
 
 private const val EDGE = 640
 
+sealed interface FilePreview {
+    data class Image(val bitmap: Bitmap) : FilePreview
+    data object Generic : FilePreview
+}
+
 class Previews(private val context: Context) {
     private val resolver = context.contentResolver
 
-    fun source(src: Source): Bitmap {
+    fun source(src: Source): FilePreview {
         if (src.mime == "image/png" || src.name.endsWith(".png", ignoreCase = true)) {
             // ImageDecoder can map the entire provider file. For our PNGs only read the display plane.
             val cover = runCatching {
@@ -30,12 +35,12 @@ class Previews(private val context: Context) {
                     input.reset()
                     if (OpenYjtp.marked(prefix)) actual(input) else null
                 }
-            }.getOrElse { return tile(src.name) }
-            if (cover != null) return cover
+            }.getOrElse { return FilePreview.Generic }
+            if (cover != null) return FilePreview.Image(cover)
         }
         return generate(src.name, src.mime, src.uri, null)
     }
-    fun part(part: Part): Bitmap = generate(part.entry.name, part.entry.mime, null, part.file)
+    fun part(part: Part): FilePreview = generate(part.entry.name, part.entry.mime, null, part.file)
 
     fun actual(png: File): Bitmap = png.inputStream().buffered().use { actual(it) }
 
@@ -46,9 +51,9 @@ class Previews(private val context: Context) {
         return checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
     }
 
-    private fun generate(name: String, mime: String, uri: Uri?, file: File?): Bitmap {
+    private fun generate(name: String, mime: String, uri: Uri?, file: File?): FilePreview {
         val ext = name.substringAfterLast('.', "").lowercase()
-        return try {
+        val bitmap = try {
             when {
                 ext == "apk" || mime == "application/vnd.android.package-archive" -> apk(uri, file)
                 mime == "application/pdf" || ext == "pdf" -> pdf(uri, file)
@@ -71,7 +76,8 @@ class Previews(private val context: Context) {
             null
         } catch (_: OutOfMemoryError) {
             null
-        } ?: tile(name)
+        } ?: return FilePreview.Generic
+        return FilePreview.Image(bitmap)
     }
 
     private fun descriptor(uri: Uri?, file: File?) =
@@ -129,25 +135,5 @@ class Previews(private val context: Context) {
         } finally {
             if (file == null) tmp.delete()
         }
-    }
-
-    fun tile(name: String): Bitmap {
-        val label = name.substringAfterLast('.', "").take(5).uppercase().ifBlank { "FILE" }
-        val result = createBitmap(420, 420)
-        val canvas = Canvas(result)
-        val ink = Paint(Paint.ANTI_ALIAS_FLAG)
-        canvas.drawColor(0xffdadbff.toInt())
-        ink.color = Color.WHITE
-        canvas.drawRoundRect(100f, 62f, 320f, 358f, 32f, 32f, ink)
-        ink.color = 0xff4540a0.toInt()
-        canvas.drawRoundRect(130f, 110f, 216f, 124f, 7f, 7f, ink)
-        canvas.drawRoundRect(130f, 146f, 272f, 160f, 7f, 7f, ink)
-        canvas.drawRoundRect(76f, 215f, 344f, 310f, 27f, 27f, ink)
-        ink.color = Color.WHITE
-        ink.typeface = Typeface.DEFAULT_BOLD
-        ink.textSize = 54f
-        ink.textAlign = Paint.Align.CENTER
-        canvas.drawText(label, 210f, 280f, ink)
-        return result
     }
 }

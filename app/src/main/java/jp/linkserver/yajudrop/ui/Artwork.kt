@@ -2,12 +2,35 @@ package jp.linkserver.yajudrop.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+
+internal fun fileTypeLabel(name: String): String {
+    val dot = name.lastIndexOf('.')
+    if (dot <= 0 || dot == name.lastIndex) return "ファイル"
+    val extension = name.substring(dot + 1)
+    if (extension.any { it.isWhitespace() || it.isISOControl() }) return "ファイル"
+    return "${extension.uppercase()} ファイル"
+}
+
+@Composable
+internal fun FileTypePreview(name: String, modifier: Modifier = Modifier) {
+    val color = MaterialTheme.colorScheme.onSurface
+    Row(modifier, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+        Glyph(Symbol.FILE, Modifier.size(26.dp), color)
+        Text(fileTypeLabel(name), style = MaterialTheme.typography.titleMedium, color = color,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 enum class Symbol { DROP, CONVERT, HISTORY, DOWNLOAD, PLUS, WIFI, NEARBY, PHONE, FILE, SHARE }
 
@@ -57,10 +80,26 @@ fun Glyph(symbol: Symbol, modifier: Modifier = Modifier, tint: Color = androidx.
                     } }
                     drawCircle(tint, 3.5f, Offset(12f, 12f))
                 }
-                Symbol.PHONE, Symbol.FILE -> {
+                Symbol.PHONE -> {
                     drawRoundRect(tint, Offset(5f,2f), Size(14f,20f), CornerRadius(3f), style = line)
-                    if (symbol == Symbol.PHONE) segment(11, 18, 13, 18)
-                    else { segment(9, 8, 13, 8); segment(9, 12, 15, 12) }
+                    segment(11, 18, 13, 18)
+                }
+                Symbol.FILE -> {
+                    drawPath(Path().apply {
+                        moveTo(14f, 2f)
+                        lineTo(20f, 8f)
+                        lineTo(20f, 20f)
+                        cubicTo(20f, 21.1f, 19.1f, 22f, 18f, 22f)
+                        lineTo(6f, 22f)
+                        cubicTo(4.9f, 22f, 4f, 21.1f, 4f, 20f)
+                        lineTo(4f, 4f)
+                        cubicTo(4f, 2.9f, 4.9f, 2f, 6f, 2f)
+                        close()
+                        moveTo(14f, 2f)
+                        lineTo(14f, 7f)
+                        cubicTo(14f, 7.55f, 14.45f, 8f, 15f, 8f)
+                        lineTo(20f, 8f)
+                    }, tint, style = line)
                 }
                 Symbol.SHARE -> {
                     listOf(Offset(5f,12f), Offset(18f,5f), Offset(18f,19f)).forEach { drawCircle(tint, 3f, it) }

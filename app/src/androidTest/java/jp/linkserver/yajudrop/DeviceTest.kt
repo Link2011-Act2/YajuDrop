@@ -98,15 +98,17 @@ class DeviceTest {
         }
     }
 
+    private fun FilePreview.image() = (this as FilePreview.Image).bitmap
+
     @Test fun apkIconAndFallback() {
         val apk = File(context.applicationInfo.sourceDir)
         val preview = Previews(context)
         val entry = Entry("app.apk", "application/vnd.android.package-archive", apk.length(), ByteArray(32), 0)
-        assertEquals(288, preview.part(Part(apk, entry)).width)
+        assertEquals(288, preview.part(Part(apk, entry)).image().width)
         val extracted = apk.copyTo(File(dir, "payload"))
-        assertEquals(288, preview.part(Part(extracted, entry)).width)
+        assertEquals(288, preview.part(Part(extracted, entry)).image().width)
         val malformed = File(dir,"broken").apply { writeText("broken") }
-        assertEquals(420, preview.part(Part(malformed, entry)).width)
+        assertSame(FilePreview.Generic, preview.part(Part(malformed, entry)))
     }
 
     @Test fun previewPdfFirstPageAndFullAspectRatioImage() {
@@ -122,12 +124,12 @@ class DeviceTest {
         } finally { pdf.close() }
         val preview = Previews(context)
         val entry = Entry("表紙.pdf", "application/pdf", file.length(), ByteArray(32), 0)
-        val page = preview.part(Part(file, entry))
+        val page = preview.part(Part(file, entry)).image()
         assertEquals(640, page.width)
         assertEquals(320, page.height)
         assertEquals(android.graphics.Color.GREEN, page.getPixel(300, 150))
         val photo = context.assets.open("presets/akira.jpg").use { it.stage(File(dir, "photo"), "画像.jpg", "image/jpeg") }
-        val thumbnail = preview.part(photo)
+        val thumbnail = preview.part(photo).image()
         assertEquals(640, thumbnail.width)
         assertEquals(528f / 720, thumbnail.height.toFloat() / thumbnail.width, .002f)
     }
@@ -136,7 +138,7 @@ class DeviceTest {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         fun pixel(name: String, mime: String): Int {
             val part = assets.open(name).use { it.stage(File(dir, "media"), name, mime) }
-            val image = Previews(context).part(part)
+            val image = Previews(context).part(part).image()
             return image.getPixel(image.width / 2, image.height / 2)
         }
         val frame = pixel("blue.mp4", "video/mp4")

@@ -84,6 +84,7 @@ class ScreenTest {
             rule.onNodeWithText("変換").performClick()
             rule.runOnUiThread { application.select(listOf(src.uri)) }
             rule.waitUntil(8000) { application.files.value.preview != null }
+            rule.onNodeWithText("TXT ファイル").performScrollTo().assertIsDisplayed()
             rule.onNodeWithText("PNGに変換して保存").performScrollTo().performClick()
             rule.waitUntil(10000) { application.frame.value?.phase == Phase.ENCODE || application.frame.value?.phase?.ended == true }
             rule.activityRule.scenario.recreate()
@@ -97,11 +98,13 @@ class ScreenTest {
             rule.waitUntil(8000) { application.files.value.preview != null }
             val size = rule.onNodeWithContentDescription("プレビュー").fetchSemanticsNode().size
             assertEquals(options.preset.aspectRatio * size.height, size.width.toFloat(), 1f)
+            rule.onNodeWithText("TXT ファイル").assertDoesNotExist()
             rule.onNodeWithText("復元して保存").performScrollTo().performClick()
             rule.waitUntil(15000) { application.frame.value?.phase?.ended == true }
             assertEquals(application.frame.value?.error, Phase.DONE, application.frame.value?.phase)
             val restored = application.frame.value!!.saved.single()
             cleanup.add(restored)
+            rule.onNodeWithText("TXT ファイル").performScrollTo().assertIsDisplayed()
             assertEquals("round-trip", application.contentResolver.openInputStream(restored.uri)!!.reader().readText())
             rule.onNodeWithText("閉じる").performScrollTo().performClick()
         } finally {
@@ -115,15 +118,24 @@ class ScreenTest {
     @Test fun reviewSelectionRemovesOnlyTheChosenFile() {
         val application = app
         val file = File(application.cacheDir, "source-${UUID.randomUUID()}").apply { writeText("file") }
-        val prefix = UUID.randomUUID().toString()
-        val rows = Storage(application).save(List(2) { Output(file, "$prefix-$it.txt", "text/plain", false) }, { _, _ -> }, {})
+        val rows = Storage(application).save(listOf(
+            Output(file, "集計.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", false),
+            Output(file, "メモ.txt", "text/plain", false),
+        ), { _, _ -> }, {})
         try {
-            rule.onNodeWithText("変換").performClick()
             rule.runOnUiThread { application.select(rows.map { it.uri }) }
             rule.waitUntil(6000) { application.files.value.preview != null }
+            assertSame(FilePreview.Generic, application.files.value.preview)
+            rule.onNodeWithText("XLSX ファイル").performScrollTo().assertIsDisplayed()
+            rule.onNodeWithContentDescription("プレビュー").assertDoesNotExist()
+            rule.onNodeWithText(rows[0].name).performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("変換").performClick()
+            rule.onNodeWithText("XLSX ファイル").performScrollTo().assertIsDisplayed()
             rule.onNodeWithText("選択したファイルを確認").performScrollTo().performClick()
             rule.onNodeWithContentDescription("${rows[0].name} を選択から外す").performClick()
-            rule.waitUntil(6000) { application.files.value.sources.size == 1 }
+            rule.waitUntil(6000) { application.files.value.sources.size == 1 && application.files.value.preview != null }
+            rule.onNodeWithText("XLSX ファイル").assertDoesNotExist()
+            rule.onNodeWithText("TXT ファイル").performScrollTo().assertIsDisplayed()
             assertEquals(rows[1].uri, application.files.value.sources.single().uri)
             rule.onNodeWithText(rows[1].name).performScrollTo().assertIsDisplayed()
         } finally {

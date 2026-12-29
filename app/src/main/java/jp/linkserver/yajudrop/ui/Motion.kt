@@ -11,11 +11,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
+import jp.linkserver.yajudrop.data.FilePreview
 import jp.linkserver.yajudrop.session.*
 import kotlin.math.*
 
@@ -48,8 +50,8 @@ private fun DrawScope.plate(p: Plate) {
 }
 
 @Composable
-fun Photo(bitmap: Bitmap, description: String?, modifier: Modifier = Modifier) {
-    val plate = remember(bitmap) { Plate(bitmap) }
+fun Photo(bitmap: Bitmap, description: String?, modifier: Modifier = Modifier, cover: Boolean = false) {
+    val plate = remember(bitmap, cover) { Plate(bitmap, cover) }
     Canvas(modifier.semantics { if (description != null) contentDescription = description }) { plate(plate) }
 }
 
@@ -58,8 +60,10 @@ internal fun tileTime(x: Int, y: Int, width: Int, height: Int): Float {
     return .77f * (.33f * x / width + .44f * (height - y - 1) / height + .23f * noise)
 }
 
-private fun DrawScope.mosaic(from: Plate, to: Plate, t: Float, reverse: Boolean) {
-    if (t <= 0f || t >= 1f) return plate(if (t <= 0f) from else to)
+// Reveal the destination in tiles, whether it contains a photo or a file type label.
+private fun ContentDrawScope.mosaic(t: Float, reverse: Boolean) {
+    if (t <= 0f) return
+    if (t >= 1f) return drawContent()
     val columns = 13
     val rows = (columns * size.height / size.width).roundToInt().coerceIn(5, 16)
     val dx = size.width / columns
@@ -78,8 +82,7 @@ private fun DrawScope.mosaic(from: Plate, to: Plate, t: Float, reverse: Boolean)
         if (step >= .5f) mask.addRect(tile)
         if (step < 1f) pulses += tile to step
     }
-    plate(from)
-    clipPath(mask) { plate(to) }
+    clipPath(mask) { this@mosaic.drawContent() }
     pulses.forEach { (tile, step) ->
         val wave = sin(step * PI.toFloat())
         val inset = tile.width * .24f * wave
@@ -95,8 +98,8 @@ internal fun flight(action: Action, fraction: Float) =
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
-    val original = remember(frame.original) { frame.original?.let(::Plate) }
-    val cover = remember(frame.cover) { frame.cover?.let { Plate(it, cover = true) } }
+    val original = frame.original
+    val cover = remember(frame.cover) { frame.cover?.let { FilePreview.Image(it) } }
     val transferring = frame.phase == Phase.TRANSFER || frame.interruptedTransfer
     val morph = frame.phase == Phase.ENCODE || frame.phase == Phase.DECODE
     val timed = remember(frame.phase, frame.started) {
@@ -140,14 +143,25 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
             else if (reduced) Text(frame.action.label)
             else LoadingIndicator(Modifier.size(72.dp))
         } else {
-            Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = opacity }) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                alpha = opacity
                 val p = progress.value.coerceIn(0f, frame.fraction)
-                val offset = if (transferring && !reduced) flight(frame.action, p) * size.height else 0f
-                translate(top = offset) {
-                    if (morph && after != null) {
-                        val t = if (reduced) { if (frame.finished) 1f else 0f } else min(p, timed.value)
-                        mosaic(before, after, t, frame.phase == Phase.DECODE)
-                    } else plate(before)
+                translationY = if (transferring && !reduced) flight(frame.action, p) * size.height else 0f
+            }) {
+                @Composable
+                fun Layer(preview: FilePreview, modifier: Modifier) {
+                    when (preview) {
+                        FilePreview.Generic -> FileTypePreview(frame.title, modifier.padding(horizontal = 16.dp))
+                        is FilePreview.Image -> Photo(preview.bitmap, null, modifier, cover = preview === cover)
+                    }
+                }
+                Layer(before, Modifier.matchParentSize())
+                if (morph && after != null) {
+                    Layer(after, Modifier.matchParentSize().drawWithContent {
+                        val t = if (reduced) { if (frame.finished) 1f else 0f }
+                            else minOf(progress.value, frame.fraction, timed.value)
+                        mosaic(t, frame.phase == Phase.DECODE)
+                    }.background(colors.surfaceContainerHigh))
                 }
             }
         }
