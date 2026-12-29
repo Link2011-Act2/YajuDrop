@@ -2,7 +2,13 @@ package jp.linkserver.yajudrop.ui
 
 import android.Manifest.permission.*
 import android.animation.ValueAnimator
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.nfc.NfcAdapter
 import android.nfc.tech.IsoDep
@@ -23,6 +29,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.*
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
@@ -38,6 +45,7 @@ import jp.linkserver.yajudrop.transfer.tap.Tap
 import kotlinx.coroutines.*
 
 enum class Page { HOME, SETTINGS, PRESETS, ABOUT }
+class AccessPrompt(val message: String, val label: String, val open: () -> Unit)
 enum class Tab(val label: String, val symbol: Symbol) {
     SEND("転送", Symbol.DROP), CONVERT("変換", Symbol.CONVERT), HISTORY("履歴", Symbol.HISTORY)
 }
@@ -62,6 +70,16 @@ private fun accessMessage(missing: List<String>, sendRoute: Route?, quickEnabled
         ACCESS_FINE_LOCATION in missing -> "${subject}には正確な位置情報の許可が必要です"
         READ_EXTERNAL_STORAGE in missing -> "${subject}にはファイルへのアクセス許可が必要です"
         else -> "${subject}には「付近のデバイス」の許可が必要です"
+    }
+}
+
+private fun bluetoothOff(activity: MainActivity): Boolean {
+    if (Build.VERSION.SDK_INT >= 31 &&
+        activity.checkSelfPermission(BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return false
+    return try {
+        activity.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == false
+    } catch (_: SecurityException) {
+        false // A concurrent permission change is handled by the normal permissions flow.
     }
 }
 
@@ -112,6 +130,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val asked = remember(activity) { activity.getPreferences(0) }
     val requirements = remember(options.quickShare) { options.routes.associateWith(::permissions) }
     var issue by remember { mutableStateOf<String?>(null) }
+    var needsBluetooth by remember(options.quickShare) { mutableStateOf(false) }
     fun openPermissions() {
         activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             "package:${activity.packageName}".toUri()))
@@ -122,8 +141,9 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         blocked = missing.any { !activity.shouldShowRequestPermissionRationale(it) }
+        needsBluetooth = options.quickShare && issue == null && bluetoothOff(activity)
         val allowed = requirements.filter { (route, required) ->
-            required.none { it in missing } && (route != Route.QUICK_SHARE || issue == null)
+            required.none { it in missing } && (route != Route.QUICK_SHARE || issue == null && !needsBluetooth)
         }.keys
         app.hub.listen(allowed, searchRoute, refresh)
     }
@@ -136,6 +156,30 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         permission.launch(request.toTypedArray())
     }
     val notify = rememberLauncherForActivityResult(RequestPermission()) {}
+    val enableBluetooth = rememberLauncherForActivityResult(StartActivityForResult()) { syncReceivers() }
+    val nearbyNeedsBluetooth = needsBluetooth && !nearby.ready && nearby.warning != null
+    fun prompt(route: Route?): AccessPrompt? {
+        accessMessage(missing, route, options.quickShare && issue == null)?.let { message ->
+            return if (blocked) AccessPrompt(message, "設定を開く", ::openPermissions)
+            else AccessPrompt(message, "アクセスを許可", ::requestAccess)
+        }
+        if (!needsBluetooth) return null
+        val subject = when (route) {
+            null -> if (nearbyNeedsBluetooth) "NearbyとQuick Share" else "Quick Share"
+            Route.QUICK_SHARE -> route.title
+            Route.NEARBY -> if (nearbyNeedsBluetooth) route.title else return null
+            Route.LAN -> return null
+        }
+        return AccessPrompt("${subject}にはBluetoothが必要です", "Bluetoothをオンにする") {
+            try {
+                enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            } catch (_: ActivityNotFoundException) {
+                activity.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            } catch (_: SecurityException) {
+                syncReceivers()
+            }
+        }
+    }
     LifecycleResumeEffect(searchRoute, options.alias to options.quickShare, idle to page) {
         if (options.quickShare || page == Page.SETTINGS) issue = quickShareIssue(activity)
         if (idle) {
@@ -146,8 +190,19 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             asked.edit { putBoolean("askedNotification", true) }
             notify.launch(POST_NOTIFICATIONS)
         }
-        // MainActivity closes idle receivers on stop. Permission dialogs only pause the activity.
-        onPauseOrDispose {}
+        // Quick settings can change without recreating the Activity. Use the broadcast
+        // as a hint only and always re-read the adapter, never trust its extras.
+        val watcher = if (idle && options.quickShare && issue == null) {
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (needsBluetooth != bluetoothOff(activity)) syncReceivers()
+                }
+            }.also {
+                ContextCompat.registerReceiver(activity, it, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                    ContextCompat.RECEIVER_EXPORTED)
+            }
+        } else null
+        onPauseOrDispose { watcher?.let(activity::unregisterReceiver) }
     }
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) app.select(uris)
@@ -195,20 +250,19 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 if (from.ordinal < to.ordinal) PyriteNavigationDirection.Forward else PyriteNavigationDirection.Backward
             }, backTarget = parent, isRoot = parent == null, onBack = back, recordingEnabled = !reduced) { screen ->
                 when (screen) {
-                    Page.HOME -> Home(app, options, tab, selection, lan, nearby,
-                        if (issue == null) quick else Discovery(Route.QUICK_SHARE, warning = issue), extract,
-                        accessMessage(missing, searchRoute, options.quickShare && issue == null), blocked,
+                    Page.HOME -> Home(app, options, tab, selection, lan,
+                        if (nearbyNeedsBluetooth) nearby.copy(warning = "Bluetoothがオフです", retryable = false) else nearby,
+                        if (issue == null && !needsBluetooth) quick else Discovery(Route.QUICK_SHARE,
+                            warning = issue ?: "Bluetoothがオフです", retryable = false), extract, prompt(searchRoute),
                         canRead && !tapError, reduced, openSettings = { page = Page.SETTINGS },
                         onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
                         pick = {
                             if (tab == Tab.CONVERT && extract) pngPicker.launch(arrayOf("*/*"))
                             else picker.launch(arrayOf("*/*"))
                         }, convertFiles = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
-                        search = { syncReceivers(searchRoute) }, requestAccess = ::requestAccess,
-                        changeRoute = { app.prefs.update(options.copy(route = it)) }, openPermissions = ::openPermissions)
+                        search = { syncReceivers(searchRoute) }, changeRoute = { app.prefs.update(options.copy(route = it)) })
                     Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back, issue,
-                        accessMessage(missing, Route.QUICK_SHARE), blocked,
-                        { if (blocked) openPermissions() else requestAccess() }) { page = it }
+                        prompt(Route.QUICK_SHARE)) { page = it }
                     Page.PRESETS -> PresetScreen(options, app.prefs::update, back)
                     Page.ABOUT -> About(back)
                 }

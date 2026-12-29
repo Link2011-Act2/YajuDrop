@@ -100,6 +100,51 @@ class QuickShareInteropTest {
         }
     }
 
+    /** Start with Bluetooth off and Wi-Fi connected. Only the operator may enable Bluetooth. */
+    @Test fun disabledBluetoothKeepsOtherReceivers() {
+        Assume.assumeTrue(args.getString("bluetoothOff") == "true")
+        val hub = app.hub
+        val original = app.prefs.options.value
+        try {
+            rule.runOnUiThread { app.prefs.update(original.copy(quickShare = false)) }
+            // Some Play services builds cannot start Nearby without Bluetooth. If an
+            // existing listener is available, enabling Quick Share must not replace it.
+            rule.waitUntil(20_000) { hub.lanState.value.ready && !hub.nearbyState.value.starting }
+            val lan = checkNotNull(hub.connection(Route.LAN))
+            val nearby = hub.connection(Route.NEARBY)
+            status("Nearby ready before opt-in ${nearby != null}")
+            rule.onNodeWithContentDescription("設定").performClick()
+            rule.onNodeWithText("Quick Share互換").performScrollTo().performClick()
+            rule.onNodeWithText("Bluetoothをオンにする").performScrollTo().assertHasClickAction()
+            rule.onNodeWithContentDescription("戻る").performClick()
+            rule.waitUntil(20_000) { !hub.nearbyState.value.starting }
+            val available = hub.nearbyState.value.ready
+            val subject = if (available) "Quick Share" else "NearbyとQuick Share"
+            rule.onNodeWithText("${subject}にはBluetoothが必要です").assertIsDisplayed()
+            rule.onNodeWithContentDescription("端末情報").performClick()
+            rule.onNodeWithText("Quick Share　Bluetoothがオフです").assertIsDisplayed()
+            if (!available) rule.onNodeWithText("Nearby　Bluetoothがオフです").assertIsDisplayed()
+            rule.onNodeWithText("再接続").assertDoesNotExist()
+            rule.onNodeWithText("閉じる").performClick()
+            assertSame(lan, hub.connection(Route.LAN))
+            if (nearby != null) assertSame(nearby, hub.connection(Route.NEARBY))
+            assertNull(hub.connection(Route.QUICK_SHARE))
+            status("Nearby ready after opt-in ${hub.nearbyState.value.ready}")
+            status("Bluetooth suspended")
+            if (args.getString("restoreBluetooth") == "true") {
+                rule.onNodeWithText("Bluetoothをオンにする").performClick()
+                status("Bluetooth dialog")
+                rule.waitUntil(45_000) {
+                    hub.quickState.value.ready && hub.nearbyState.value.ready && hub.lanState.value.ready
+                }
+                rule.onNodeWithText("Bluetoothをオンにする").assertDoesNotExist()
+                status("Bluetooth restored")
+            }
+        } finally {
+            rule.runOnUiThread { app.prefs.update(original) }
+        }
+    }
+
     /** Pair with QuickShareBeaconTest on the other phone. No connection request is sent. */
     @Test fun signalFromSendScreen() {
         Assume.assumeTrue(args.getString("sendBeacon") == "true")

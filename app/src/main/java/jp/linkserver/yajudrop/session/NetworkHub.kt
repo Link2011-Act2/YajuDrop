@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong
 data class Discovery(
     val route: Route, val starting: Boolean = false, val ready: Boolean = false,
     val local: Peer? = null, val peers: List<Peer> = emptyList(), val warning: String? = null,
-    val waitingForWifi: Boolean = false,
+    val retryable: Boolean = true,
 )
 
 class NetworkHub(
@@ -62,7 +62,7 @@ class NetworkHub(
         })
     }
 
-    private fun wifiUnavailable() = Discovery(Route.LAN, waitingForWifi = true, warning = "Wi-Fiに接続してください")
+    private fun wifiUnavailable() = Discovery(Route.LAN, retryable = false, warning = "Wi-Fiに接続してください")
 
     /** The send filter never owns a receiver. A missing permission disables only its route. */
     fun listen(allowed: Set<Route>, searchRoute: Route?, refresh: Route? = null) {

@@ -36,10 +36,9 @@ import kotlin.math.roundToInt
 
 @Composable
 fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: Discovery, nearby: Discovery, quick: Discovery,
-    extract: Boolean, accessMessage: String?, blocked: Boolean, tap: Boolean, reduced: Boolean,
+    extract: Boolean, access: AccessPrompt?, tap: Boolean, reduced: Boolean,
     openSettings: () -> Unit, onTab: (Tab) -> Unit, onExtract: (Boolean) -> Unit,
-    pick: () -> Unit, convertFiles: () -> Unit, search: () -> Unit, requestAccess: () -> Unit, changeRoute: (Route) -> Unit,
-    openPermissions: () -> Unit) {
+    pick: () -> Unit, convertFiles: () -> Unit, search: () -> Unit, changeRoute: (Route) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val discovery = when (options.route) {
         Route.LAN -> lan
@@ -82,11 +81,10 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                         if (empty) Alignment.CenterVertically else Alignment.Top)) {
                                     if (!convert && empty) DeviceName(options.alias,
                                         listOfNotNull(lan, nearby, quick.takeIf { options.quickShare }), search)
-                                    if (!convert && accessMessage != null) {
+                                    if (!convert && access != null) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Hint(accessMessage)
-                                            if (blocked) TextButton(openPermissions) { Text("設定を開く") }
-                                            else TextButton(requestAccess) { Text("アクセスを許可") }
+                                            Hint(access.message)
+                                            TextButton(access.open) { Text(access.label) }
                                         }
                                     } else if (!convert && !empty && discovery.warning != null) {
                                         Hint(discovery.warning)
@@ -119,7 +117,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                         }
                                         if (extract && selection.sources.size != 1) Hint("復元するPNGを1枚選んでください")
                                     }
-                                    if (!convert && !empty && accessMessage == null) Destinations(app, discovery, tap, search)
+                                    if (!convert && !empty && access == null) Destinations(app, discovery, tap, search)
                                 }
                             }
                         }
@@ -221,18 +219,19 @@ private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit
                             state.ready -> "受信待機中"
                             state.starting -> "準備中"
                             state.warning == null -> "権限が必要です"
+                            !state.retryable -> state.warning
                             else -> "未接続"
                         }
                         Text("${state.route.title}　$label", style = MaterialTheme.typography.titleMedium)
                         state.local?.let { peer ->
                             Text("${peer.address}:${peer.port}\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}")
                         }
-                        state.warning?.let { Hint(it) }
+                        if (state.retryable) state.warning?.let { Hint(it) }
                     }
                 }
             },
             dismissButton = {
-                if (states.any { !it.ready && !it.waitingForWifi && it.warning != null }) {
+                if (states.any { !it.ready && it.retryable && it.warning != null }) {
                     TextButton(retry) { Text("再接続") }
                 }
             },

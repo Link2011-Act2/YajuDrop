@@ -29,7 +29,7 @@ import java.util.Date
 
 @Composable
 fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> Unit,
-    quickIssue: String?, accessMessage: String?, blocked: Boolean, requestAccess: () -> Unit, go: (Page) -> Unit) {
+    quickIssue: String?, access: AccessPrompt?, go: (Page) -> Unit) {
     var editing by rememberSaveable { mutableStateOf(false) }
     SettingsScreen("設定", navigationIcon = { PyriteBackButton(back, "戻る") }) {
         SettingsGroup(title = "転送") {
@@ -52,9 +52,8 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
                     enabled = options.quickShare || quickIssue == null)
             }
             if (quickIssue == null && options.quickShare) {
-                if (accessMessage != null) item("permission") {
-                    SettingsActionItem(if (blocked) "設定を開く" else "アクセスを許可", requestAccess,
-                        summary = accessMessage)
+                if (access != null) item("permission") {
+                    SettingsActionItem(access.label, access.open, summary = access.message)
                 } else item("visibility") {
                     SettingsInfoItem("アプリを開いている間は、付近の人に端末名が表示されます。転送時はWi-Fiが一時的に切り替わることがあります。")
                 }
