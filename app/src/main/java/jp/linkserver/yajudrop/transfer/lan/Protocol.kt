@@ -1,0 +1,63 @@
+package jp.linkserver.yajudrop.transfer.lan
+
+import jp.linkserver.yajudrop.container.*
+import jp.linkserver.yajudrop.transfer.*
+import org.json.JSONObject
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.util.UUID
+
+const val PORT = 53317
+const val GROUP = "224.0.0.167"
+internal const val ROOT = "/api/localsend/v2/"
+internal const val MAX_JSON = 512 * 1024
+
+internal class HttpError(val status: Int) : IOException()
+internal fun requireHttp(value: Boolean, status: Int = 400) {
+    if (!value) throw HttpError(status)
+}
+
+fun localAddress(address: String): InetAddress {
+    require(address.matches(Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")))
+    return InetAddress.getByName(address).also { require(it.isLocal()) }
+}
+
+internal fun InetAddress.isLocal() = this is Inet4Address &&
+    (isSiteLocalAddress || isLinkLocalAddress || isLoopbackAddress)
+
+internal fun Peer.json() = JSONObject().put("alias", alias).put("version", "2.2")
+    .put("deviceModel", "YajuDrop").put("deviceType", "mobile").put("fingerprint", fingerprint)
+    .put("port", port).put("protocol", "https").put("download", false)
+
+internal fun JSONObject.peer(host: String, actual: String? = null, fallbackPort: Int = PORT): Peer {
+    requireHttp(optString("protocol", "https") == "https")
+    val fp = optString("fingerprint").uppercase()
+    requireHttp(fp.matches(Regex("[0-9A-F]{64}")))
+    requireHttp(actual == null || actual.equals(fp, true), 403)
+    val port = optInt("port", fallbackPort)
+    requireHttp(port in 1..65535)
+    return Peer(Route.LAN, getString("alias").displayName(), host, port, fp)
+}
+
+internal data class RemoteFile(
+    val id: String, val name: String, val mime: String, val length: Long, val sha256: String?,
+    val token: String = UUID.randomUUID().toString(),
+)
+
+internal fun JSONObject.remoteFiles(): List<RemoteFile> {
+    requireHttp(length() in 1..MAX_FILES)
+    return keys().asSequence().map { id ->
+        val item = getJSONObject(id)
+        requireHttp(id.length in 1..256 && id == item.getString("id"))
+        val size = item.getLong("size")
+        val name = item.getString("fileName")
+        val mime = item.optString("fileType", "application/octet-stream")
+        val hash = if (item.isNull("sha256")) null else item.getString("sha256")
+        requireHttp(hash == null || hash.matches(Regex("[a-fA-F0-9]{64}")))
+        requireHttp(size in 0..MAX_CONTENT && name.isNotBlank() && name.toByteArray().size <= 4096 &&
+            name !in listOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() } &&
+            mime.isNotBlank() && mime.toByteArray().size <= 512 && mime.none(Char::isISOControl))
+        RemoteFile(id, name, mime, size, hash)
+    }.toList().also { requireHttp(it.sumOf(RemoteFile::length) <= MAX_CONTENT) }
+}

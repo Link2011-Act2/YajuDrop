@@ -1,0 +1,120 @@
+package jp.linkserver.yajudrop.transfer.lan
+
+import jp.linkserver.yajudrop.container.pump
+import jp.linkserver.yajudrop.transfer.*
+import kotlinx.coroutines.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.Proxy
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class LocalClient(private val me: Peer, private val identity: Identity) {
+    private val base = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        .connectTimeout(6, TimeUnit.SECONDS).writeTimeout(35, TimeUnit.SECONDS)
+        .readTimeout(100, TimeUnit.SECONDS).build()
+
+    private fun client(pin: String?, verified: (String) -> Unit = {}): OkHttpClient {
+        val trust = PeerTrust(pin)
+        return base.newBuilder().sslSocketFactory(identity.context(trust).socketFactory, trust)
+            .hostnameVerifier { _, session ->
+                val leaf = session.peerCertificates.singleOrNull() as? X509Certificate
+                val actual = leaf?.fingerprint() ?: return@hostnameVerifier false
+                if (pin != null && !actual.equals(pin, true)) return@hostnameVerifier false
+                verified(actual)
+                true
+            }.build()
+    }
+
+    private suspend fun request(
+        client: OkHttpClient, host: String, port: Int, path: String,
+        json: JSONObject = JSONObject(), query: Map<String, String> = emptyMap(),
+        body: RequestBody? = null,
+    ): JSONObject = suspendCancellableCoroutine { continuation ->
+        val url = HttpUrl.Builder().scheme("https").host(localAddress(host).hostAddress!!)
+            .port(port).encodedPath(ROOT + path).apply {
+                query.forEach { (k, v) -> addQueryParameter(k, v) }
+            }.build()
+        val call = client.newCall(Request.Builder().url(url)
+            .post(body ?: json.toString().toRequestBody("application/json".toMediaType())).build())
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val result = response.use {
+                        when (it.code) {
+                            401 -> throw PinRequired()
+                            403 -> throw Rejected()
+                            409 -> throw Busy()
+                            422 -> throw jp.linkserver.yajudrop.container.InvalidContainer()
+                        }
+                        if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+                        val data = ByteArrayOutputStream()
+                        it.body?.byteStream()?.pump(MAX_JSON.toLong()) { b, n, _ -> data.write(b, 0, n) }
+                        val reply = if (path == "upload" || path == "cancel") JSONObject()
+                            else JSONObject(data.toString("UTF-8"))
+                        reply
+                    }
+                    continuation.resume(result)
+                } catch (e: Exception) {
+                    continuation.resumeWithException(e)
+                }
+            }
+        })
+    }
+
+    suspend fun register(host: String, port: Int = PORT, pin: String? = null): Peer {
+        var fp: String? = null
+        val result = request(client(pin) { fp = it }.newBuilder().readTimeout(6, TimeUnit.SECONDS).build(),
+            host, port, "register", me.json())
+        return result.peer(host, fp ?: throw PeerChanged(), port)
+    }
+
+    suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) {
+        require(peer.fingerprint.length == 64)
+        val client = client(peer.fingerprint)
+        val file = payload.file
+        val size = file.length()
+        val descriptor = JSONObject().put("fileName", payload.name).put("id", payload.id)
+            .put("size", size).put("fileType", "image/png")
+        val offer = JSONObject().put("info", me.json()).put("files", JSONObject().put(payload.id, descriptor))
+        val reply = request(client, peer.address, peer.port, "prepare-upload", offer)
+        val session = reply.getString("sessionId")
+        val token = reply.getJSONObject("files").optString(payload.id)
+        if (token.isEmpty()) throw Rejected()
+        val params = mapOf("sessionId" to session, "fileId" to payload.id, "token" to token)
+        try {
+            events.bytes(0, size)
+            val upload = object : RequestBody() {
+                override fun contentType() = "application/octet-stream".toMediaType()
+                override fun contentLength() = size
+                override fun isOneShot() = true
+                override fun writeTo(sink: BufferedSink) {
+                    file.inputStream().use {
+                        it.pump(size) { bytes, n, total ->
+                            sink.write(bytes, 0, n)
+                            events.bytes(total, size)
+                        }
+                    }
+                }
+            }
+            request(client, peer.address, peer.port, "upload", query = params, body = upload)
+        } catch (e: Exception) {
+            withContext(NonCancellable) {
+                runCatching { withTimeout(2500) {
+                    request(client, peer.address, peer.port, "cancel", query = mapOf("sessionId" to session))
+                } }
+            }
+            throw e
+        }
+    }
+}

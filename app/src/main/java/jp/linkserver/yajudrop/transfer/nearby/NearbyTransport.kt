@@ -1,0 +1,275 @@
+package jp.linkserver.yajudrop.transfer.nearby
+
+import android.content.Context
+import android.os.ParcelFileDescriptor
+import com.google.android.gms.nearby.Nearby
+import com.google.android.gms.nearby.connection.*
+import jp.linkserver.yajudrop.container.*
+import jp.linkserver.yajudrop.transfer.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.tasks.await
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
+
+private const val SERVICE = "jp.linkserver.yajudrop.v1"
+private val strategy = Strategy.P2P_POINT_TO_POINT
+
+class NearbyTransport(
+    private val context: Context,
+    private val alias: String,
+    private val found: (Peer) -> Unit,
+    private val lost: (String) -> Unit,
+    private val offer: (Incoming) -> Boolean,
+    private val problem: (String) -> Unit,
+) : Transport {
+    private val client = Nearby.getConnectionsClient(context)
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val active = AtomicReference<Link?>()
+    @Volatile private var listening = false
+
+    private val discovery = object : EndpointDiscoveryCallback() {
+        override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
+            if (info.serviceId == SERVICE) found(Peer(Route.NEARBY, info.endpointName.displayName(), id))
+        }
+        override fun onEndpointLost(id: String) = lost(id)
+    }
+
+    suspend fun start(receiving: Boolean) {
+        listening = receiving
+        if (receiving) {
+            client.startAdvertising(alias, SERVICE, lifecycle, AdvertisingOptions.Builder()
+                .setStrategy(strategy).build()).await()
+        } else {
+            client.startDiscovery(SERVICE, discovery, DiscoveryOptions.Builder()
+                .setStrategy(strategy).build()).await()
+        }
+    }
+
+    private val lifecycle = object : ConnectionLifecycleCallback() {
+        override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
+            val digits = info.authenticationDigits
+            if (digits.isNullOrBlank() || !scope.isActive) {
+                client.rejectConnection(id)
+                return
+            }
+            if (info.isIncomingConnection && listening) {
+                val link = Link(Peer(Route.NEARBY, info.endpointName.displayName(), id), digits)
+                if (!active.compareAndSet(null, link)) {
+                    client.rejectConnection(id)
+                } else if (!offer(link)) {
+                    link.reject()
+                } else {
+                    scope.launch {
+                        delay(75000)
+                        if (active.get() === link && link.events == null) link.reject()
+                    }
+                }
+            } else {
+                val link = active.get()
+                if (link == null || link.peer.address != id || info.isIncomingConnection) {
+                    client.rejectConnection(id)
+                } else link.invitation.complete(digits)
+            }
+        }
+
+        override fun onConnectionResult(id: String, resolution: ConnectionResolution) {
+            active.get()?.takeIf { it.peer.address == id }?.let {
+                if (resolution.status.isSuccess) it.connected.complete(Unit) else it.fail(Rejected())
+            }
+        }
+
+        override fun onDisconnected(id: String) {
+            active.get()?.takeIf { it.peer.address == id }?.fail(TransferStopped())
+        }
+    }
+
+    override suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) {
+        val link = Link(peer, null)
+        if (!active.compareAndSet(null, link)) throw Busy()
+        client.stopDiscovery()
+        try {
+            withTimeout(90000) {
+                client.requestConnection(alias, peer.address, lifecycle).await()
+                val code = link.invitation.await()
+                if (!events.confirm(peer.alias, code)) {
+                    client.rejectConnection(peer.address)
+                    throw Rejected()
+                }
+                link.connect(events)
+            }
+            link.transmit(payload)
+        } finally {
+            link.release()
+        }
+    }
+
+    private inner class Link(override val peer: Peer, override val digits: String?) : Incoming {
+        override val names = emptyList<String>()
+        override val size: Long? = null
+        val invitation = CompletableDeferred<String>()
+        val connected = CompletableDeferred<Unit>()
+        private val delivered = CompletableDeferred<Unit>()
+        private val received = CompletableDeferred<Envelope>()
+        private val ack = CompletableDeferred<Unit>()
+        private val ackDelivered = CompletableDeferred<Unit>()
+        private val pairing = Pairing()
+        private val id = peer.address
+        @Volatile var events: TransferEvents? = null
+        @Volatile private var payload: Payload? = null
+        @Volatile private var meta: Envelope? = null
+        @Volatile private var ackId: Long? = null
+        @Volatile private var lastUpdate = System.nanoTime()
+
+        private val callback = object : PayloadCallback() {
+            override fun onPayloadReceived(endpoint: String, data: Payload) {
+                if (endpoint != id || active.get() !== this@Link) {
+                    client.cancelPayload(data.id)
+                    return
+                }
+                try {
+                    val ready = when (data.type) {
+                        Payload.Type.BYTES -> {
+                            val bytes = data.asBytes() ?: throw InvalidContainer()
+                            if (digits == null) {
+                                if (String(bytes, Charsets.UTF_8) != "ok:${meta?.transfer}") throw InvalidContainer()
+                                ack.complete(Unit)
+                                return
+                            }
+                            val envelope = Envelope.parse(bytes)
+                            val result = pairing.metadata(envelope)
+                            meta = envelope
+                            events?.preset(envelope.preset)
+                            result
+                        }
+                        Payload.Type.FILE -> {
+                            if (digits == null || payload != null) throw InvalidContainer()
+                            payload = data
+                            pairing.file(data.id)
+                        }
+                        else -> throw InvalidContainer()
+                    }
+                    if (ready != null) received.complete(ready)
+                } catch (e: Exception) {
+                    client.cancelPayload(data.id)
+                    fail(e)
+                }
+            }
+
+            override fun onPayloadTransferUpdate(endpoint: String, update: PayloadTransferUpdate) {
+                if (endpoint != id || active.get() !== this@Link) return
+                val pid = update.payloadId
+                if (update.status == PayloadTransferUpdate.Status.FAILURE ||
+                    update.status == PayloadTransferUpdate.Status.CANCELED) {
+                    fail(TransferStopped())
+                    return
+                }
+                if (pid == ackId && update.status == PayloadTransferUpdate.Status.SUCCESS) ackDelivered.complete(Unit)
+                if (pid != payload?.id && pid != meta?.payload) return
+                lastUpdate = System.nanoTime()
+                val done = update.bytesTransferred
+                val total = update.totalBytes
+                if (total > 0) events?.bytes(done, total)
+                if (update.status == PayloadTransferUpdate.Status.SUCCESS) {
+                    if (digits == null) delivered.complete(Unit)
+                    else try {
+                        pairing.completed(pid, done)?.let { received.complete(it) }
+                    } catch (e: Exception) { fail(e) }
+                }
+            }
+        }
+
+        suspend fun connect(listener: TransferEvents) {
+            events = listener
+            client.acceptConnection(id, callback).await()
+            connected.await()
+            lastUpdate = System.nanoTime()
+        }
+
+        private suspend fun <T> watch(result: Deferred<T>): T {
+            while (!result.isCompleted) {
+                if (System.nanoTime() - lastUpdate > 90000000000L) throw java.net.SocketTimeoutException()
+                withTimeoutOrNull(1500) { result.join() }
+            }
+            return result.await()
+        }
+
+        suspend fun transmit(out: Outgoing) {
+            val file = Payload.fromFile(out.file)
+            payload = file
+            val envelope = Envelope(out.id, file.id, out.file.length(), out.preset)
+            meta = envelope
+            client.sendPayload(id, Payload.fromBytes(envelope.bytes())).await()
+            events!!.bytes(0, envelope.size)
+            client.sendPayload(id, file).await()
+            watch(delivered)
+            withTimeout(300000) { ack.await() }
+        }
+
+        override suspend fun receive(dir: File, events: TransferEvents): List<WireFile> {
+            try {
+                withTimeout(90000) { connect(events) }
+                val envelope = watch(received)
+                val data = payload!!.asFile() ?: throw InvalidContainer()
+                val dest = File(dir, "nearby")
+                val job = currentCoroutineContext()
+                val input = data.asUri()?.let { context.contentResolver.openInputStream(it) }
+                    ?: ParcelFileDescriptor.AutoCloseInputStream(data.asParcelFileDescriptor())
+                val size = input.use { source ->
+                    dest.outputStream().use { output ->
+                        source.pump(envelope.size) { b, n, _ -> job.ensureActive(); output.write(b, 0, n) }
+                    }
+                }
+                if (size != envelope.size || dest.inputStream().use { OpenYjtp.peek(it).preset } != envelope.preset)
+                    throw InvalidContainer()
+                val response = Payload.fromBytes("ok:${envelope.transfer}".toByteArray())
+                ackId = response.id
+                client.sendPayload(id, response).await()
+                withTimeout(15000) { ackDelivered.await() }
+                return listOf(WireFile(dest, "YajuDrop.png", "image/png", true))
+            } finally {
+                release()
+            }
+        }
+
+        fun fail(e: Exception) {
+            invitation.completeExceptionally(e)
+            connected.completeExceptionally(e)
+            delivered.completeExceptionally(e)
+            received.completeExceptionally(e)
+            ack.completeExceptionally(e)
+            ackDelivered.completeExceptionally(e)
+        }
+
+        override fun reject() {
+            if (active.get() !== this) return
+            client.rejectConnection(id)
+            fail(Rejected())
+            release()
+        }
+
+        fun release() {
+            if (!active.compareAndSet(this, null)) return
+            payload?.let { data ->
+                if (!delivered.isCompleted && !received.isCompleted) client.cancelPayload(data.id)
+                val uri = if (digits != null) data.asFile()?.asUri() else null
+                runCatching { data.close() }
+                if (uri != null) runCatching { context.contentResolver.delete(uri, null, null) }
+            }
+            client.disconnectFromEndpoint(id)
+            if (scope.isActive && !listening) scope.launch {
+                try { start(false) } catch (_: Exception) {
+                    if (isActive) problem("周辺の端末を検索できません")
+                }
+            }
+        }
+    }
+
+    override fun close() {
+        scope.cancel()
+        active.get()?.let { it.fail(TransferStopped()); it.release() }
+        client.stopAdvertising()
+        client.stopDiscovery()
+        client.stopAllEndpoints()
+    }
+}

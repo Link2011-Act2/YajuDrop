@@ -1,0 +1,124 @@
+package jp.linkserver.yajudrop.transfer.lan
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
+import jp.linkserver.yajudrop.transfer.*
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import java.net.*
+import java.util.concurrent.ConcurrentHashMap
+
+class LanTransport(
+    private val context: Context,
+    private val alias: String,
+    private val found: (Peer) -> Unit,
+    private val offer: (Incoming) -> Boolean,
+    private val problem: (String) -> Unit,
+) : Transport {
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var lock: WifiManager.MulticastLock? = null
+    private var multicast: MulticastSocket? = null
+    private var server: LocalServer? = null
+    private val pending = ConcurrentHashMap.newKeySet<String>()
+    private val group = InetAddress.getByName(GROUP)
+    private lateinit var client: LocalClient
+    val me get() = server?.me
+
+    fun start(): Peer {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val address = manager.getLinkProperties(manager.activeNetwork)?.linkAddresses
+            ?.map { it.address }?.firstOrNull { it.isLocal() && !it.isLoopbackAddress }
+            ?: throw NoRouteToHostException()
+        val id = androidIdentity()
+        fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer) {
+            problem("受信が停止しました。接続し直してください")
+        }
+        val host = try { startServer(PORT) } catch (_: BindException) { startServer(0) }
+        server = host
+        client = LocalClient(host.me, id)
+        host.start()
+        try {
+            val network = NetworkInterface.getByInetAddress(address)
+            lock = context.applicationContext.getSystemService(WifiManager::class.java)
+                .createMulticastLock("YajuDrop:discovery").also { it.acquire() }
+            val socket = MulticastSocket(null)
+            multicast = socket
+            socket.reuseAddress = true
+            socket.bind(InetSocketAddress(PORT))
+            socket.networkInterface = network
+            socket.timeToLive = 1
+            socket.joinGroup(InetSocketAddress(group, PORT), network)
+            scope.launch { listen(socket, host.me) }
+            scope.launch {
+                while (isActive) {
+                    announce(socket, host.me, true)
+                    delay(25000)
+                }
+            }
+        } catch (_: Exception) {
+            closeMulticast()
+            problem("自動検出を開始できません。IPアドレスで接続できます")
+        }
+        return host.me
+    }
+
+    private fun announce(socket: MulticastSocket, peer: Peer, active: Boolean) {
+        val bytes = peer.json().put("announce", active).toString().toByteArray()
+        try {
+            socket.send(DatagramPacket(bytes, bytes.size, group, PORT))
+        } catch (_: java.io.IOException) {
+            if (!socket.isClosed) problem("端末を検索できません。Wi-Fiを確認してください")
+        }
+    }
+
+    private suspend fun listen(socket: MulticastSocket, local: Peer) {
+        val buf = ByteArray(8192)
+        while (currentCoroutineContext().isActive) {
+            val packet = DatagramPacket(buf, buf.size)
+            try {
+                socket.receive(packet)
+            } catch (_: java.io.IOException) {
+                if (!socket.isClosed) problem("端末の検索が停止しました")
+                return
+            }
+            if (!packet.address.isLocal()) continue
+            val host = packet.address.hostAddress ?: continue
+            val json = runCatching { JSONObject(String(buf, 0, packet.length, Charsets.UTF_8)) }.getOrNull() ?: continue
+            val peer = runCatching { json.peer(host) }.getOrNull() ?: continue
+            if (peer.fingerprint == local.fingerprint) continue
+            found(peer)
+            if (json.optBoolean("announce") && pending.size < 8 && pending.add(host)) {
+                scope.launch {
+                    try {
+                        found(client.register(host, peer.port, peer.fingerprint))
+                    } catch (_: Exception) {
+                        if (isActive) announce(socket, local, false)
+                    } finally {
+                        delay(2500)
+                        pending.remove(host)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun register(host: String, port: Int, pin: String? = null) =
+        client.register(host, port, pin).also { require(it.fingerprint != me?.fingerprint); found(it) }
+
+    override suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) =
+        client.send(peer, payload, events)
+
+    private fun closeMulticast() {
+        multicast?.close()
+        lock?.takeIf { it.isHeld }?.release()
+        lock = null
+    }
+
+    override fun close() {
+        scope.cancel()
+        closeMulticast()
+        server?.close()
+        server = null
+    }
+}
