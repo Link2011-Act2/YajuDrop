@@ -306,6 +306,17 @@ class ForegroundReceiverTest {
             waitForRadios()
             val receiver = app.hub.connection(Route.LAN)
             val nearby = app.hub.connection(Route.NEARBY)
+            val withdrawn = send()
+            rule.waitUntil(10_000) { app.hub.incoming.value?.peer?.alias == alias }
+            if (quickShare) rule.waitUntil(4_000) { app.hub.connection(Route.QUICK_SHARE) == null }
+            val previousOffer = checkNotNull(app.hub.incoming.value)
+            withdrawn.cancel()
+            rule.waitUntil(5_000) { app.hub.incoming.value == null }
+            waitForRadios()
+            assertSame(receiver, app.hub.connection(Route.LAN))
+            assertSame(nearby, app.hub.connection(Route.NEARBY))
+            rule.runOnUiThread { app.accept(previousOffer) }
+            assertNull(app.frame.value)
             val first = send()
             rule.waitUntil(10000) { app.hub.incoming.value?.peer?.alias == alias }
             if (quickShare) {

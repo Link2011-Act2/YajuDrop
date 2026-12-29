@@ -23,8 +23,9 @@ class LocalSendTest {
     private val sender = identity()
     private val client = LocalClient(Peer(Route.LAN, "Send", "127.0.0.1", PORT, sender.fingerprint), sender)
     private val offer = CompletableDeferred<Incoming>()
+    private val withdrawn = CompletableDeferred<Incoming>()
     private val server = LocalServer(receiver, "Receive", InetAddress.getByName("127.0.0.1"),
-        0, {}, { offer.complete(it) }, { throw it }).apply { start() }
+        0, {}, { offer.complete(it) }, { throw it }, { withdrawn.complete(it) }).apply { start() }
     private val events = object : TransferEvents {
         override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) { assertTrue(done in 0..total) }
         override fun preset(id: String) {}
@@ -98,6 +99,18 @@ class LocalSendTest {
         assertEquals("192.168.0.9", localAddress("192.168.0.9").hostAddress)
         for (input in listOf("192.168.0.256", "192.168.0.010", "example.org", "8.8.8.8", "0.0.0.0")) {
             assertThrows(IllegalArgumentException::class.java) { localAddress(input) }
+        }
+    }
+
+    @Test fun senderLeavingBeforeApprovalWithdrawsTheOffer() = runBlocking {
+        withTimeout(15_000) {
+            val sending = async { client.send(server.me, Outgoing(temp.newFile(), "mur", "test.png"), events) }
+            val pending = offer.await() as Upload
+            assertFalse(pending.approval.isCompleted)
+            sending.cancelAndJoin()
+            val decision = withTimeoutOrNull(4_000) { pending.approval.await() }
+            assertEquals("Stale offer after the sender cancelled", false, decision)
+            assertSame(pending, withdrawn.await())
         }
     }
 

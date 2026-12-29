@@ -269,7 +269,7 @@ class NetworkHub(
                     // Give Play services time to release the dead client's registration.
                     if (recovering) delay(1_000)
                     val local = if (route == Route.LAN) {
-                        val listener = LanTransport(context, name, ::found, ::pending, ::warn) {
+                        val listener = LanTransport(context, name, ::found, ::pending, { claim(it) }, ::warn) {
                             scope.launch failure@{
                                 if (token != generation.get()) return@failure
                                 if (busy()) restartRequired = true

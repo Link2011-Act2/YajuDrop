@@ -17,6 +17,7 @@ class LocalServer(
     private val found: (Peer) -> Unit,
     private val offer: (Incoming) -> Boolean,
     private val failure: (Exception) -> Unit,
+    private val withdraw: (Incoming) -> Unit = {},
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val current = AtomicReference<Upload?>()
@@ -91,12 +92,32 @@ class LocalServer(
                     val descriptor = req.json()
                     val peer = descriptor.getJSONObject("info").peer(ip, cert)
                     val upload = Upload(peer, descriptor.getJSONObject("files").remoteFiles(), cert) {
-                        current.compareAndSet(it, null)
+                        if (current.compareAndSet(it, null)) withdraw(it)
                     }
                     requireHttp(current.compareAndSet(null, upload), 409)
                     try {
                         requireHttp(offer(upload), 409)
-                        requireHttp(withTimeoutOrNull(75000) { upload.approval.await() } == true, 403)
+                        // The sender has no session ID to cancel until we reply. After the
+                        // complete request body this connection carries only our response.
+                        // Observe a TLS close while the recipient is deciding. socket.use
+                        // closes this read after the response, including on rejection.
+                        socket.soTimeout = 75_000
+                        val disconnect = scope.launch {
+                            try {
+                                socket.inputStream.read()
+                            } catch (_: IOException) {
+                                // A reset, like EOF, withdraws an unanswered request.
+                            }
+                            // Race the user's accept atomically. A normal close after
+                            // approval belongs to the prepare request, not the upload.
+                            if (isActive && upload.approval.complete(false)) upload.stop(TransferStopped())
+                        }
+                        val approved = try {
+                            withTimeoutOrNull(75_000) { upload.approval.await() }
+                        } finally {
+                            disconnect.cancel()
+                        }
+                        requireHttp(approved == true, 403)
                         out.reply(200, upload.response())
                     } catch (e: Exception) {
                         upload.stop(e)

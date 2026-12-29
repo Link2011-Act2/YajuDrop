@@ -218,7 +218,8 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 
 `ForegroundReceiverTest#pendingLocalSendProtectsTheLinkUntilTheDecision` は、端末内で
 LocalSendの受信確認中にActivityを再生成し、Quick Shareの一時停止、LocalSendとNearbyの
-待機の維持、拒否後と受信完了後の再開を検査する。
+待機の維持、送信側の取り消し・受信拒否・受信完了後の再開を検査する。
+取り消された依頼を後から承認しても転送が始まらないことも確認する。
 
 Android 10～12Lの試験端末ではWi-Fiに接続し、位置情報を「次回から表示しない」で拒否してから
 `QuickShareInteropTest#deniedLocationKeepsLocalSend` を `-e deniedLocation true` で実行する。

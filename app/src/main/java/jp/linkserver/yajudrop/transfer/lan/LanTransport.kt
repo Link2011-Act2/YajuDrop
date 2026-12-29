@@ -12,6 +12,7 @@ class LanTransport(
     private val alias: String,
     private val found: (Peer) -> Unit,
     private val offer: (Incoming) -> Boolean,
+    private val withdraw: (Incoming) -> Unit,
     private val problem: (String) -> Unit,
     private val stopped: () -> Unit,
 ) : Transport {
@@ -28,7 +29,7 @@ class LanTransport(
     internal fun start(link: LanLink): Peer {
         val address = link.address
         val id = androidIdentity()
-        fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer) { stopped() }
+        fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer, { stopped() }, withdraw)
         val host = try { startServer(PORT) } catch (_: BindException) { startServer(0) }
         server = host
         client = LocalClient(host.me, id, link.network.socketFactory)
