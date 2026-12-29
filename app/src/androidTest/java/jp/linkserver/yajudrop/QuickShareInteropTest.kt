@@ -127,12 +127,14 @@ class QuickShareInteropTest {
             Route.LAN -> hub.lanState
         }
         val options = app.prefs.options.value
-        val generated = File(app.cacheDir, "YajuDrop-QS-" + UUID.randomUUID() + ".bin")
+        val generated = File(app.cacheDir, "YajuDrop-QS-" + UUID.randomUUID())
         val saved = mutableListOf<Saved>()
         val counts = args.getString("blocks", "32").split(',').map(String::toInt)
         require(counts.size in 1..256 && counts.all { it in 0..32768 })
-        require(counts.sum() <= 32768 && (!send || counts.size == 1))
+        require(counts.sum() <= 32768)
         val expected = args.getString("expect", "done")
+        require(expected in setOf("done", "cancel", "reject", "disconnect", "timeout", "damaged"))
+        require(!send || expected != "damaged")
         val samples = TransferSamples()
         val reportPhases = args.getString("reportPhases") == "true"
         val observer = app.scope.launch {
@@ -165,9 +167,16 @@ class QuickShareInteropTest {
             }
             if (send) {
                 val buffer = ByteArray(65536) { it.toByte() }
-                generated.outputStream().use { output -> repeat(counts.single()) { output.write(buffer) } }
-                saved += Storage(app).save(listOf(Output(generated, generated.name, BINARY, false)), { _, _ -> }, {})
-                rule.runOnUiThread { app.select(listOf(saved.first().uri)) }
+                check(generated.mkdir())
+                val inputs = counts.mapIndexed { i, count ->
+                    val part = File(generated, i.toString())
+                    part.outputStream().use { output -> repeat(count) { output.write(buffer) } }
+                    val suffix = if (counts.size == 1) "" else "-資料 ${i + 1}"
+                    Output(part, "${generated.name}$suffix.bin", BINARY, false)
+                }
+                saved += Storage(app).save(inputs, { _, _ -> }, {})
+                inputs.forEach { it.file.delete() }
+                rule.runOnUiThread { app.select(saved.map { it.uri }) }
                 rule.waitUntil(12000) { app.files.value.preview != null }
                 rule.onNode(hasText(route.title) and isSelectable()).performClick()
                 rule.onNode(hasText(route.title) and isSelected()).assertIsDisplayed()
@@ -242,12 +251,19 @@ class QuickShareInteropTest {
             assertEquals(route, result.route)
             val phase = when (expected) {
                 "cancel" -> Phase.CANCELLED
-                "reject", "disconnect", "timeout" -> Phase.FAILED
+                "reject", "disconnect", "timeout", "damaged" -> Phase.FAILED
                 else -> Phase.DONE
             }
             assertEquals(result.error, phase, result.phase)
             if (phase != Phase.DONE) {
                 assertTrue(result.saved.isEmpty())
+                if (expected == "damaged") {
+                    assertEquals("このPNGからファイルを復元できません", result.error)
+                    rule.runOnUiThread {
+                        assertFalse("Damaged container treated as an ordinary file", samples.encoded)
+                        samples.check(counts.sum() * 65536L, false)
+                    }
+                }
                 status(expected)
                 return
             }
@@ -255,6 +271,7 @@ class QuickShareInteropTest {
             assertNotNull(result.cover)
             rule.runOnUiThread {
                 samples.check(counts.sum() * 65536L, android.animation.ValueAnimator.areAnimatorsEnabled() && !options.reduced)
+                args.getString("wireSize")?.let { assertEquals(it.toLong(), samples.bytes) }
                 status("bytes verified ${samples.bytes} in ${samples.updates} updates, early cover ${samples.early}")
                 if (args.getString("earlyCover") == "true") assertTrue(samples.early)
                 if (args.getString("checkCopy") == "true") {
@@ -277,7 +294,10 @@ class QuickShareInteropTest {
                 val remaining = counts.toMutableList()
                 val pattern = ByteArray(65536) { it.toByte() }
                 val buffer = ByteArray(65536)
-                for (output in result.saved) {
+                for ((index, output) in result.saved.withIndex()) {
+                    if (args.getString("namedBundle") == "true") {
+                        assertTrue(output.name.endsWith("-資料 ${index + 1}.bin"))
+                    }
                     val digest = MessageDigest.getInstance("SHA-256")
                     var length = 0L
                     app.contentResolver.openInputStream(output.uri)!!.use { input ->
@@ -290,6 +310,7 @@ class QuickShareInteropTest {
                     }
                     val blocks = (length / pattern.size).toInt()
                     assertEquals(length, blocks * pattern.size.toLong())
+                    if (args.getString("namedBundle") == "true") assertEquals(counts[index], blocks)
                     assertTrue(remaining.remove(blocks))
                     val expectedDigest = MessageDigest.getInstance("SHA-256")
                     repeat(blocks) { expectedDigest.update(pattern) }
@@ -308,7 +329,7 @@ class QuickShareInteropTest {
                 app.prefs.update(options)
             }
             saved.forEach { app.contentResolver.delete(it.uri, null, null) }
-            generated.delete()
+            generated.deleteRecursively()
         }
     }
 

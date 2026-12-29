@@ -108,6 +108,18 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 `-e scanRounds 6` を付ける。相手は受信画面を開いたままにする。試験は接続要求を送らず、
 Quick ShareとLocalSendを往復し、各回の再発見、前回の候補の消去、Nearby待機の継続を確認する。
 
+### 複数ファイルを1枚のPNGで往復する
+
+1. 送信試験の `-e blocks` に `128,0,64` を指定する。8 MiB、0バイト、4 MiBの3件に
+   それぞれ異なる日本語の名前が付く。標準の受信画面でPNGが1件だけ届くことを確認する。
+2. 標準側でそのPNGのバイト数とファイル名を確認してから、受信試験に
+   `-e blocks 128,0,64 -e namedBundle true -e ordinary false -e wireSize <バイト数> -e expectedFirst <PNG名>`
+   を指定して送り返す。3件の順番、名前、空ファイルを含むサイズ、SHA-256を照合する。
+   `wireSize` は格納前の合計サイズとは異なる。
+3. 破損検出の試験には別のコピーを使う。画像データを保ったままデータレコードの1バイトだけを変え、
+   CRCを変更せずに標準側から送る。受信試験で `-e expect damaged` と変更後のPNG名を指定し、
+   エラーになり、通常ファイル扱いでの再格納や部分的な保存が起きないことを確認する。
+
 ### BLEの実機確認
 
 他の送受信端末がない場所で、両端末の機能を有効にし、観測側から先に実行する。
