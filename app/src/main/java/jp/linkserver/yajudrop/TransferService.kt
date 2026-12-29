@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.*
 /** Only these values are rendered by Android. Keep bitmaps and file names out of the notification flow. */
 internal data class TransferNotice(
     val title: String, val percent: Int, val indeterminate: Boolean, val canCancel: Boolean,
+    private val transport: String?,
 ) {
     constructor(frame: Frame, comparing: Boolean = false, enteringPin: Boolean = false) : this(
         when {
@@ -21,7 +22,14 @@ internal data class TransferNotice(
             else -> frame.status
         },
         frame.percent, frame.total == 0L && !frame.finished, frame.canCancel,
+        frame.route?.title?.takeIf { frame.phase == Phase.TRANSFER },
     )
+
+    val detail: String? get() = when {
+        indeterminate -> transport
+        transport != null -> "$transport · $percent%"
+        else -> "$percent%"
+    }
 }
 
 class TransferService : Service() {
@@ -111,6 +119,7 @@ class TransferService : Service() {
     private fun notification(notice: TransferNotice): Notification {
         return NotificationCompat.Builder(this, "transfers")
             .setSmallIcon(R.drawable.ic_drop).setContentTitle(notice.title).setContentIntent(openApp())
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS).setContentText(notice.detail)
             .apply {
                 // The sender may need to return immediately to compare the pairing code.
                 if (app.frame.value?.route != null) {

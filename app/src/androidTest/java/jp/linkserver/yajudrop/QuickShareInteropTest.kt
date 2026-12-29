@@ -669,7 +669,8 @@ class QuickShareInteropTest {
         }
         val before = checkNotNull(app.frame.value)
         assertEquals("Use a larger file", Phase.TRANSFER, before.phase)
-        val connection = checkNotNull(app.hub.connection(checkNotNull(before.route)))
+        val route = checkNotNull(before.route)
+        val connection = checkNotNull(app.hub.connection(route))
         val activity = rule.activity
         rule.runOnUiThread { assertTrue(activity.moveTaskToBack(true)) }
         rule.waitUntil(5_000) { !app.visible }
@@ -683,6 +684,8 @@ class QuickShareInteropTest {
         val notification = checkNotNull(transferNotice())
         val shown = notification.extras.getInt(Notification.EXTRA_PROGRESS)
         assertEquals(100, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(Notification.CATEGORY_PROGRESS, notification.category)
+        assertEquals("${route.title} · $shown%", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertTrue(notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0)
         assertEquals(app.packageName, notification.contentIntent.creatorPackage)
         val action = checkNotNull(notification.actions).single { it.title.toString() == "キャンセル" }

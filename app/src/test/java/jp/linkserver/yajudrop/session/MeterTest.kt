@@ -23,6 +23,16 @@ class MeterTest {
         assertEquals("受信中", TransferNotice(frame, comparing = true).title)
     }
 
+    @Test fun progressDetailIdentifiesOnlyTheTransportAndRealPercentage() {
+        val item = frame.copy(title = "private.pdf", peer = "personal phone", total = 1000, bytes = 798)
+        assertEquals("Quick Share · 79%", TransferNotice(item).detail)
+        assertEquals("Nearby · 99%", TransferNotice(item.copy(route = Route.NEARBY, bytes = 1000)).detail)
+        assertEquals("LocalSend · 100%", TransferNotice(item.copy(route = Route.LAN, finished = true)).detail)
+        assertEquals("79%", TransferNotice(item.copy(phase = Phase.VERIFY)).detail)
+        assertNull(TransferNotice(frame.copy(phase = Phase.CONNECT), comparing = true).detail)
+        assertEquals("Quick Share", TransferNotice(frame).detail)
+    }
+
     @Test fun noticesChangeOnlyWhenTheVisibleStatusChanges() {
         val waiting = TransferNotice(frame)
         assertTrue(waiting.indeterminate)
