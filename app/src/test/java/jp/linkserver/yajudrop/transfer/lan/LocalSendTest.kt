@@ -48,6 +48,20 @@ class LocalSendTest {
         }
     }
 
+    @Test fun stoppingAnnouncementsPreservesTheCurrentUpload() = runBlocking {
+        withTimeout(15000) {
+            val file = temp.newFile().apply { writeText("active") }
+            val send = async { client.send(server.me, Outgoing(file, "mur", "transfer.png"), events) }
+            val request = offer.await()
+            server.stopAdvertising()
+            val registration = runCatching { client.register("127.0.0.1", server.me.port) }
+            assertTrue(registration.exceptionOrNull() is Busy)
+            val incoming = request.receive(temp.newFolder(), events).single()
+            send.await()
+            assertEquals("active", incoming.file.readText())
+        }
+    }
+
     @Test fun rejectAndWrongCertificate() {
         assertThrows(SSLException::class.java) { runBlocking { client.register("127.0.0.1", server.me.port, sender.fingerprint) } }
         assertThrows(Rejected::class.java) {

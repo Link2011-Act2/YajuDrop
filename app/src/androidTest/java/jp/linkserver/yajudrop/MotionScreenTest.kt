@@ -16,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import jp.linkserver.pyrite.theme.PyriteTheme
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.ui.MotionStage
+import jp.linkserver.yajudrop.ui.PairButtons
 import jp.linkserver.yajudrop.ui.ProgressScreen
 import org.junit.Assert.*
 import org.junit.Rule
@@ -62,6 +63,40 @@ class MotionScreenTest {
     @Test fun incomingQuarter() = assertHeight(Action.RECEIVE, .25f)
     @Test fun outgoingQuarter() = assertHeight(Action.SEND, .75f)
     @Test fun reducedMotionKeepsImageInFrame() = assertHeight(Action.SEND, 1f, true)
+
+    @Test fun switchingRoutesMorphsTheButtonsAndHonorsReducedMotion() {
+        var reduced by mutableStateOf(false)
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                var selected by remember { mutableIntStateOf(0) }
+                PairButtons(listOf("LocalSend", "Nearby"), selected, reduced, network = true) { selected = it }
+            }
+        }
+        val local = rule.onNodeWithText("LocalSend")
+        val nearby = rule.onNodeWithText("Nearby")
+        fun width() = nearby.fetchSemanticsNode().boundsInRoot.width
+        val small = width()
+        val large = local.fetchSemanticsNode().boundsInRoot.width
+        assertTrue(small < large)
+        rule.mainClock.autoAdvance = false
+        try {
+            nearby.performClick()
+            rule.mainClock.advanceTimeBy(80)
+            val intermediate = width()
+            assertTrue("Width $small → $intermediate → $large", intermediate > small && intermediate < large)
+            rule.mainClock.advanceTimeBy(1000)
+            nearby.assertIsSelected()
+            assertEquals(large, width(), 1f)
+            rule.runOnUiThread { reduced = true }
+            rule.mainClock.advanceTimeByFrame()
+            local.performClick()
+            rule.mainClock.advanceTimeBy(80)
+            local.assertIsSelected()
+            assertEquals(small, width(), 1f)
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
 
     @Test fun decodingRevealsTheActualOriginal() {
         render(initial(Action.RECEIVE, Phase.DECODE, 100).copy(finished = true))
