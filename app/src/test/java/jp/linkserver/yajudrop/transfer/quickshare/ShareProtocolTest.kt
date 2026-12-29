@@ -43,11 +43,15 @@ class ShareProtocolTest {
         assertEquals(ShareFrame.Response(2), ShareProtocol.decode(hex("0801 1206 0802 1a02 0802")))
         assertArrayEquals(hex("0801 1202 0806"), ShareProtocol.cancel())
         assertEquals(ShareFrame.Cancel, ShareProtocol.decode(hex("0801 1202 0806 2801")))
+        assertArrayEquals(hex("0801 120b 0807 3a07 0d00000000 1001"), ShareProtocol.startTransfer())
+        assertEquals(ShareFrame.Other, ShareProtocol.decode(ShareProtocol.startTransfer()))
     }
 
     @Test fun fileOfferHasIndependentIdsAnd64BitSizes() {
         val file = ShareFile(Long.MIN_VALUE, "表紙🐈.png", 7L shl 30, "image/png")
-        assertEquals(ShareFrame.Introduction(listOf(file)), ShareProtocol.decode(ShareProtocol.introduction(file)))
+        val encoded = ShareProtocol.introduction(file)
+        assertEquals(ShareFrame.Introduction(listOf(file)), ShareProtocol.decode(encoded))
+        assertArrayEquals(hex("3001 4001"), encoded.takeLast(4).toByteArray())
         val files = ShareProtocol.decode(hex("0801 1216 0801 1212 0a07 0a0141 1801 2000 0a07 0a0141 1802 2005"))
             as ShareFrame.Introduction
         assertEquals(5L, files.size)

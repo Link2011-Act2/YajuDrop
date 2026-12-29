@@ -70,16 +70,27 @@ internal object ShareProtocol {
             writeString(5, file.mime)
             writeInt64(6, random.nextLong().ushr(1))
         })
+        // Ask the receiver to negotiate a faster link on acceptance. The FILE itself
+        // remains gated on both PIN decisions in ShareSession.
+        writeBool(6, true) // start_transfer
+        writeEnum(8, 1) // NEARBY_SHARE
     })
 
     fun response(status: Int): ByteArray = frame(2, proto { writeEnum(1, status) })
     fun cancel(): ByteArray = frame(6)
 
-    private fun frame(type: Int, body: ByteArray? = null): ByteArray = proto {
+    // Android Quick Share sends a start_transfer update after acceptance as well.
+    // For this frame the field number is 7, not type + 1 (CANCEL has no body).
+    fun startTransfer(): ByteArray = frame(7, proto {
+        writeFloat(1, 0f)
+        writeBool(2, true)
+    }, field = 7)
+
+    private fun frame(type: Int, body: ByteArray? = null, field: Int = type + 1): ByteArray = proto {
         writeEnum(1, 1)
         writeByteArray(2, proto {
             writeEnum(1, type)
-            if (body != null) writeByteArray(type + 1, body)
+            if (body != null) writeByteArray(field, body)
         })
     }
 
