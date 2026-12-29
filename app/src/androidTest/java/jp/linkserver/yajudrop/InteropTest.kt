@@ -23,6 +23,8 @@ import java.util.concurrent.atomic.AtomicReference
 class InteropTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
+    private fun mode(route: Route) = rule.onNode(hasText(route.title) and isSelectable())
+
     @Test fun sendBundleToYajuDrop() {
         val args = InstrumentationRegistry.getArguments()
         val host = args.getString("yajuIP")
@@ -44,7 +46,7 @@ class InteropTest {
                 Output(binary, binary.name, BINARY, false)), { _, _ -> }, {})
             rule.runOnUiThread { app.select(rows.map { it.uri }) }
             rule.waitUntil(15000) { app.hub.lanState.value.local?.alias == "YajuDrop-QA" && app.files.value.preview != null }
-            rule.onNodeWithText("LocalSend").assertIsSelected()
+            mode(Route.LAN).assertIsSelected()
             val peer = AtomicReference<Peer?>()
             rule.runOnUiThread { app.hub.connect(host!!, PORT) { peer.set(it) } }
             rule.waitUntil(12000) { peer.get() != null }
@@ -64,6 +66,7 @@ class InteropTest {
     @Test fun exchangeWithOfficialClient() {
         val args = InstrumentationRegistry.getArguments()
         val host = args.getString("receiverIP")
+        val quick = args.getString("quickEnabled")?.toBooleanStrict()
         val port = args.getString("receiverPort")?.toInt() ?: PORT
         require(port in 1..65535)
         Assume.assumeNotNull(host)
@@ -74,12 +77,24 @@ class InteropTest {
         src.writeText(marker)
         val rows = mutableListOf<Saved>()
         try {
-            app.prefs.update(options.copy(route = Route.LAN, history = false, retainPng = false))
+            val senderAlias = args.getString("localAlias") ?: options.alias
+            rule.runOnUiThread {
+                app.prefs.update(options.copy(alias = senderAlias, route = Route.LAN, history = false,
+                    retainPng = false, quickShare = quick ?: options.quickShare))
+            }
+            fun waitForListeners() {
+                rule.waitUntil(20_000) {
+                    app.hub.lanState.value.local?.alias == senderAlias &&
+                        (quick == null || app.hub.quickState.value.ready == quick)
+                }
+                if (quick == false) assertNull(app.hub.connection(Route.QUICK_SHARE))
+            }
             val row = Storage(app).save(listOf(Output(src, src.name, "text/plain", false)), { _, _ -> }, {}).single()
             rows += row
             rule.runOnUiThread { app.select(listOf(row.uri)) }
-            rule.waitUntil(12000) { app.hub.lanState.value.local != null && app.files.value.preview != null }
-            rule.onNodeWithText("LocalSend").assertIsSelected()
+            waitForListeners()
+            rule.waitUntil(12000) { app.files.value.preview != null }
+            mode(Route.LAN).assertIsSelected()
             // Use a nearly square preset so a fixed landscape frame cannot pass this check.
             rule.onNode(hasScrollToIndexAction()).performScrollToIndex(Preset.MUR.ordinal)
             rule.onNodeWithContentDescription(Preset.MUR.title).performClick().assertIsSelected()
@@ -102,14 +117,15 @@ class InteropTest {
             assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
             assertEquals(Preset.MUR.aspectRatio, checkNotNull(app.frame.value?.coverRatio), .001f)
             rule.onNodeWithText("閉じる").performScrollTo().performClick()
-            rule.waitUntil(12000) { app.hub.lanState.value.local != null }
+            waitForListeners()
             if (args.getString("dual") == "true") {
                 rule.runOnUiThread { app.select(listOf(row.uri)) }
                 rule.waitUntil(10000) { app.files.value.preview != null }
-                rule.onNodeWithText("Nearby").performClick()
+                mode(Route.NEARBY).performClick()
                 rule.waitUntil(18000) { app.hub.nearbyState.value.ready }
-                rule.onNodeWithText("Nearby").assertIsSelected()
+                mode(Route.NEARBY).assertIsSelected()
                 assertTrue(app.hub.lanState.value.ready)
+                if (quick == true) assertTrue(app.hub.quickState.value.ready)
             }
             rule.waitUntil(130000) { app.hub.incoming.value != null }
             val request = app.hub.incoming.value!!
