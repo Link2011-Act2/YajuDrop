@@ -372,16 +372,7 @@ internal class ShareSession(
 
     private fun discard(payload: Payload) {
         if (payload.type != Payload.Type.BYTES) client.cancelPayload(payload.id)
-        dispose(payload)
-    }
-
-    private fun dispose(payload: Payload) {
-        val uri = if (payload.type == Payload.Type.FILE) payload.asFile()?.asUri() else null
-        runCatching { payload.close() }
-        if (uri != null) {
-            val resolver = context.applicationContext.contentResolver
-            cleanup.launch { runCatching { resolver.delete(uri, null, null) } }
-        }
+        payload.releaseReceived(context)
     }
 
     fun release() {
@@ -394,16 +385,12 @@ internal class ShareSession(
         }
         incoming.values.forEach { file ->
             if (ledger?.complete != true) client.cancelPayload(file.id)
-            dispose(file)
+            file.releaseReceived(context)
         }
         if (!ended.isCompleted) client.disconnectFromEndpoint(endpoint)
     }
 
     private companion object {
         const val PROBE_BYTES = 256
-
-        // The provider can block on disk. Drain releases even if the binding has already
-        // closed, without keeping any radio, Service or Activity alive for this work.
-        val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     }
 }

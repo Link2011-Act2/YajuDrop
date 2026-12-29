@@ -157,6 +157,7 @@ class NearbyTransport(
             override fun onPayloadReceived(endpoint: String, data: Payload) {
                 if (endpoint != id || active.get() !== this@Link) {
                     client.cancelPayload(data.id)
+                    data.releaseReceived(context)
                     return
                 }
                 try {
@@ -187,6 +188,8 @@ class NearbyTransport(
                     if (ready != null) received.complete(ready)
                 } catch (e: Exception) {
                     client.cancelPayload(data.id)
+                    // A duplicate FILE or unexpected STREAM is never owned by release().
+                    if (payload !== data) data.releaseReceived(context)
                     fail(e)
                 }
             }
@@ -325,9 +328,7 @@ class NearbyTransport(
             if (!active.compareAndSet(this, null)) return
             payload?.let { data ->
                 if (!fileComplete) client.cancelPayload(data.id)
-                val uri = if (digits != null) data.asFile()?.asUri() else null
-                runCatching { data.close() }
-                if (uri != null) runCatching { context.contentResolver.delete(uri, null, null) }
+                if (digits != null) data.releaseReceived(context) else runCatching { data.close() }
             }
             client.disconnectFromEndpoint(id)
         }

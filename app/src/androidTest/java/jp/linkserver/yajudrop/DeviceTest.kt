@@ -3,10 +3,12 @@ package jp.linkserver.yajudrop
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.gms.nearby.connection.Payload
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.transfer.*
@@ -30,6 +32,28 @@ class DeviceTest {
     @After fun clean() {
         cleanup.forEach { context.contentResolver.delete(it.uri, null, null) }
         dir.deleteRecursively()
+    }
+
+    @Test fun unclaimedRadioPayloadsReleaseDescriptors() {
+        val file = File(dir, "orphan").apply { writeText("received") }
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            val incoming = Payload.fromFile(fd)
+            val handle = checkNotNull(incoming.asFile()).asParcelFileDescriptor().fileDescriptor
+            assertTrue(handle.valid())
+            incoming.releaseReceived(context)
+            assertFalse(handle.valid())
+            assertEquals("received", file.readText())
+        }
+        val pipe = ParcelFileDescriptor.createPipe()
+        pipe[1].use {
+            pipe[0].use { reader ->
+                val incoming = Payload.fromStream(reader)
+                val handle = checkNotNull(incoming.asStream()?.asParcelFileDescriptor()).fileDescriptor
+                assertTrue(handle.valid())
+                incoming.releaseReceived(context)
+                assertFalse(handle.valid())
+            }
+        }
     }
 
     @Test fun allCoversKeepPixelsAndRestoreFiles() {
