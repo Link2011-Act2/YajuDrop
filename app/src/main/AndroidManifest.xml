@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
+    <!-- Nearby Connections FILE payloads on Android 10 through 12L. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -24,6 +26,7 @@
     <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
 
     <application android:name=".YajuDrop" android:label="YajuDrop" android:allowBackup="false"
+        android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction" tools:targetApi="tiramisu"
         android:icon="@mipmap/ic_launcher" android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"

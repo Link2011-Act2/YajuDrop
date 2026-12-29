@@ -92,6 +92,9 @@ internal class Pipeline(
                 }
             }
             val visible = saved.take(outputs.size)
+            if (visible.isNotEmpty() && request.action in listOf(Action.RECEIVE, Action.EXTRACT)) {
+                frame.update { it?.copy(title = visible.first().name) }
+            }
             val current = frame.value!!
             if (options.history) prefs.record(Record(System.currentTimeMillis(), request.action,
                 current.title, current.count, current.peer, request.peer?.route, visible, originalOnWire))
@@ -118,7 +121,9 @@ internal class Pipeline(
         val file = File(dir, "encoded.png")
         storage.checkSpace(parts.sumOf { it.entry.size })
         val base = preset.image(context)
-        meter.phase(Phase.ENCODE) { it.copy(original = preview, cover = base) }
+        meter.phase(Phase.ENCODE) {
+            it.copy(original = preview, cover = base, title = parts.first().entry.name, count = parts.size)
+        }
         file.outputStream().buffered(BLOCK).use { out ->
             preset.png(context).use { OpenYjtp.encode(it, preset.id, parts, out, progress) }
         }
@@ -151,6 +156,7 @@ internal class Pipeline(
         val pngs = containers.map { it.file }.toMutableList()
         if (ordinary.isNotEmpty()) {
             originalOnWire = true
+            frame.update { it?.copy(title = ordinary.first().name.displayName(), count = ordinary.size) }
             val total = ordinary.sumOf { it.file.length() }
             var done = 0L
             val parts = ordinary.mapIndexed { i, wire ->
@@ -163,19 +169,28 @@ internal class Pipeline(
                 done += part.entry.size
                 part
             }
-            pngs += encode(parts, previews.part(parts.first())).file
+            // Keep the new PNG paired with the preview that just transformed into it.
+            pngs.add(0, encode(parts, previews.part(parts.first())).file)
         }
         return restore(pngs)
     }
 
     private suspend fun restore(pngs: List<File>): List<Output> {
         val restored = mutableListOf<Part>()
+        var firstCover: Bitmap? = null
         pngs.forEachIndexed { i, file ->
             storage.checkSpace(file.length())
             val actual = try { previews.actual(file) } catch (_: Exception) { throw InvalidContainer() }
-            meter.phase(Phase.VERIFY) { it.copy(cover = actual) }
+            if (i == 0) firstCover = actual
+            val entries = file.inputStream().buffered().use(OpenYjtp::peekEntries)
+            meter.phase(Phase.VERIFY) {
+                it.copy(cover = actual, title = entries.first().name.displayName(), count = entries.size)
+            }
             val parts = file.inputStream().buffered(BLOCK).use {
-                OpenYjtp.decode(it, File(dir, "out-$i"), progress, progress)
+                OpenYjtp.decode(it, File(dir, "out-$i"), progress) { bytes, total ->
+                    if (frame.value?.phase != Phase.EXPAND) meter.phase(Phase.EXPAND)
+                    progress(bytes, total)
+                }
             }
             restored.addAll(parts)
             if (restored.size > MAX_FILES) throw InvalidContainer()
@@ -184,7 +199,9 @@ internal class Pipeline(
             else file.delete()
         }
         val preview = previews.part(restored.first())
-        meter.phase(Phase.DECODE) { it.copy(original = preview, title = restored.first().entry.name, count = restored.size) }
+        meter.phase(Phase.DECODE) {
+            it.copy(original = preview, cover = firstCover, title = restored.first().entry.name, count = restored.size)
+        }
         // Read the staged files back from disk before publishing; the first pass checked the wire bytes.
         val total = restored.sumOf { it.entry.size }
         var done = 0L

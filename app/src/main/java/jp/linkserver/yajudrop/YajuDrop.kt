@@ -41,10 +41,13 @@ class YajuDrop : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        val previous = journal.getString("active", null)
+        val previous = Action.entries.firstOrNull { it.name == journal.getString("active", null) }
         if (previous != null) {
-            frame.value = Frame(Action.valueOf(previous), Phase.FAILED, "YajuDrop",
-                error = "処理が中断されました。もう一度ファイルを選んでください")
+            frame.value = Frame(previous, Phase.FAILED, "", error = when (previous) {
+                Action.RECEIVE -> "受信が中断されました。受信を待って、相手にもう一度送ってもらってください"
+                Action.SEND -> "送信が中断されました。相手に届いているか確認してください"
+                else -> "変換が中断されました。もう一度ファイルを選んでください"
+            })
         }
         recovery = scope.launch(Dispatchers.IO) {
             storage.recover()
@@ -92,7 +95,9 @@ class YajuDrop : Application() {
             return
         }
         val names = req.incoming?.names ?: req.sources.map { it.name }
-        val first = names.firstOrNull() ?: "ファイル"
+        val first = if (req.action == Action.RECEIVE) {
+            names.firstOrNull { !it.isTransferPngName() }?.displayName().orEmpty()
+        } else names.firstOrNull().orEmpty()
         frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias,
             names.size.coerceAtLeast(1), req.preview)
         last = if (req.incoming == null) req else null
@@ -135,6 +140,7 @@ class YajuDrop : Application() {
                 request.incoming?.reject()
                 val cancelled = e is CancellationException && e !is TimeoutCancellationException
                 frame.update { it?.copy(phase = if (cancelled) Phase.CANCELLED else Phase.FAILED,
+                    interruptedTransfer = it.phase == Phase.TRANSFER,
                     error = if (cancelled) null else errorText(e, it.phase)) }
             } finally {
                 journal.edit(commit = true) { clear() }
@@ -146,6 +152,7 @@ class YajuDrop : Application() {
                 running = null
                 if (active) frame.update { it?.copy(phase = Phase.CANCELLED) }
                 if (!visible || (request.action == Action.SEND && frame.value?.phase == Phase.DONE)) hub.stop()
+                else hub.refreshIfNeeded()
                 finish()
             }
         }
@@ -172,6 +179,8 @@ class YajuDrop : Application() {
 
     private fun errorText(e: Exception, phase: Phase): String = when {
         e is NoSpace || e.message?.contains("ENOSPC") == true -> "空き容量が足りません"
+        e is InvalidContainer && phase == Phase.PREPARE -> "ファイルの名前とサイズを確認してください"
+        e is InvalidContainer && phase == Phase.TRANSFER -> "受信したデータが壊れています"
         e is InvalidContainer -> "このPNGからファイルを復元できません"
         e is Rejected -> "相手が受信を拒否しました"
         e is Busy -> "相手がほかのファイルを転送中です"
@@ -183,7 +192,7 @@ class YajuDrop : Application() {
         e is FileNotFoundException -> "ファイルが見つかりません"
         phase == Phase.SAVE || phase == Phase.COMMIT -> "保存できません。空き容量を確認してください"
         phase == Phase.CONNECT || phase == Phase.TRANSFER -> "転送できません。接続を確認してください"
-        phase == Phase.VERIFY || phase == Phase.DECODE -> "復元できません。ファイルを確認してください"
+        phase == Phase.VERIFY || phase == Phase.EXPAND || phase == Phase.DECODE -> "復元できません。ファイルを確認してください"
         else -> "ファイルを処理できません"
     }
 }

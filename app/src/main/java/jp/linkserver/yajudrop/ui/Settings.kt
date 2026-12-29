@@ -23,6 +23,7 @@ import jp.linkserver.yajudrop.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.displayName
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
@@ -116,6 +117,7 @@ fun About(back: () -> Unit) {
 fun History(prefs: Preferences) {
     val list by prefs.records.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     if (list.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(30.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center) {
@@ -151,7 +153,7 @@ fun History(prefs: Preferences) {
                         Action.RECEIVE -> Symbol.DOWNLOAD
                     }, tint = MaterialTheme.colorScheme.primary) },
                     trailingContent = {
-                        if (row.saved.isNotEmpty()) IconButton({ context.share(row.saved) }) {
+                        if (row.saved.isNotEmpty()) IconButton({ scope.launch { context.share(row.saved) } }) {
                             Box(Modifier.semantics { contentDescription = "ファイルを共有" }) { Glyph(Symbol.SHARE) }
                         }
                     })

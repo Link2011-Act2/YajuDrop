@@ -20,6 +20,8 @@ import jp.linkserver.pyrite.screen.*
 import jp.linkserver.yajudrop.YajuDrop
 import jp.linkserver.yajudrop.data.Saved
 import jp.linkserver.yajudrop.session.*
+import kotlinx.coroutines.*
+import java.io.FileNotFoundException
 import java.util.Locale
 import kotlin.math.*
 
@@ -31,20 +33,26 @@ fun amount(value: Long): String {
     return (if (unit == 0) n.toLong().toString() else String.format(Locale.JAPAN, "%.1f", n)) + " " + units[unit]
 }
 
-fun Context.share(files: List<Saved>) {
+internal fun Context.shareIntent(files: List<Saved>): Intent {
+    val first = files.first()
+    files.forEach { (contentResolver.openFileDescriptor(it.uri, "r") ?: throw FileNotFoundException()).close() }
+    val intent = Intent(if (files.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
+    intent.type = if (files.size == 1 && first.mime != "image/png") first.mime else "application/octet-stream"
+    intent.clipData = ClipData.newUri(contentResolver, first.name, first.uri).apply {
+        files.drop(1).forEach { addItem(ClipData.Item(it.uri)) }
+    }
+    if (files.size == 1) intent.putExtra(Intent.EXTRA_STREAM, first.uri)
+    else intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files.map { it.uri }))
+    return intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
+
+suspend fun Context.share(files: List<Saved>) {
     if (files.isEmpty()) return
     try {
-        val first = files.first()
-        files.forEach { contentResolver.openFileDescriptor(it.uri, "r")?.close() }
-        val intent = Intent(if (files.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
-        intent.type = if (files.size == 1 && first.mime != "image/png") first.mime else "application/octet-stream"
-        intent.clipData = ClipData.newUri(contentResolver, first.name, first.uri).apply {
-            files.drop(1).forEach { addItem(ClipData.Item(it.uri)) }
-        }
-        if (files.size == 1) intent.putExtra(Intent.EXTRA_STREAM, first.uri)
-        else intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files.map { it.uri }))
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val intent = withContext(Dispatchers.IO) { shareIntent(files) }
         startActivity(Intent.createChooser(intent, "ファイルを共有"))
+    } catch (cancel: CancellationException) {
+        throw cancel
     } catch (_: Exception) {
         Toast.makeText(this, "ファイルを共有できません", Toast.LENGTH_SHORT).show()
     }
@@ -84,14 +92,17 @@ fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
 @Composable
 private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val text = MaterialTheme.typography
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(frame.status, style = text.headlineSmall, fontWeight = FontWeight.Bold,
             color = if (frame.error != null) colors.error else colors.onSurface,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        Text(frame.title + if (frame.count > 1) " ほか${frame.count - 1}個" else "",
-            maxLines = 2, overflow = TextOverflow.Ellipsis, style = text.bodyLarge)
+        if (frame.title.isNotBlank()) {
+            Text(frame.title + if (frame.count > 1) " ほか${frame.count - 1}個" else "",
+                maxLines = 2, overflow = TextOverflow.Ellipsis, style = text.bodyLarge)
+        }
         if (!frame.phase.ended) {
             if (frame.total > 0 || frame.finished) {
                 Text("${(frame.fraction * 100).toInt()}%", fontSize = 62.sp, lineHeight = 70.sp,
@@ -108,7 +119,7 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
                 }
             } else if (!reduced) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             frame.peer?.let { Text(it, color = colors.onSurfaceVariant, style = text.bodyMedium) }
-            if (frame.phase != Phase.COMMIT) {
+            if (frame.canCancel) {
                 OutlinedButton(app::cancel, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("キャンセル") }
             }
         } else {
@@ -122,7 +133,7 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
             if (frame.saved.isNotEmpty()) {
                 Text("Download/YajuDrop/" + if (frame.action == Action.ENCODE) "Encoded" else "Received",
                     color = colors.onSurfaceVariant, style = text.bodyMedium)
-                FilledTonalButton({ context.share(frame.saved) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                FilledTonalButton({ scope.launch { context.share(frame.saved) } }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     Text(if (frame.action == Action.ENCODE) "PNGファイルを共有" else "ファイルを共有")
                 }
             }

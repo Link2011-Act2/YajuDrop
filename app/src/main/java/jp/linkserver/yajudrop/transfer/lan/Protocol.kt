@@ -42,7 +42,12 @@ internal fun jsonObject(text: String): JSONObject {
 
 fun localAddress(address: String): InetAddress {
     require(address.matches(Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")))
-    return InetAddress.getByName(address).also { require(it.isLocal()) }
+    val bytes = address.split('.').map {
+        val value = it.toInt()
+        require(value in 0..255 && it == value.toString())
+        value.toByte()
+    }.toByteArray()
+    return InetAddress.getByAddress(bytes).also { require(it.isLocal()) }
 }
 
 internal fun InetAddress.isLocal() = this is Inet4Address &&

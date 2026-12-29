@@ -11,6 +11,10 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 class TransferService : Service() {
+    companion object {
+        const val RESULT_ID = 72
+    }
+
     private val app get() = application as YajuDrop
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private var monitor: Job? = null
@@ -42,7 +46,22 @@ class TransferService : Service() {
                     app.frame.value?.let { manager.notify(71, notification(it)) }
                 }
             }
-            app.runPending(::finish)
+            app.runPending {
+                finish()
+                val result = app.frame.value
+                if (!app.visible && result != null && (result.phase == Phase.DONE || result.phase == Phase.FAILED)
+                    && (android.os.Build.VERSION.SDK_INT < 33 ||
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    && manager.areNotificationsEnabled()) {
+                    val summary = NotificationCompat.Builder(this, "transfers")
+                        .setSmallIcon(R.drawable.ic_drop)
+                        .setContentTitle(result.status)
+                        .setContentText(result.error ?: result.note ?: result.title)
+                        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        .setContentIntent(openApp()).setAutoCancel(true).build()
+                    manager.notify(RESULT_ID, summary)
+                }
+            }
         } catch (_: Exception) {
             app.serviceFailure()
             finish()
@@ -50,16 +69,17 @@ class TransferService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun openApp() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+
     private fun notification(frame: Frame): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val cancel = PendingIntent.getService(this, 1, Intent(this, TransferService::class.java)
             .setAction("cancel"), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, "transfers")
-            .setSmallIcon(R.drawable.ic_drop).setContentTitle(frame.status).setContentIntent(open)
+            .setSmallIcon(R.drawable.ic_drop).setContentTitle(frame.status).setContentIntent(openApp())
             .setProgress(100, (frame.fraction * 100).toInt(), frame.total == 0L)
             .setOngoing(true).setOnlyAlertOnce(true)
-            .apply { if (frame.phase != Phase.COMMIT) addAction(0, "キャンセル", cancel) }.build()
+            .apply { if (frame.canCancel) addAction(0, "キャンセル", cancel) }.build()
     }
 
     private fun finish() {

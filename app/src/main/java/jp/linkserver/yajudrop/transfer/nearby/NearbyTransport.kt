@@ -119,6 +119,8 @@ class NearbyTransport(
         @Volatile private var meta: Envelope? = null
         @Volatile private var ackId: Long? = null
         @Volatile private var lastUpdate = System.nanoTime()
+        @Volatile private var fileComplete = false
+        @Volatile private var available = MAX_CONTENT
 
         private val callback = object : PayloadCallback() {
             override fun onPayloadReceived(endpoint: String, data: Payload) {
@@ -137,6 +139,8 @@ class NearbyTransport(
                                 return
                             }
                             val envelope = Envelope.parse(bytes)
+                            if (data.id == envelope.payload) throw InvalidContainer()
+                            if (envelope.size > available) throw NoSpace()
                             val result = pairing.metadata(envelope)
                             meta = envelope
                             events?.preset(envelope.preset)
@@ -169,8 +173,20 @@ class NearbyTransport(
                 lastUpdate = System.nanoTime()
                 val done = update.bytesTransferred
                 val total = update.totalBytes
+                if (digits != null && (total > available || done > available)) {
+                    client.cancelPayload(pid)
+                    fail(NoSpace())
+                    return
+                }
+                val expected = meta?.size
+                if (expected != null && ((total > 0 && total != expected) || done > expected)) {
+                    client.cancelPayload(pid)
+                    fail(InvalidContainer())
+                    return
+                }
                 if (total > 0) events?.bytes(done, total)
                 if (update.status == PayloadTransferUpdate.Status.SUCCESS) {
+                    fileComplete = true
                     if (digits == null) delivered.complete(Unit)
                     else try {
                         pairing.completed(pid, done)?.let { received.complete(it) }
@@ -208,6 +224,9 @@ class NearbyTransport(
 
         override suspend fun receive(dir: File, events: TransferEvents): List<WireFile> {
             try {
+                // Nearby's Downloads item and our private copy coexist until the handoff completes.
+                available = ((dir.usableSpace - 16L * 1024 * 1024) / 2).coerceIn(0L, MAX_CONTENT)
+                if (available == 0L) throw NoSpace()
                 withTimeout(90000) { connect(events) }
                 val envelope = watch(received)
                 val data = payload!!.asFile() ?: throw InvalidContainer()
@@ -251,7 +270,7 @@ class NearbyTransport(
         fun release() {
             if (!active.compareAndSet(this, null)) return
             payload?.let { data ->
-                if (!delivered.isCompleted && !received.isCompleted) client.cancelPayload(data.id)
+                if (!fileComplete) client.cancelPayload(data.id)
                 val uri = if (digits != null) data.asFile()?.asUri() else null
                 runCatching { data.close() }
                 if (uri != null) runCatching { context.contentResolver.delete(uri, null, null) }

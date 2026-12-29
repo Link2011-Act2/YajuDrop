@@ -71,6 +71,13 @@ class LocalSendTest {
         assertThrows(HttpError::class.java) { jsonObject("""{"id":{"id":"id","fileName":"x","size":-1}}""").remoteFiles() }
     }
 
+    @Test fun manualDestinationsUseUnambiguousLocalAddresses() {
+        assertEquals("192.168.0.9", localAddress("192.168.0.9").hostAddress)
+        for (input in listOf("192.168.0.256", "192.168.0.010", "example.org", "8.8.8.8", "0.0.0.0")) {
+            assertThrows(IllegalArgumentException::class.java) { localAddress(input) }
+        }
+    }
+
     @Test fun receiverCancelClosesSession() = runBlocking {
         withTimeout(15000) {
             val send = async {

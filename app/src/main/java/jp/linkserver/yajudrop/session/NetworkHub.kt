@@ -13,7 +13,9 @@ import java.util.concurrent.atomic.AtomicLong
 data class Discovery(
     val route: Route? = null, val receiving: Boolean = false, val starting: Boolean = false,
     val local: Peer? = null, val peers: List<Peer> = emptyList(), val warning: String? = null,
-)
+) {
+    val waitingForWifi get() = route == Route.LAN && !starting && local == null
+}
 
 class NetworkHub(
     private val context: Context,
@@ -27,6 +29,8 @@ class NetworkHub(
     private val generation = AtomicLong()
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private var starting: Job? = null
+    private var startingNearby: NearbyTransport? = null
+    private var networkChanged = false
     @Volatile var connection: Transport? = null
         private set
 
@@ -37,7 +41,10 @@ class NetworkHub(
             private fun refresh(available: Boolean) {
                 scope.launch {
                     val current = state.value
-                    if (current.route == Route.LAN && !busy() && !current.starting) {
+                    if (current.route != Route.LAN) return@launch
+                    if (busy()) {
+                        networkChanged = true
+                    } else if (!current.starting || !available) {
                         if (available) start(current.receiving)
                         else {
                             stop()
@@ -51,11 +58,18 @@ class NetworkHub(
 
     fun stop() {
         generation.incrementAndGet()
+        networkChanged = false
+        startingNearby?.close()
+        startingNearby = null
         starting?.cancel()
         dismiss()
         connection?.close()
         connection = null
         state.value = Discovery()
+    }
+
+    fun refreshIfNeeded() {
+        if (networkChanged && !busy()) start(state.value.receiving)
     }
 
     fun dismiss() {
@@ -83,6 +97,10 @@ class NetworkHub(
         fun pending(item: Incoming): Boolean {
             if (token != generation.get() || !receiving || busy() || !offer(item)) return false
             if (!incoming.compareAndSet(null, item)) return false
+            if (token != generation.get()) {
+                incoming.compareAndSet(item, null)
+                return false
+            }
             scope.launch {
                 delay(70000)
                 if (incoming.compareAndSet(item, null)) item.reject()
@@ -103,20 +121,28 @@ class NetworkHub(
                         }
                     }, ::pending, ::warn)
                     transport = nearby
+                    startingNearby = nearby
                     nearby.start(receiving)
+                    startingNearby = null
                     null
                 }
                 ensureActive()
                 connection = transport
                 state.update { it.copy(local = local, starting = false) }
             } catch (e: Exception) {
-                if (transport !is NearbyTransport || token == generation.get()) transport?.close()
+                // Nearby's stop calls apply to the entire app. A newer scan may already have started.
+                if (transport !is NearbyTransport || token == generation.get()) {
+                    transport?.close()
+                    if (transport === startingNearby) startingNearby = null
+                }
                 if (isActive && token == generation.get()) {
-                    state.value = Discovery(warning = when (e) {
-                        is SecurityException -> "設定で付近のデバイスへのアクセスを許可してください"
-                        is java.net.NoRouteToHostException -> "Wi-Fiに接続してください"
-                        else -> if (opts.route == Route.NEARBY) "BluetoothとWi-Fi、位置情報の設定を確認してください"
-                            else "接続できません。Wi-Fiを確認してください"
+                    state.value = if (e is java.net.NoRouteToHostException) {
+                        Discovery(Route.LAN, receiving, warning = "Wi-Fiに接続してください")
+                    } else Discovery(warning = when {
+                        e is SecurityException && opts.route == Route.LAN -> "設定でローカルネットワークへのアクセスを許可してください"
+                        e is SecurityException -> "設定で付近のデバイスへのアクセスを許可してください"
+                        opts.route == Route.NEARBY -> "BluetoothとWi-Fi、位置情報の設定を確認してください"
+                        else -> "接続できません。Wi-Fiを確認してください"
                     })
                 }
             }

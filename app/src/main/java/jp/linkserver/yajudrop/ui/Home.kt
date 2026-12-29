@@ -29,7 +29,8 @@ import kotlinx.coroutines.*
 fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, discovery: Discovery,
     extract: Boolean, missing: Boolean, blocked: Boolean, tap: Boolean,
     openSettings: () -> Unit, onTab: (Tab) -> Unit, onExtract: (Boolean) -> Unit,
-    pick: () -> Unit, search: (Boolean) -> Unit, changeRoute: (Route) -> Unit, openPermissions: () -> Unit) {
+    pick: () -> Unit, convertFiles: () -> Unit, search: (Boolean) -> Unit, changeRoute: (Route) -> Unit,
+    openPermissions: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val state = rememberSaveableStateHolder()
     PyriteScreenScaffold(if (tab == Tab.SEND) "YajuDrop" else tab.label, actions = {
@@ -60,7 +61,11 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, discov
                             }
                             when {
                                 waiting -> {
-                                    Hero(true, if (discovery.starting) "受信の準備中" else "受信待機中",
+                                    Hero(true, when {
+                                        discovery.starting -> "受信の準備中"
+                                        discovery.waitingForWifi -> "Wi-Fiの接続待ち"
+                                        else -> "受信待機中"
+                                    },
                                         options.alias, "待機を終了", app.hub::stop, Symbol.DOWNLOAD)
                                     discovery.local?.let { LocalInfo(it) }
                                     if (options.route == Route.NEARBY) Hint("相手の端末で「${options.alias}」を選んでください")
@@ -86,7 +91,9 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, discov
                                         }
                                     }
                                 }
-                                else -> Selected(selection, pick) {
+                                else -> Selected(selection, pick, { index ->
+                                    app.select(selection.sources.filterIndexed { i, _ -> i != index }.map { it.uri })
+                                }) {
                                     app.clearSelection()
                                     app.hub.stop()
                                 }
@@ -106,7 +113,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, discov
                                 PresetStrip(options.preset) { app.prefs.update(options.copy(preset = it)) }
                             }
                             if (convert && selection.sources.isNotEmpty()) {
-                                Button(onClick = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
+                                Button(onClick = convertFiles,
                                     shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
                                     enabled = !extract || selection.sources.size == 1) {
                                     Glyph(Symbol.CONVERT)
@@ -195,9 +202,11 @@ private fun LocalInfo(peer: Peer) {
         leadingContent = { Glyph(Symbol.WIFI) }, modifier = Modifier.clip(MaterialTheme.shapes.medium))
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Selected(selection: Selection, pick: () -> Unit, clear: () -> Unit) {
+private fun Selected(selection: Selection, pick: () -> Unit, remove: (Int) -> Unit, clear: () -> Unit) {
     val sources = selection.sources
+    var review by rememberSaveable { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val image = selection.preview
@@ -212,6 +221,29 @@ private fun Selected(selection: Selection, pick: () -> Unit, clear: () -> Unit) 
                 }
                 TextButton(pick) { Text("変更") }
                 IconButton(clear) { Icon(Icons.Default.Close, "選択を解除") }
+            }
+            if (sources.size > 1) {
+                FilledTonalButton({ review = true }, Modifier.fillMaxWidth()) { Text("選択したファイルを確認") }
+            }
+        }
+    }
+    if (review && sources.size > 1) {
+        ModalBottomSheet(onDismissRequest = { review = false }) {
+            Text("選択したファイル", style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+            LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                itemsIndexed(sources) { index, source ->
+                    ListItem(
+                        content = { Text(source.name, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { source.size?.let { Text(amount(it)) } },
+                        leadingContent = { Glyph(Symbol.FILE) },
+                        trailingContent = {
+                            IconButton({
+                                review = false
+                                remove(index)
+                            }) { Icon(Icons.Default.Close, "${source.name} を選択から外す") }
+                        })
+                }
             }
         }
     }
@@ -263,7 +295,7 @@ private fun Destinations(app: YajuDrop, state: Discovery, tap: Boolean, search: 
             IconButton(search) { Icon(Icons.Default.Refresh, "端末を再検索") }
         }
         if (state.route == null) FilledTonalButton(search) { Text("端末を探す") }
-        else if (state.peers.isEmpty()) {
+        else if (state.peers.isEmpty() && !state.waitingForWifi) {
             if (state.starting) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             Hint(if (state.route == Route.LAN) "同じWi-Fiで相手の受信画面を開いてください"
                 else "相手の端末でNearbyを選び、受信を待ってください")

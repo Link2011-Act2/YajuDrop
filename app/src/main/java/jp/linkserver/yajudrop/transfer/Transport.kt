@@ -6,6 +6,9 @@ import java.util.UUID
 
 enum class Route(val title: String) { LAN("LocalSend"), NEARBY("Nearby") }
 
+private val generatedPng = Regex("YajuDrop-[a-f0-9]{8}\\.png")
+fun String.isTransferPngName() = matches(generatedPng)
+
 data class Peer(
     val route: Route,
     val alias: String,

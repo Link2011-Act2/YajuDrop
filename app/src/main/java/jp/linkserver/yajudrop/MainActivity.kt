@@ -16,6 +16,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         (application as YajuDrop).visible = true
+        getSystemService(android.app.NotificationManager::class.java).cancel(TransferService.RESULT_ID)
     }
 
     override fun onStop() {

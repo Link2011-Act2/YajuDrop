@@ -77,7 +77,7 @@ internal class Upload(
             val file = File(folder, "upload-$index")
             val digest = sha()
             val stream = req.body.buffered(BLOCK)
-            if (files.size == 1) {
+            if (index == 0) {
                 stream.mark(256)
                 val header = runCatching { OpenYjtp.peek(stream) }.getOrNull()
                 stream.reset()
@@ -86,7 +86,7 @@ internal class Upload(
                     stream.mark(MAX_MANIFEST + 256)
                     val entries = OpenYjtp.peekEntries(stream)
                     stream.reset()
-                    events.items(entries.first().name, entries.size)
+                    if (files.size == 1) events.items(entries.first().name, entries.size)
                 }
             }
             val count = file.outputStream().use { out ->

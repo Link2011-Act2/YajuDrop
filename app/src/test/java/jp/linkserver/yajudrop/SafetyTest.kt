@@ -15,6 +15,7 @@ class SafetyTest {
         assertEquals("x.pdf", safeName("x.pdf", used))
         assertEquals("X (1).PDF", safeName("X.PDF", used))
         assertEquals("x (2).pdf", safeName("x.pdf", used))
+        assertEquals("x (3).pdf", safeName("x (1).pdf", used))
         val long = safeName("📁".repeat(100) + ".zip", used)
         assertTrue(long.toByteArray().size <= 210 && long.endsWith(".zip"))
         assertEquals(long, String(long.toByteArray()))

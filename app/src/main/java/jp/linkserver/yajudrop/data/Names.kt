@@ -24,12 +24,19 @@ internal fun safeName(original: String, used: MutableSet<String>): String {
         else it
     }.joinToString("").trim().trim('.').ifBlank { "file" }
     val extension = name.lastIndexOf('.').let { if (it > 0 && name.length - it <= 24) name.substring(it) else "" }
-    val stem = name.removeSuffix(extension)
+    var stem = name.removeSuffix(extension)
     var index = 0
     while (true) {
         val suffix = (if (index == 0) "" else " ($index)") + extension
         val candidate = stem.utf8Prefix(210 - suffix.toByteArray().size) + suffix
         if (used.add(candidate.lowercase())) return candidate
+        if (index == 0) {
+            val previous = Regex(" \\(([0-9]{1,6})\\)$").find(stem)
+            if (previous != null && previous.range.first > 0) {
+                index = previous.groupValues[1].toInt()
+                stem = stem.substring(0, previous.range.first)
+            }
+        }
         index++
     }
 }

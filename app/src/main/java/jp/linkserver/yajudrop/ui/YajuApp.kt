@@ -43,7 +43,7 @@ private fun permissions(route: Route) = buildList {
     if (route == Route.NEARBY) {
         if (Build.VERSION.SDK_INT >= 31) addAll(listOf(BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT, BLUETOOTH_SCAN))
         if (Build.VERSION.SDK_INT >= 33) add(NEARBY_WIFI_DEVICES)
-        else addAll(listOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION))
+        else addAll(listOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION, READ_EXTERNAL_STORAGE))
     }
 }
 
@@ -81,14 +81,23 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         blocked = denied.any { !activity.shouldShowRequestPermissionRationale(it) }
         if (!missing) app.hub.start(receive)
     }
+    fun askForNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT < 33 || activity.checkSelfPermission(POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ||
+            activity.getPreferences(0).getBoolean("askedNotification", false)) return false
+        activity.getPreferences(0).edit { putBoolean("askedNotification", true) }
+        return true
+    }
+    val notify = rememberLauncherForActivityResult(RequestPermission()) {
+        app.begin(if (extract) Action.EXTRACT else Action.ENCODE)
+    }
+    fun convert() {
+        if (Build.VERSION.SDK_INT >= 33 && askForNotifications()) notify.launch(POST_NOTIFICATIONS)
+        else app.begin(if (extract) Action.EXTRACT else Action.ENCODE)
+    }
     fun discover(receiving: Boolean) {
         receive = receiving
         val requested = denied().toMutableList()
-        if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-            !activity.getPreferences(0).getBoolean("askedNotification", false)) {
-            requested.add(POST_NOTIFICATIONS)
-            activity.getPreferences(0).edit { putBoolean("askedNotification", true) }
-        }
+        if (Build.VERSION.SDK_INT >= 33 && askForNotifications()) requested.add(POST_NOTIFICATIONS)
         if (requested.isNotEmpty()) permission.launch(requested.toTypedArray())
         else {
             missing = false
@@ -169,7 +178,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                         pick = {
                             if (tab == Tab.CONVERT && extract) pngPicker.launch(arrayOf("*/*"))
                             else picker.launch(arrayOf("*/*"))
-                        }, search = { discover(it) },
+                        }, convertFiles = ::convert, search = { discover(it) },
                         changeRoute = {
                             app.hub.stop()
                             missing = false
@@ -228,8 +237,9 @@ private fun Approval(alias: String, digits: String?, names: List<String>, size: 
                     Text(digits, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp)
                 }
                 if (names.isNotEmpty()) {
-                    val title = names.first()
-                    if (!title.matches(Regex("YajuDrop-[a-f0-9]{8}\\.png"))) Text(title.displayName(), maxLines = 3)
+                    names.filterNot(String::isTransferPngName).take(3).forEach {
+                        Text(it.displayName(), maxLines = 3)
+                    }
                     Text("${names.size}個のファイル ・ ${amount(size ?: 0)}")
                 }
             }

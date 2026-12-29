@@ -14,7 +14,7 @@ enum class Action(val label: String) {
 
 enum class Phase(val label: String) {
     PREPARE("準備中"), ENCODE("PNGに変換中"), READY("変換しました"), CONNECT("接続中"),
-    TRANSFER("転送中"), VERIFY("ファイルを確認中"), DECODE("復元中"), SAVE("保存中"),
+    TRANSFER("転送中"), VERIFY("ファイルを確認中"), EXPAND("展開中"), DECODE("復元中"), SAVE("保存中"),
     COMMIT("保存中"), DONE("完了"), FAILED("失敗"), CANCELLED("キャンセルしました");
     val ended get() = this == DONE || this == FAILED || this == CANCELLED
 }
@@ -40,6 +40,7 @@ data class Frame(
     val total: Long = 0,
     val speed: Long = 0,
     val finished: Boolean = false,
+    val interruptedTransfer: Boolean = false,
     val started: Long = SystemClock.elapsedRealtime(),
     val saved: List<Saved> = emptyList(),
     val note: String? = null,
@@ -51,6 +52,8 @@ data class Frame(
         else -> (bytes.toDouble() / total).toFloat().coerceIn(0f, .99f)
     }
     val receiving get() = action == Action.RECEIVE
+    val canCancel get() = !phase.ended && phase != Phase.COMMIT &&
+        !(action == Action.SEND && (phase == Phase.SAVE || (phase == Phase.TRANSFER && finished)))
     val status get() = when {
         phase == Phase.TRANSFER -> if (receiving) "受信中" else "送信中"
         phase == Phase.CONNECT && !receiving -> "相手の承認を待っています"

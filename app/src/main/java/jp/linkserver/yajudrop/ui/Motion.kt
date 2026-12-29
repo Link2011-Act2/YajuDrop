@@ -19,10 +19,12 @@ import androidx.compose.ui.unit.*
 import jp.linkserver.yajudrop.session.*
 import kotlin.math.*
 
-/** Fit the foreground and stretch a heavily downsampled copy behind it. Neither modifies the PNG. */
+/** Use the entire image in front of a soft, center-filled copy. Neither modifies the PNG. */
 internal class Plate(bitmap: Bitmap) {
     val image = bitmap.asImageBitmap()
-    val blur = bitmap.scale(10, 10).asImageBitmap()
+    private val ratio = 12f / max(bitmap.width, bitmap.height)
+    val blur = bitmap.scale(max(1, (bitmap.width * ratio).roundToInt()),
+        max(1, (bitmap.height * ratio).roundToInt())).asImageBitmap()
 }
 
 private fun DrawScope.plate(p: Plate) {
@@ -30,7 +32,12 @@ private fun DrawScope.plate(p: Plate) {
     val h = size.height
     val scale = min(w / p.image.width, h / p.image.height)
     val dest = IntSize((p.image.width * scale).roundToInt(), (p.image.height * scale).roundToInt())
-    drawImage(p.blur, dstSize = IntSize(w.roundToInt(), h.roundToInt()), filterQuality = FilterQuality.High)
+    val fill = max(w / p.blur.width, h / p.blur.height)
+    val background = IntSize((p.blur.width * fill).roundToInt(), (p.blur.height * fill).roundToInt())
+    clipRect {
+        drawImage(p.blur, dstOffset = IntOffset(((w - background.width) / 2).roundToInt(),
+            ((h - background.height) / 2).roundToInt()), dstSize = background, filterQuality = FilterQuality.High)
+    }
     drawRect(Color.Black.copy(alpha = .32f))
     drawImage(p.image, dstOffset = IntOffset(((w - dest.width) / 2).roundToInt(),
         ((h - dest.height) / 2).roundToInt()), dstSize = dest, filterQuality = FilterQuality.Medium)
@@ -86,7 +93,7 @@ internal fun flight(action: Action, fraction: Float) =
 fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
     val original = remember(frame.original) { frame.original?.let(::Plate) }
     val cover = remember(frame.cover) { frame.cover?.let(::Plate) }
-    val transferring = frame.phase == Phase.TRANSFER
+    val transferring = frame.phase == Phase.TRANSFER || frame.interruptedTransfer
     val morph = frame.phase == Phase.ENCODE || frame.phase == Phase.DECODE
     val timed = remember(frame.phase, frame.started) {
         Animatable(if (reduced || !morph) 1f else
@@ -95,12 +102,20 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
     LaunchedEffect(timed) {
         if (timed.value < 1) timed.animateTo(1f, tween(((1f - timed.value) * MORPH_MS).toInt(), easing = LinearEasing))
     }
-    val progress = remember(frame.phase, frame.started) {
+    val progress = remember(transferring, frame.started) {
         val recent = SystemClock.elapsedRealtime() - frame.started < 160
         Animatable(if (!reduced && transferring && recent) 0f else frame.fraction)
     }
-    LaunchedEffect(progress, frame.fraction) {
+    val landing = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val opacity by animateFloatAsState(
+        if (frame.interruptedTransfer && !reduced) .5f else 1f,
+        animationSpec = if (reduced) snap() else fade, label = "interrupted"
+    )
+    LaunchedEffect(progress, frame.fraction, frame.interruptedTransfer, reduced) {
         if (reduced) progress.snapTo(frame.fraction)
+        else if (frame.interruptedTransfer) progress.stop()
+        else if (transferring && frame.receiving && frame.finished) progress.animateTo(1f, landing)
         else progress.animateTo(frame.fraction, tween(185, easing = LinearOutSlowInEasing))
     }
     val stageShape = RoundedCornerShape(32.dp)
@@ -108,7 +123,7 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
     val before = when (frame.phase) {
         Phase.PREPARE -> original
         Phase.SAVE, Phase.COMMIT, Phase.DONE -> if (frame.action == Action.ENCODE) cover else original
-        Phase.FAILED, Phase.CANCELLED -> original ?: cover
+        Phase.FAILED, Phase.CANCELLED -> if (frame.interruptedTransfer) cover else original ?: cover
         Phase.ENCODE -> original
         else -> cover
     }
@@ -117,11 +132,12 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
         .border(2.dp, colors.outlineVariant, stageShape)
         .semantics { contentDescription = frame.status }, contentAlignment = Alignment.Center) {
         if (before == null) {
-            if (reduced) Text(frame.action.label)
+            if (frame.phase.ended) Glyph(Symbol.FILE, Modifier.size(56.dp), colors.onSurfaceVariant)
+            else if (reduced) Text(frame.action.label)
             else LoadingIndicator(Modifier.size(72.dp))
         } else {
-            Canvas(Modifier.fillMaxSize()) {
-                val p = progress.value
+            Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = opacity }) {
+                val p = progress.value.coerceIn(0f, frame.fraction)
                 val offset = if (transferring && !reduced) flight(frame.action, p) * size.height else 0f
                 translate(top = offset) {
                     if (morph && after != null) {
