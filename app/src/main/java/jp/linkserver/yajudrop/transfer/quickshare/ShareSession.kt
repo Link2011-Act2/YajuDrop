@@ -8,6 +8,7 @@ import android.system.Os
 import com.google.android.gms.nearby.connection.*
 import jp.linkserver.yajudrop.container.OpenYjtp
 import jp.linkserver.yajudrop.container.pump
+import jp.linkserver.yajudrop.data.transferSpace
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -121,7 +122,8 @@ internal class ShareSession(
             throw e
         }
         suspend fun free() = withContext(Dispatchers.IO) {
-            workspace.usableSpace >= 2 * intro.size + 16L * 1024 * 1024
+            // Play services' temporary FILE and the app-private copy coexist.
+            intro.size <= workspace.transferSpace() / 2
         }
         if (!free()) {
             terminal(ShareProtocol.response(ShareProtocol.NO_SPACE))

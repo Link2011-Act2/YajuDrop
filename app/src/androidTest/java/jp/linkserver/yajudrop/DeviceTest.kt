@@ -50,6 +50,16 @@ class DeviceTest {
         }
     }
 
+    @Test fun storageRejectsImpossibleLengthsWithoutAllocatingThem() {
+        val storage = Storage(context)
+        storage.checkSpace(0)
+        storage.checkSpace(1)
+        assertThrows(NoSpace::class.java) { storage.checkSpace(-1) }
+        assertThrows(NoSpace::class.java) { storage.checkSpace(Long.MAX_VALUE) }
+        assertTrue(dir.transferSpace() > 0L)
+        assertTrue(File(dir, "new").transferSpace() > 0L)
+    }
+
     @Test fun downloadsAreDistinctAndReadable() {
         val storage = Storage(context)
         val name = "yd-${UUID.randomUUID()}.txt"

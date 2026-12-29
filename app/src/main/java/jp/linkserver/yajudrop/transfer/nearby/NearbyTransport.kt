@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.*
 import jp.linkserver.yajudrop.container.*
+import jp.linkserver.yajudrop.data.transferSpace
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.tasks.await
@@ -242,7 +243,7 @@ class NearbyTransport(
             try {
                 stopDiscovery()
                 // Nearby's Downloads item and our private copy coexist until the handoff completes.
-                available = ((dir.usableSpace - 16L * 1024 * 1024) / 2).coerceIn(0L, MAX_CONTENT)
+                available = (dir.transferSpace() / 2).coerceAtMost(MAX_CONTENT)
                 if (available == 0L) throw NoSpace()
                 withTimeout(90000) { connect(events) }
                 val envelope = watch(received)

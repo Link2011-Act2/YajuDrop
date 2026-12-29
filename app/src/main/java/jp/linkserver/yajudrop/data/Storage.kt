@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns.*
 import android.provider.OpenableColumns
@@ -17,6 +18,14 @@ const val BINARY = "application/octet-stream"
 data class Source(val uri: Uri, val name: String, val mime: String, val size: Long?)
 data class Output(val file: File, val name: String, val mime: String, val encoded: Boolean)
 data class Saved(val uri: Uri, val name: String, val mime: String)
+
+// Count only space already free to applications on this volume. A remote offer or a
+// thumbnail should not cause Android to evict caches to accommodate an incoming file.
+internal fun File.transferSpace(): Long {
+    val volume = if (isDirectory) this else parentFile ?: return 0
+    val free = StatFs(volume.absolutePath).availableBytes
+    return (free - 16L * 1024 * 1024).coerceAtLeast(0)
+}
 
 class Storage(private val context: Context) {
     private val resolver = context.contentResolver
@@ -51,7 +60,7 @@ class Storage(private val context: Context) {
     }
 
     fun checkSpace(bytes: Long) {
-        if (work.usableSpace < bytes + 16L * 1024 * 1024) throw NoSpace()
+        if (bytes < 0L || bytes > work.transferSpace()) throw NoSpace()
     }
 
     fun stage(sources: List<Source>, dir: File, progress: Progress): List<Part> {
@@ -102,6 +111,7 @@ class Storage(private val context: Context) {
                 }
                 val uri = resolver.insert(downloads, values) ?: throw IOException("Insert failed")
                 rows += Saved(uri, name, mime)
+                // A failed journal write must roll the whole group back. KTX edit returns Unit.
                 if (!pending.edit().putStringSet("uris", rows.map { it.uri.toString() }.toSet()).commit())
                     throw IOException("Journal failed")
                 val length = item.file.length()

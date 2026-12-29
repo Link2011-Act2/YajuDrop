@@ -181,10 +181,15 @@ internal class Pipeline(
         val restored = mutableListOf<Part>()
         var firstCover: Bitmap? = null
         pngs.forEachIndexed { i, file ->
-            storage.checkSpace(file.length())
             val actual = try { previews.actual(file) } catch (_: Exception) { throw InvalidContainer() }
             if (i == 0) firstCover = actual
             val entries = file.inputStream().buffered().use(OpenYjtp::peekEntries)
+            // A bundle temporarily holds both the STORED archive and its extracted files.
+            // Its manifest cannot legitimately describe more content than the PNG contains.
+            val content = entries.sumOf { it.size }
+            if (content > file.length()) throw InvalidContainer()
+            storage.checkSpace(if (entries.size > 1) 2 * content else content)
+            if (restored.size + entries.size > MAX_FILES) throw InvalidContainer()
             meter.phase(Phase.VERIFY) {
                 it.copy(cover = actual, title = entries.first().name.displayName(), count = entries.size)
             }
@@ -195,7 +200,6 @@ internal class Pipeline(
                 }
             }
             restored.addAll(parts)
-            if (restored.size > MAX_FILES) throw InvalidContainer()
             if (options.retainPng && request.action == Action.RECEIVE)
                 retained += Output(file, pngName(), "image/png", true)
             else file.delete()

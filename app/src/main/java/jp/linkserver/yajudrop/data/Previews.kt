@@ -121,7 +121,7 @@ class Previews(private val context: Context) {
             if (file == null) {
                 resolver.openInputStream(uri!!)?.use { source ->
                     tmp.outputStream().use { dest ->
-                        source.pump(minOf(1024L * 1024 * 1024, tmp.usableSpace / 2)) { b, n, _ ->
+                        source.pump(minOf(1024L * 1024 * 1024, tmp.transferSpace() / 2)) { b, n, _ ->
                             dest.write(b, 0, n)
                         }
                     }
