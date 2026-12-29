@@ -42,11 +42,8 @@ class InteropTest {
             }
             rows += Storage(app).save(listOf(Output(marker, marker.name, "text/plain", false),
                 Output(binary, binary.name, BINARY, false)), { _, _ -> }, {})
-            rule.runOnUiThread {
-                app.select(rows.map { it.uri })
-                app.hub.start(false)
-            }
-            rule.waitUntil(15000) { app.hub.state.value.local != null && app.files.value.preview != null }
+            rule.runOnUiThread { app.select(rows.map { it.uri }) }
+            rule.waitUntil(15000) { app.hub.state.value.local?.alias == "YajuDrop-QA" && app.files.value.preview != null }
             val peer = AtomicReference<Peer?>()
             rule.runOnUiThread { app.hub.connect(host!!, PORT) { peer.set(it) } }
             rule.waitUntil(12000) { peer.get() != null }
@@ -77,10 +74,7 @@ class InteropTest {
             app.prefs.update(options.copy(route = Route.LAN, history = false, retainPng = false))
             val row = Storage(app).save(listOf(Output(src, src.name, "text/plain", false)), { _, _ -> }, {}).single()
             rows += row
-            rule.runOnUiThread {
-                app.select(listOf(row.uri))
-                app.hub.start(false)
-            }
+            rule.runOnUiThread { app.select(listOf(row.uri)) }
             rule.waitUntil(12000) { app.hub.state.value.local != null && app.files.value.preview != null }
             val peer = AtomicReference<Peer?>()
             val automatic = args.getString("discovery") == "true"
@@ -94,7 +88,7 @@ class InteropTest {
             rule.waitUntil(100000) { app.frame.value?.phase?.ended == true }
             assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
             rule.onNodeWithText("閉じる").performScrollTo().performClick()
-            rule.onNodeWithText("受信を待つ").performScrollTo().performClick()
+            rule.waitUntil(12000) { app.hub.state.value.local != null }
             rule.waitUntil(130000) { app.hub.incoming.value != null }
             val request = app.hub.incoming.value!!
             assertEquals(args.getString("returnIP", host), request.peer.address)

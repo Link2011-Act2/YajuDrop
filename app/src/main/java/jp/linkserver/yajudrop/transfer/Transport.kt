@@ -49,6 +49,8 @@ interface Incoming {
 }
 
 interface Transport : AutoCloseable {
+    /** Stop discovery and announcements without disconnecting a transfer in progress. */
+    fun stopAdvertising()
     suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents)
 }
 

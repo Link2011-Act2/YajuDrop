@@ -47,6 +47,13 @@ private fun permissions(route: Route) = buildList {
     }
 }
 
+private fun accessMessage(missing: List<String>) = when {
+    missing.isEmpty() -> null
+    ACCESS_FINE_LOCATION in missing -> "送受信には正確な位置情報の許可が必要です"
+    READ_EXTERNAL_STORAGE in missing -> "送受信にはファイルへのアクセス許可が必要です"
+    else -> "送受信には「付近のデバイス」の許可が必要です"
+}
+
 @Composable
 fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val options by app.prefs.options.collectAsStateWithLifecycle()
@@ -59,9 +66,10 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var tab by rememberSaveable { mutableStateOf(Tab.SEND) }
     var extract by rememberSaveable { mutableStateOf(false) }
-    var receive by rememberSaveable { mutableStateOf(false) }
-    var missing by rememberSaveable { mutableStateOf(false) }
-    var blocked by rememberSaveable { mutableStateOf(false) }
+    var missing by remember(options.route) { mutableStateOf(emptyList<String>()) }
+    var blocked by remember(options.route) { mutableStateOf(false) }
+    val searching = page == Page.HOME && tab == Tab.SEND && frame == null && selection.sources.isNotEmpty()
+    val idle = frame?.phase?.ended != false
     val reduced = options.reduced || !ValueAnimator.areAnimatorsEnabled()
     val dark = when (options.theme) {
         Appearance.SYSTEM -> isSystemInDarkTheme()
@@ -74,63 +82,55 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             isAppearanceLightNavigationBars = !dark
         }
     }
+    val asked = remember(activity) { activity.getPreferences(0) }
     fun denied() = permissions(options.route).filter { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) {
-        val denied = denied()
-        missing = denied.isNotEmpty()
-        blocked = denied.any { !activity.shouldShowRequestPermissionRationale(it) }
-        if (!missing) app.hub.start(receive)
+        missing = denied()
+        blocked = missing.any { !activity.shouldShowRequestPermissionRationale(it) }
+        if (missing.isEmpty()) app.hub.listen(searching)
     }
-    fun askForNotifications(): Boolean {
-        if (Build.VERSION.SDK_INT < 33 || activity.checkSelfPermission(POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ||
-            activity.getPreferences(0).getBoolean("askedNotification", false)) return false
-        activity.getPreferences(0).edit { putBoolean("askedNotification", true) }
-        return true
-    }
-    val notify = rememberLauncherForActivityResult(RequestPermission()) {
-        app.begin(if (extract) Action.EXTRACT else Action.ENCODE)
-    }
-    fun convert() {
-        if (Build.VERSION.SDK_INT >= 33 && askForNotifications()) notify.launch(POST_NOTIFICATIONS)
-        else app.begin(if (extract) Action.EXTRACT else Action.ENCODE)
-    }
-    fun discover(receiving: Boolean) {
-        receive = receiving
-        val requested = denied().toMutableList()
-        if (Build.VERSION.SDK_INT >= 33 && askForNotifications()) requested.add(POST_NOTIFICATIONS)
-        if (requested.isNotEmpty()) permission.launch(requested.toTypedArray())
-        else {
-            missing = false
-            app.hub.start(receiving)
+    fun ensureReceiver(manual: Boolean = false) {
+        if (!app.visible || app.active) return
+        missing = denied()
+        if (missing.isEmpty()) {
+            blocked = false
+            app.hub.listen(searching, refresh = manual)
+            return
+        }
+        app.hub.stop()
+        val fresh = missing.any { !asked.getBoolean("asked.$it", false) }
+        blocked = !fresh && missing.any { !activity.shouldShowRequestPermissionRationale(it) }
+        if (manual || fresh) {
+            asked.edit { missing.forEach { putBoolean("asked.$it", true) } }
+            val request = missing.toMutableSet()
+            if (ACCESS_FINE_LOCATION in request) request.add(ACCESS_COARSE_LOCATION)
+            permission.launch(request.toTypedArray())
         }
     }
-    LifecycleResumeEffect(options.route) {
-        if (missing && denied().isEmpty()) {
-            missing = false
-            if (tab == Tab.SEND && page == Page.HOME && !app.active) app.hub.start(receive)
-        } else if (denied().isNotEmpty() && discovery.route != null && !app.active) {
-            app.hub.stop()
-            missing = true
+    val notify = rememberLauncherForActivityResult(RequestPermission()) {}
+    LifecycleResumeEffect(options.route, options.alias, searching to idle) {
+        if (idle) ensureReceiver()
+        else if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !asked.getBoolean("askedNotification", false)) {
+            asked.edit { putBoolean("askedNotification", true) }
+            notify.launch(POST_NOTIFICATIONS)
         }
-        onPauseOrDispose { Tap.receiver = null }
+        // MainActivity closes idle receivers on stop. Permission dialogs only pause the activity.
+        onPauseOrDispose {}
     }
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) {
-            app.select(uris)
-            if (tab == Tab.SEND) discover(false)
-        }
+        if (uris.isNotEmpty()) app.select(uris)
     }
     val pngPicker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) app.select(listOf(uri))
     }
     val tap = remember { NfcAdapter.getDefaultAdapter(activity) }
-    val tapActive = page == Page.HOME && tab == Tab.SEND && frame == null && incoming == null &&
-        discovery.local != null && tap?.isEnabled == true
-    val canRead = tapActive && !discovery.receiving && selection.sources.isNotEmpty()
+    val tapActive = idle && incoming == null && discovery.local != null && tap?.isEnabled == true
+    val canRead = tapActive && searching
     var tapError by remember { mutableStateOf(false) }
     var tapped by remember(canRead) { mutableStateOf<Peer?>(null) }
     LifecycleResumeEffect(canRead, discovery.local, tapActive) {
-        if (tapActive && discovery.receiving) Tap.receiver = discovery.local
+        if (tapActive && !canRead) Tap.receiver = discovery.local
         if (canRead) {
             runCatching {
                 tap?.enableReaderMode(activity, { tag ->
@@ -164,24 +164,16 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 if (from.ordinal < to.ordinal) PyriteNavigationDirection.Forward else PyriteNavigationDirection.Backward
             }, backTarget = parent, isRoot = parent == null, onBack = back, recordingEnabled = !reduced) { screen ->
                 when (screen) {
-                    Page.HOME -> Home(app, options, tab, selection, discovery, extract, missing, blocked,
-                        canRead && !tapError, openSettings = {
-                            app.hub.stop()
-                            page = Page.SETTINGS
-                        }, onTab = {
-                            if (tab != it) {
-                                app.hub.stop()
-                                missing = false
-                                tab = it
-                            }
-                        }, onExtract = { extract = it; app.clearSelection() },
+                    Page.HOME -> Home(app, options, tab, selection, discovery, extract, accessMessage(missing), blocked,
+                        canRead && !tapError, reduced, openSettings = { page = Page.SETTINGS },
+                        onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
                         pick = {
                             if (tab == Tab.CONVERT && extract) pngPicker.launch(arrayOf("*/*"))
                             else picker.launch(arrayOf("*/*"))
-                        }, convertFiles = ::convert, search = { discover(it) },
+                        }, convertFiles = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
+                        search = { ensureReceiver(manual = true) },
                         changeRoute = {
                             app.hub.stop()
-                            missing = false
                             app.prefs.update(options.copy(route = it))
                         }, openPermissions = {
                             activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -196,7 +188,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         incoming?.let { offer ->
             Approval(offer.peer.alias, offer.digits, offer.names, offer.size,
                 if (offer.peer.route == Route.LAN) offer.peer.address else null,
-                { app.begin(Action.RECEIVE) }, app.hub::dismiss)
+                { app.accept(offer) }, { app.hub.dismiss(offer) })
         }
         auth?.let { confirmation ->
             Approval(confirmation.device, confirmation.digits, emptyList(), null, null,

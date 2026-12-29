@@ -27,9 +27,9 @@ class YajuDrop : Application() {
     val confirm = MutableStateFlow<Confirmation?>(null)
     val pin = MutableStateFlow<PinPrompt?>(null)
     val files = MutableStateFlow(Selection())
-    val hub by lazy { NetworkHub(this, scope, prefs, { active }, { frame.value == null }) }
+    val hub by lazy { NetworkHub(this, scope, prefs, { active }, { visible }) }
     val active get() = frame.value?.phase?.ended == false
-    var visible = false
+    @Volatile var visible = false
     private val journal by lazy { getSharedPreferences("session", MODE_PRIVATE) }
     private var selectionJob: Job? = null
     private lateinit var recovery: Job
@@ -44,7 +44,7 @@ class YajuDrop : Application() {
         val previous = Action.entries.firstOrNull { it.name == journal.getString("active", null) }
         if (previous != null) {
             frame.value = Frame(previous, Phase.FAILED, "", error = when (previous) {
-                Action.RECEIVE -> "受信が中断されました。受信を待って、相手にもう一度送ってもらってください"
+                Action.RECEIVE -> "受信が中断されました。相手にもう一度送ってもらってください"
                 Action.SEND -> "送信が中断されました。相手に届いているか確認してください"
                 else -> "変換が中断されました。もう一度ファイルを選んでください"
             })
@@ -79,19 +79,26 @@ class YajuDrop : Application() {
         files.value = Selection()
     }
 
+    fun accept(offer: Incoming) {
+        if (!visible || active || running != null || pending != null) return
+        if (!hub.claim(offer)) return
+        dismiss()
+        begin(Request(Action.RECEIVE, prefs.options.value.preset, emptyList(), offer.peer, offer, null))
+    }
+
     fun begin(action: Action, peer: Peer? = null) {
         val items = files.value
-        val incoming = if (action == Action.RECEIVE) hub.incoming.getAndUpdate { null } ?: return else null
-        if (incoming == null && items.sources.isEmpty()) return
-        begin(Request(action, prefs.options.value.preset, if (incoming == null) items.sources else emptyList(),
-            peer ?: incoming?.peer, incoming, if (action == Action.SEND || action == Action.ENCODE) items.preview else null))
+        if (action == Action.RECEIVE || items.sources.isEmpty()) return
+        begin(Request(action, prefs.options.value.preset, items.sources,
+            peer, null, if (action == Action.SEND || action == Action.ENCODE) items.preview else null))
     }
 
     private fun begin(req: Request) {
         if (active || running != null || pending != null) return
+        if (req.incoming == null && hub.incoming.value != null) return
         if (req.action == Action.SEND && hub.connection == null) {
             frame.value = null
-            hub.start(false)
+            hub.listen(searching = true)
             return
         }
         val names = req.incoming?.names ?: req.sources.map { it.name }
@@ -100,8 +107,10 @@ class YajuDrop : Application() {
         } else names.firstOrNull().orEmpty()
         frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias,
             names.size.coerceAtLeast(1), req.preview)
+        hub.stopSearch()
+        hub.dismiss()
         last = if (req.incoming == null) req else null
-        selectionJob?.cancel()
+        if (req.action != Action.RECEIVE) selectionJob?.cancel()
         committed = false
         pending = req
         try {
@@ -151,8 +160,8 @@ class YajuDrop : Application() {
             scope.launch {
                 running = null
                 if (active) frame.update { it?.copy(phase = Phase.CANCELLED) }
-                if (!visible || (request.action == Action.SEND && frame.value?.phase == Phase.DONE)) hub.stop()
-                else hub.refreshIfNeeded()
+                if (!visible) hub.stop()
+                else hub.refreshIfNeeded(request.action)
                 finish()
             }
         }
@@ -172,7 +181,7 @@ class YajuDrop : Application() {
     fun retry() { last?.let { begin(it) } }
     fun dismiss() {
         if (active) return
-        if (frame.value?.phase == Phase.DONE) clearSelection()
+        if (frame.value?.let { it.phase == Phase.DONE && it.action != Action.RECEIVE } == true) clearSelection()
         frame.value = null
         last = null
     }

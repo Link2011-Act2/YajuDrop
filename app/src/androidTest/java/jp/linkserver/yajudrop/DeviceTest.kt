@@ -171,13 +171,17 @@ class DeviceTest {
             context.checkSelfPermission("android.permission.$it") == PackageManager.PERMISSION_GRANTED
         })
         runBlocking {
-            for (receive in listOf(false, true)) {
-                val transport = NearbyTransport(context, "YajuDrop-QA", {}, {}, { false }, {})
-                try {
-                    withTimeout(15000) { transport.start(receive) }
+            val transport = NearbyTransport(context, "YajuDrop-QA", {}, {}, { false })
+            try {
+                withTimeout(15000) { transport.start() }
+                repeat(2) {
+                    withTimeout(15000) { transport.discover() }
+                    assertTrue(transport.scanning)
                     delay(500)
-                } finally { transport.close() }
-            }
+                    transport.stopDiscovery()
+                    assertFalse(transport.scanning)
+                }
+            } finally { transport.close() }
         }
     }
 }

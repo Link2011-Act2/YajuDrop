@@ -14,6 +14,7 @@ class LanTransport(
     private val found: (Peer) -> Unit,
     private val offer: (Incoming) -> Boolean,
     private val problem: (String) -> Unit,
+    private val stopped: () -> Unit,
 ) : Transport {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var lock: WifiManager.MulticastLock? = null
@@ -30,9 +31,7 @@ class LanTransport(
             ?.map { it.address }?.firstOrNull { it.isLocal() && !it.isLoopbackAddress }
             ?: throw NoRouteToHostException()
         val id = androidIdentity()
-        fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer) {
-            problem("受信が停止しました。接続し直してください")
-        }
+        fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer) { stopped() }
         val host = try { startServer(PORT) } catch (_: BindException) { startServer(0) }
         server = host
         client = LocalClient(host.me, id)
@@ -114,9 +113,14 @@ class LanTransport(
         lock = null
     }
 
-    override fun close() {
+    override fun stopAdvertising() {
         scope.cancel()
         closeMulticast()
+        server?.stopAdvertising()
+    }
+
+    override fun close() {
+        stopAdvertising()
         server?.close()
         server = null
     }

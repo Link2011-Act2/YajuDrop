@@ -20,29 +20,44 @@ class NearbyTransport(
     private val found: (Peer) -> Unit,
     private val lost: (String) -> Unit,
     private val offer: (Incoming) -> Boolean,
-    private val problem: (String) -> Unit,
 ) : Transport {
     private val client = Nearby.getConnectionsClient(context)
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val active = AtomicReference<Link?>()
-    @Volatile private var listening = false
+    @Volatile var scanning = false
+        private set
 
     private val discovery = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
-            if (info.serviceId == SERVICE) found(Peer(Route.NEARBY, info.endpointName.displayName(), id))
+            if (scanning && info.serviceId == SERVICE) found(Peer(Route.NEARBY, info.endpointName.displayName(), id))
         }
         override fun onEndpointLost(id: String) = lost(id)
     }
 
-    suspend fun start(receiving: Boolean) {
-        listening = receiving
-        if (receiving) {
-            client.startAdvertising(alias, SERVICE, lifecycle, AdvertisingOptions.Builder()
-                .setStrategy(strategy).build()).await()
-        } else {
+    suspend fun start() {
+        client.startAdvertising(alias, SERVICE, lifecycle, AdvertisingOptions.Builder()
+            .setStrategy(strategy).build()).await()
+    }
+
+    // Advertising remains active while a sender is browsing destinations.
+    suspend fun discover() {
+        if (scanning) return
+        scanning = true
+        try {
             client.startDiscovery(SERVICE, discovery, DiscoveryOptions.Builder()
                 .setStrategy(strategy).build()).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            scanning = false
+            throw e
         }
+    }
+
+    fun stopDiscovery() {
+        if (!scanning) return
+        scanning = false
+        client.stopDiscovery()
     }
 
     private val lifecycle = object : ConnectionLifecycleCallback() {
@@ -52,7 +67,7 @@ class NearbyTransport(
                 client.rejectConnection(id)
                 return
             }
-            if (info.isIncomingConnection && listening) {
+            if (info.isIncomingConnection) {
                 val link = Link(Peer(Route.NEARBY, info.endpointName.displayName(), id), digits)
                 if (!active.compareAndSet(null, link)) {
                     client.rejectConnection(id)
@@ -66,7 +81,7 @@ class NearbyTransport(
                 }
             } else {
                 val link = active.get()
-                if (link == null || link.peer.address != id || info.isIncomingConnection) {
+                if (link == null || link.peer.address != id) {
                     client.rejectConnection(id)
                 } else link.invitation.complete(digits)
             }
@@ -86,7 +101,7 @@ class NearbyTransport(
     override suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) {
         val link = Link(peer, null)
         if (!active.compareAndSet(null, link)) throw Busy()
-        client.stopDiscovery()
+        stopDiscovery()
         try {
             withTimeout(90000) {
                 client.requestConnection(alias, peer.address, lifecycle).await()
@@ -224,6 +239,7 @@ class NearbyTransport(
 
         override suspend fun receive(dir: File, events: TransferEvents): List<WireFile> {
             try {
+                stopDiscovery()
                 // Nearby's Downloads item and our private copy coexist until the handoff completes.
                 available = ((dir.usableSpace - 16L * 1024 * 1024) / 2).coerceIn(0L, MAX_CONTENT)
                 if (available == 0L) throw NoSpace()
@@ -276,19 +292,18 @@ class NearbyTransport(
                 if (uri != null) runCatching { context.contentResolver.delete(uri, null, null) }
             }
             client.disconnectFromEndpoint(id)
-            if (scope.isActive && !listening) scope.launch {
-                try { start(false) } catch (_: Exception) {
-                    if (isActive) problem("周辺の端末を検索できません")
-                }
-            }
         }
+    }
+
+    override fun stopAdvertising() {
+        client.stopAdvertising()
+        stopDiscovery()
     }
 
     override fun close() {
         scope.cancel()
         active.get()?.let { it.fail(TransferStopped()); it.release() }
-        client.stopAdvertising()
-        client.stopDiscovery()
+        stopAdvertising()
         client.stopAllEndpoints()
     }
 }

@@ -20,6 +20,7 @@ class LocalServer(
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val current = AtomicReference<Upload?>()
+    @Volatile private var advertising = true
     private val sockets = ConcurrentHashMap.newKeySet<SSLSocket>()
     private val server = (identity.context(PeerTrust()).serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
         reuseAddress = true
@@ -63,6 +64,10 @@ class LocalServer(
         }
     }
 
+    fun stopAdvertising() {
+        advertising = false
+    }
+
     private suspend fun serve(socket: SSLSocket) {
         socket.soTimeout = 10000
         socket.startHandshake()
@@ -73,6 +78,7 @@ class LocalServer(
         val out = socket.outputStream
         try {
             val req = HttpRequest(socket.inputStream, out)
+            requireHttp(advertising || req.path == "upload" || req.path == "cancel", 409)
             requireHttp(req.method == "POST" || (req.method == "GET" && req.path == "info"), 405)
             when (req.path) {
                 "info" -> out.reply(200, me.json())
