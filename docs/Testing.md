@@ -151,6 +151,28 @@ Quick ShareとLocalSendを往復し、各回の再発見、前回の候補の消
    CRCを変更せずに標準側から送る。受信試験で `-e expect damaged` と変更後のPNG名を指定し、
    エラーになり、通常ファイル扱いでの再格納や部分的な保存が起きないことを確認する。
 
+### 標準側に届いた試験PNGを独立に照合する
+
+送信試験で生成したPNGは、[検査ツール](../tools/check_quick_share.py)でも確認できる。
+Python 3.10以降の標準ライブラリだけを使う。元のサイズをバイト単位で順に渡す。
+既定の表紙はMUR。別の表紙を選んだ場合は `--preset` にプリセットIDを指定する。
+
+```sh
+python tools/check_quick_share.py received.png 8388608 0 4194304
+```
+
+大容量の場合はバイナリをそのまま渡せるシェル（Bash、PowerShell 7.4以降など）で、
+受信した端末のファイルから直接読み込める。次の例は `-e sizes 4294967313,0,17` で
+ZIP64を含む3件を送った場合。端末とパスは実際の受信先に合わせる。
+
+```sh
+adb -s <受信側> exec-out cat "/sdcard/Download/Quick Share/YajuDrop-xxxxxxxx.png" | python tools/check_quick_share.py - 4294967313 0 17
+```
+
+PNGの全チャンクのCRC、OpenYJTPのヘッダーと連番、全体および各ファイルのSHA-256、
+各ファイルのCRCと試験用バイト列を検査する。ファイルを展開して保存する処理はない。
+標準側のPNGの内容と、送り返したときのAndroidでの復元結果はそれぞれ確認する。
+
 ### BLEの実機確認
 
 他の送受信端末がない場所で、両端末の機能を有効にし、観測側から先に実行する。
