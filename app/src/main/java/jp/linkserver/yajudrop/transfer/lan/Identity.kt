@@ -21,6 +21,10 @@ class Identity(private val key: PrivateKey, private val cert: X509Certificate) {
             if (key.algorithm in types) "local" else null
         override fun chooseServerAlias(type: String, issuers: Array<out Principal>?, socket: Socket?) =
             if (type == key.algorithm) "local" else null
+        override fun chooseEngineServerAlias(type: String, issuers: Array<out Principal>?, engine: SSLEngine?) =
+            chooseServerAlias(type, issuers, null)
+        override fun chooseEngineClientAlias(types: Array<out String>, issuers: Array<out Principal>?, engine: SSLEngine?) =
+            chooseClientAlias(types, issuers, null)
         override fun getCertificateChain(alias: String) = arrayOf(cert)
         override fun getPrivateKey(alias: String) = key
     }

@@ -1,0 +1,134 @@
+package jp.linkserver.yajudrop.data
+
+import android.content.ContentProviderOperation
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.MediaStore.MediaColumns.*
+import android.provider.OpenableColumns
+import jp.linkserver.yajudrop.container.*
+import jp.linkserver.yajudrop.transfer.NoSpace
+import java.io.*
+
+const val BINARY = "application/octet-stream"
+data class Source(val uri: Uri, val name: String, val mime: String, val size: Long?)
+data class Output(val file: File, val name: String, val mime: String, val encoded: Boolean)
+data class Saved(val uri: Uri, val name: String, val mime: String)
+
+class Storage(private val context: Context) {
+    private val resolver = context.contentResolver
+    private val pending = context.getSharedPreferences("pending", Context.MODE_PRIVATE)
+    val work = File(context.noBackupFilesDir, "transfers")
+    private val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+
+    fun recover() {
+        work.deleteRecursively()
+        work.mkdirs()
+        val outstanding = pending.getStringSet("uris", emptySet()).orEmpty()
+        for (value in outstanding) runCatching {
+            val uri = Uri.parse(value)
+            resolver.query(uri, arrayOf(IS_PENDING), null, null, null)?.use {
+                if (it.moveToFirst() && it.getInt(0) == 1) resolver.delete(uri, null, null)
+            }
+        }
+        pending.edit().clear().commit()
+    }
+
+    fun source(uri: Uri): Source {
+        require(uri.scheme == "content")
+        val mime = resolver.getType(uri) ?: BINARY
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+            ?.use {
+                if (!it.moveToFirst()) throw FileNotFoundException()
+                val name = it.getString(0)?.takeIf(String::isNotBlank) ?: "file"
+                val size = if (it.isNull(1)) null else it.getLong(1).takeIf { n -> n >= 0 }
+                return Source(uri, name, mime, size)
+            }
+        throw FileNotFoundException()
+    }
+
+    fun checkSpace(bytes: Long) {
+        if (work.usableSpace < bytes + 16L * 1024 * 1024) throw NoSpace()
+    }
+
+    fun stage(sources: List<Source>, dir: File, progress: Progress): List<Part> {
+        require(sources.size in 1..MAX_FILES)
+        val total = sources.sumOf { it.size?.coerceAtMost(MAX_CONTENT) ?: 0 }
+        require(total <= MAX_CONTENT)
+        checkSpace(total)
+        var done = 0L
+        return sources.mapIndexed { i, src ->
+            val part = (resolver.openInputStream(src.uri) ?: throw FileNotFoundException()).use { input ->
+                input.stage(File(dir, "source-$i"), src.name, src.mime, MAX_CONTENT - done) {
+                    progress(done + it, if (sources.any { s -> s.size == null }) 0L else total)
+                }
+            }
+            if (src.size != null && part.entry.size != src.size) throw IOException("Provider length changed")
+            done += part.entry.size
+            part
+        }
+    }
+
+    private fun existing(path: String): MutableSet<String> {
+        val names = mutableSetOf<String>()
+        resolver.query(downloads, arrayOf(DISPLAY_NAME), "$RELATIVE_PATH=?", arrayOf(path), null)?.use {
+            while (it.moveToNext()) names.add(it.getString(0).lowercase())
+        }
+        return names
+    }
+
+    /** No externally visible output until all files have been written and synced. */
+    fun save(outputs: List<Output>, progress: Progress, committing: () -> Unit): List<Saved> {
+        val total = outputs.sumOf { it.file.length() }
+        checkSpace(total)
+        val rows = mutableListOf<Saved>()
+        val names = mutableMapOf<String, MutableSet<String>>()
+        var done = 0L
+        try {
+            for (item in outputs) {
+                val path = Environment.DIRECTORY_DOWNLOADS + "/YajuDrop/" +
+                    if (item.encoded) "Encoded/" else "Received/"
+                val name = safeName(item.name, names.getOrPut(path) { existing(path) })
+                val mime = item.mime.takeIf { it.matches(Regex("[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+")) } ?: BINARY
+                val values = ContentValues().apply {
+                    put(DISPLAY_NAME, name)
+                    put(MIME_TYPE, mime)
+                    put(RELATIVE_PATH, path)
+                    put(IS_PENDING, 1)
+                }
+                val uri = resolver.insert(downloads, values) ?: throw IOException("Insert failed")
+                rows += Saved(uri, name, mime)
+                if (!pending.edit().putStringSet("uris", rows.map { it.uri.toString() }.toSet()).commit())
+                    throw IOException("Journal failed")
+                val length = item.file.length()
+                val descriptor = resolver.openFileDescriptor(uri, "w") ?: throw IOException("Open failed")
+                android.os.ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { out ->
+                    item.file.inputStream().use { source ->
+                        val n = source.pump(length) { b, size, _ ->
+                            out.write(b, 0, size)
+                            done += size
+                            progress(done, total)
+                        }
+                        if (n != length) throw EOFException()
+                    }
+                    out.fd.sync()
+                }
+                resolver.query(uri, arrayOf(DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) rows[rows.lastIndex] = Saved(uri, it.getString(0), mime)
+                }
+            }
+            val operations = ArrayList(rows.map {
+                ContentProviderOperation.newUpdate(it.uri).withValue(IS_PENDING, 0).withExpectedCount(1).build()
+            })
+            committing()
+            resolver.applyBatch(MediaStore.AUTHORITY, operations)
+            pending.edit().clear().commit()
+            return rows
+        } catch (e: Exception) {
+            rows.forEach { runCatching { resolver.delete(it.uri, null, null) } }
+            throw e
+        }
+    }
+}

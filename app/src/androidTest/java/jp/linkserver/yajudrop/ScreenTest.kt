@@ -1,0 +1,70 @@
+package jp.linkserver.yajudrop
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import jp.linkserver.yajudrop.data.*
+import jp.linkserver.yajudrop.session.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class ScreenTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    private val app get() = rule.activity.application as YajuDrop
+
+    @Test fun tabsSettingsAndBack() {
+        rule.onNodeWithText("ファイルを選ぶ").assertIsDisplayed()
+        rule.onNodeWithText("変換").performClick()
+        rule.onNodeWithText("元に戻す").performClick()
+        rule.onNodeWithText("PNGを選ぶ").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("履歴").performClick()
+        rule.onNodeWithContentDescription("設定").performClick()
+        rule.onNodeWithText("YajuDropについて").performScrollTo().performClick()
+        rule.onNode(hasText("Project Pyrite") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("戻る").performClick()
+        rule.onNodeWithText("端末名").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun convertRotateAndRestore() {
+        val application = app
+        val storage = Storage(application)
+        val options = application.prefs.options.value
+        val file = File(application.cacheDir, "ui-${UUID.randomUUID()}.txt").apply { writeText("round-trip") }
+        val cleanup = mutableListOf<Saved>()
+        try {
+            application.prefs.update(options.copy(history = false, reduced = false))
+            val src = storage.save(listOf(Output(file, file.name, "text/plain", false)), { _, _ -> }, {}).single()
+            cleanup.add(src)
+            rule.onNodeWithText("変換").performClick()
+            rule.runOnUiThread { application.select(listOf(src.uri)) }
+            rule.waitUntil(8000) { application.files.value.preview != null }
+            rule.onNodeWithText("PNGに変換して保存").performScrollTo().performClick()
+            rule.waitUntil(10000) { application.frame.value?.phase == Phase.ENCODE || application.frame.value?.phase?.ended == true }
+            rule.activityRule.scenario.recreate()
+            rule.waitUntil(15000) { application.frame.value?.phase?.ended == true }
+            assertEquals(application.frame.value?.error, Phase.DONE, application.frame.value?.phase)
+            val png = application.frame.value!!.saved.single()
+            cleanup.add(png)
+            rule.onNodeWithText("閉じる").performScrollTo().performClick()
+            rule.onNodeWithText("元に戻す").performClick()
+            rule.runOnUiThread { application.select(listOf(png.uri)) }
+            rule.waitUntil(8000) { application.files.value.preview != null }
+            rule.onNodeWithText("復元して保存").performScrollTo().performClick()
+            rule.waitUntil(15000) { application.frame.value?.phase?.ended == true }
+            assertEquals(application.frame.value?.error, Phase.DONE, application.frame.value?.phase)
+            val restored = application.frame.value!!.saved.single()
+            cleanup.add(restored)
+            assertEquals("round-trip", application.contentResolver.openInputStream(restored.uri)!!.reader().readText())
+            rule.onNodeWithText("閉じる").performScrollTo().performClick()
+        } finally {
+            cleanup.forEach { application.contentResolver.delete(it.uri, null, null) }
+            file.delete()
+            application.prefs.update(options)
+            rule.runOnUiThread { application.dismiss(); application.clearSelection() }
+        }
+    }
+}

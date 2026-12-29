@@ -1,0 +1,97 @@
+package jp.linkserver.yajudrop.session
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import jp.linkserver.yajudrop.data.*
+import jp.linkserver.yajudrop.transfer.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+
+const val MORPH_MS = 1200L
+enum class Action(val label: String) {
+    SEND("送信"), RECEIVE("受信"), ENCODE("PNGに変換"), EXTRACT("ファイルを復元")
+}
+
+enum class Phase(val label: String) {
+    PREPARE("準備中"), ENCODE("PNGに変換中"), READY("変換しました"), CONNECT("接続中"),
+    TRANSFER("転送中"), VERIFY("ファイルを確認中"), DECODE("復元中"), SAVE("保存中"),
+    COMMIT("保存中"), DONE("完了"), FAILED("失敗"), CANCELLED("キャンセルしました");
+    val ended get() = this == DONE || this == FAILED || this == CANCELLED
+}
+
+data class Request(
+    val action: Action,
+    val preset: Preset,
+    val sources: List<Source> = emptyList(),
+    val peer: Peer? = null,
+    val incoming: Incoming? = null,
+    val preview: Bitmap? = null,
+)
+
+data class Frame(
+    val action: Action,
+    val phase: Phase,
+    val title: String,
+    val peer: String? = null,
+    val count: Int = 1,
+    val original: Bitmap? = null,
+    val cover: Bitmap? = null,
+    val bytes: Long = 0,
+    val total: Long = 0,
+    val speed: Long = 0,
+    val finished: Boolean = false,
+    val started: Long = SystemClock.elapsedRealtime(),
+    val saved: List<Saved> = emptyList(),
+    val error: String? = null,
+) {
+    val fraction get() = when {
+        finished -> 1f
+        total <= 0 -> 0f
+        else -> (bytes.toDouble() / total).toFloat().coerceIn(0f, .99f)
+    }
+    val receiving get() = action == Action.RECEIVE
+    val status get() = when {
+        phase == Phase.TRANSFER -> if (receiving) "受信中" else "送信中"
+        phase == Phase.CONNECT && !receiving -> "相手の承認を待っています"
+        phase == Phase.DONE -> when (action) {
+            Action.SEND -> "送信しました"
+            Action.RECEIVE -> "受信しました"
+            Action.ENCODE -> "PNGを保存しました"
+            Action.EXTRACT -> "復元しました"
+        }
+        else -> phase.label
+    }
+}
+
+internal class Meter(private val state: MutableStateFlow<Frame?>) {
+    private var last = 0L
+    private var previous = 0L
+    private var previousTime = 0L
+    private var speed = 0L
+
+    @Synchronized fun phase(phase: Phase, change: (Frame) -> Frame = { it }) {
+        val now = SystemClock.elapsedRealtime()
+        state.update { it?.let(change)?.copy(phase = phase, started = now, finished = false,
+            bytes = 0, total = 0, speed = 0) }
+        previous = 0
+        previousTime = now
+        speed = 0
+        last = 0
+    }
+
+    @Synchronized fun progress(done: Long, total: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - last < 65 && done != total) return
+        val current = state.value ?: return
+        if (current.finished || current.phase.ended || done < current.bytes) return
+        if (now - previousTime >= 350) {
+            speed = (done - previous) * 1000 / (now - previousTime)
+            previous = done
+            previousTime = now
+        }
+        last = now
+        state.update { it?.copy(bytes = done, total = total, speed = speed) }
+    }
+
+    fun finish() = state.update { it?.copy(finished = true, bytes = it.total) }
+}

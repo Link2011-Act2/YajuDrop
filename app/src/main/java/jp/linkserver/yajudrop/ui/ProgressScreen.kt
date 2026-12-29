@@ -1,0 +1,134 @@
+package jp.linkserver.yajudrop.ui
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import jp.linkserver.pyrite.screen.*
+import jp.linkserver.yajudrop.YajuDrop
+import jp.linkserver.yajudrop.data.Saved
+import jp.linkserver.yajudrop.session.*
+import java.util.Locale
+import kotlin.math.*
+
+fun amount(value: Long): String {
+    val units = arrayOf("B", "KB", "MB", "GB", "TB")
+    var n = value.toDouble()
+    var unit = 0
+    while (n >= 1000 && unit < units.lastIndex) { n /= 1000; unit++ }
+    return (if (unit == 0) n.toLong().toString() else String.format(Locale.JAPAN, "%.1f", n)) + " " + units[unit]
+}
+
+fun Context.share(files: List<Saved>) {
+    if (files.isEmpty()) return
+    try {
+        val first = files.first()
+        files.forEach { contentResolver.openFileDescriptor(it.uri, "r")?.close() }
+        val intent = Intent(if (files.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
+        intent.type = if (files.size == 1 && first.mime != "image/png") first.mime else "application/octet-stream"
+        intent.clipData = ClipData.newUri(contentResolver, first.name, first.uri).apply {
+            files.drop(1).forEach { addItem(ClipData.Item(it.uri)) }
+        }
+        if (files.size == 1) intent.putExtra(Intent.EXTRA_STREAM, first.uri)
+        else intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files.map { it.uri }))
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(intent, "ファイルを共有"))
+    } catch (_: Exception) {
+        Toast.makeText(this, "ファイルを共有できません", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
+    val done = frame.phase.ended
+    BackHandler(enabled = done) { app.dismiss() }
+    PyriteScreenScaffold(frame.action.label, navigationIcon = {
+        if (done) PyriteBackButton(app::dismiss, "戻る")
+    }) { padding ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp),
+            contentAlignment = Alignment.Center) {
+            val stage: @Composable () -> Unit = {
+                MotionStage(frame, reduced, Modifier.fillMaxWidth().aspectRatio(1.45f))
+            }
+            if (maxWidth >= 620.dp && maxWidth > maxHeight) {
+                Row(Modifier.widthIn(max = 1000.dp), horizontalArrangement = Arrangement.spacedBy(26.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { stage() }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                        Status(app, frame, reduced)
+                    }
+                }
+            } else {
+                Column(Modifier.widthIn(max = 470.dp).verticalScroll(rememberScrollState()).padding(vertical = 14.dp)) {
+                    stage()
+                    Spacer(Modifier.height(28.dp))
+                    Status(app, frame, reduced)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val text = MaterialTheme.typography
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(frame.status, style = text.headlineSmall, fontWeight = FontWeight.Bold,
+            color = if (frame.error != null) colors.error else colors.onSurface,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Text(frame.title + if (frame.count > 1) " ほか${frame.count - 1}個" else "",
+            maxLines = 2, overflow = TextOverflow.Ellipsis, style = text.bodyLarge)
+        if (!frame.phase.ended) {
+            if (frame.total > 0 || frame.finished) {
+                Text("${(frame.fraction * 100).toInt()}%", fontSize = 62.sp, lineHeight = 70.sp,
+                    fontWeight = FontWeight.Black, color = colors.primary)
+                LinearWavyProgressIndicator(progress = { frame.fraction }, modifier = Modifier.fillMaxWidth(),
+                    waveSpeed = if (reduced) 0.dp else 28.dp)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("${amount(frame.bytes)} / ${amount(frame.total)}", style = text.bodyMedium)
+                    if (frame.speed > 0) Text("${amount(frame.speed)}/秒", style = text.bodyMedium)
+                }
+                if (frame.speed > 0 && frame.total - frame.bytes > frame.speed * 5) {
+                    val secs = (frame.total - frame.bytes) / frame.speed
+                    Text(if (secs > 60) "残り約${(secs + 59) / 60}分" else "残り約${secs}秒", style = text.bodySmall)
+                }
+            } else if (!reduced) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            frame.peer?.let { Text(it, color = colors.onSurfaceVariant, style = text.bodyMedium) }
+            if (frame.phase != Phase.COMMIT) {
+                OutlinedButton(app::cancel, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("キャンセル") }
+            }
+        } else {
+            frame.error?.let {
+                Text(it, color = colors.error)
+                if (app.retryable) Button(app::retry, Modifier.fillMaxWidth()) {
+                    Text(if (frame.action == Action.SEND) "もう一度送信" else "もう一度変換")
+                }
+            }
+            if (frame.saved.isNotEmpty()) {
+                Text("Download/YajuDrop/" + if (frame.action == Action.ENCODE) "Encoded" else "Received",
+                    color = colors.onSurfaceVariant, style = text.bodyMedium)
+                FilledTonalButton({ context.share(frame.saved) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Text(if (frame.action == Action.ENCODE) "PNGファイルを共有" else "ファイルを共有")
+                }
+            }
+            Button(app::dismiss, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Text("閉じる")
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}

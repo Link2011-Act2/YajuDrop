@@ -1,0 +1,130 @@
+package jp.linkserver.yajudrop.ui
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.*
+import jp.linkserver.yajudrop.session.*
+import kotlin.math.*
+
+/** Fit the foreground and stretch a heavily downsampled copy behind it. Neither modifies the PNG. */
+internal class Plate(bitmap: Bitmap) {
+    val image = bitmap.asImageBitmap()
+    val blur = Bitmap.createScaledBitmap(bitmap, 10, 10, true).asImageBitmap()
+}
+
+private fun DrawScope.plate(p: Plate) {
+    val w = size.width
+    val h = size.height
+    val scale = min(w / p.image.width, h / p.image.height)
+    val dest = IntSize((p.image.width * scale).roundToInt(), (p.image.height * scale).roundToInt())
+    drawImage(p.blur, dstSize = IntSize(w.roundToInt(), h.roundToInt()), filterQuality = FilterQuality.High)
+    drawRect(Color.Black.copy(alpha = .32f))
+    drawImage(p.image, dstOffset = IntOffset(((w - dest.width) / 2).roundToInt(),
+        ((h - dest.height) / 2).roundToInt()), dstSize = dest, filterQuality = FilterQuality.Medium)
+}
+
+@Composable
+fun Photo(bitmap: Bitmap, description: String?, modifier: Modifier = Modifier) {
+    val plate = remember(bitmap) { Plate(bitmap) }
+    Canvas(modifier.semantics { if (description != null) contentDescription = description }) { plate(plate) }
+}
+
+internal fun tileTime(x: Int, y: Int, width: Int, height: Int): Float {
+    val noise = ((x * 143 + y * 79 + x * y * 67) % 97) / 97f
+    return .77f * (.33f * x / width + .44f * (height - y - 1) / height + .23f * noise)
+}
+
+private fun DrawScope.mosaic(from: Plate, to: Plate, t: Float, reverse: Boolean) {
+    if (t <= 0f || t >= 1f) return plate(if (t <= 0f) from else to)
+    val columns = 13
+    val rows = (columns * size.height / size.width).roundToInt().coerceIn(5, 16)
+    val dx = size.width / columns
+    val dy = size.height / rows
+    val mask = Path()
+    val pulses = mutableListOf<Pair<Rect, Float>>()
+    for (row in 0 until rows) for (col in 0 until columns) {
+        val offset = tileTime(col, row, columns, rows)
+        val start = if (reverse) .77f - offset else offset
+        val step = ((t - start) / .23f).coerceIn(0f, 1f)
+        if (step == 0f) continue
+        val left = (col * dx).roundToInt().toFloat()
+        val top = (row * dy).roundToInt().toFloat()
+        val tile = Rect(left, top, ((col + 1) * dx).roundToInt().toFloat(),
+            ((row + 1) * dy).roundToInt().toFloat())
+        if (step >= .5f) mask.addRect(tile)
+        if (step < 1f) pulses += tile to step
+    }
+    plate(from)
+    clipPath(mask) { plate(to) }
+    pulses.forEach { (tile, step) ->
+        val wave = sin(step * PI.toFloat())
+        val inset = tile.width * .24f * wave
+        drawRoundRect(Color.White.copy(alpha = wave * .38f),
+            Offset(tile.left + inset, tile.top + inset), Size(tile.width - 2 * inset, tile.height - 2 * inset),
+            CornerRadius(inset, inset))
+    }
+}
+
+internal fun flight(action: Action, fraction: Float) =
+    if (action == Action.RECEIVE) fraction - 1f else -fraction
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
+    val original = remember(frame.original) { frame.original?.let(::Plate) }
+    val cover = remember(frame.cover) { frame.cover?.let(::Plate) }
+    val transferring = frame.phase == Phase.TRANSFER
+    val morph = frame.phase == Phase.ENCODE || frame.phase == Phase.DECODE
+    val timed = remember(frame.phase, frame.started) {
+        Animatable(if (reduced || !morph) 1f else
+            ((SystemClock.elapsedRealtime() - frame.started).toFloat() / MORPH_MS).coerceIn(0f, 1f))
+    }
+    LaunchedEffect(timed) {
+        if (timed.value < 1) timed.animateTo(1f, tween(((1f - timed.value) * MORPH_MS).toInt(), easing = LinearEasing))
+    }
+    val progress = key(frame.phase, frame.started) {
+        animateFloatAsState(frame.fraction, if (reduced) snap() else tween(190, easing = LinearOutSlowInEasing),
+            label = "転送位置")
+    }
+    val stageShape = RoundedCornerShape(32.dp)
+    val colors = MaterialTheme.colorScheme
+    val before = when (frame.phase) {
+        Phase.PREPARE -> original
+        Phase.SAVE, Phase.COMMIT, Phase.DONE -> if (frame.action == Action.ENCODE) cover else original
+        Phase.FAILED, Phase.CANCELLED -> original ?: cover
+        Phase.ENCODE -> original
+        else -> cover
+    }
+    val after = if (frame.phase == Phase.DECODE) original else cover
+    Box(modifier.clip(stageShape).background(colors.surfaceContainerHigh)
+        .border(2.dp, colors.outlineVariant, stageShape)
+        .semantics { contentDescription = frame.status }, contentAlignment = Alignment.Center) {
+        if (before == null) {
+            if (reduced) Text(frame.action.label)
+            else LoadingIndicator(Modifier.size(72.dp))
+        } else {
+            Canvas(Modifier.fillMaxSize()) {
+                val p = progress.value
+                val offset = if (transferring && !reduced) flight(frame.action, p) * size.height else 0f
+                translate(top = offset) {
+                    if (morph && after != null) {
+                        val t = if (reduced) { if (frame.finished) 1f else 0f } else min(p, timed.value)
+                        mosaic(before, after, t, frame.phase == Phase.DECODE)
+                    } else plate(before)
+                }
+            }
+        }
+    }
+}

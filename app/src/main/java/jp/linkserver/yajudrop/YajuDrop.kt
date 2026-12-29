@@ -1,0 +1,174 @@
+package jp.linkserver.yajudrop
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import jp.linkserver.yajudrop.container.*
+import jp.linkserver.yajudrop.data.*
+import jp.linkserver.yajudrop.session.*
+import jp.linkserver.yajudrop.transfer.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.io.*
+import java.net.SocketTimeoutException
+import javax.net.ssl.SSLException
+
+data class Selection(val sources: List<Source> = emptyList(), val preview: android.graphics.Bitmap? = null,
+    val loading: Boolean = false, val message: String? = null)
+data class Confirmation(val device: String, val digits: String, val result: CompletableDeferred<Boolean>)
+
+class YajuDrop : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val prefs by lazy { Preferences(this) }
+    private val storage by lazy { Storage(this) }
+    val frame = MutableStateFlow<Frame?>(null)
+    val confirm = MutableStateFlow<Confirmation?>(null)
+    val files = MutableStateFlow(Selection())
+    val hub by lazy { NetworkHub(this, scope, prefs, { active }, { frame.value == null }) }
+    val active get() = frame.value?.phase?.ended == false
+    private val journal by lazy { getSharedPreferences("session", MODE_PRIVATE) }
+    private var selectionJob: Job? = null
+    private lateinit var recovery: Job
+    private var pending: Request? = null
+    private var running: Job? = null
+    private var last: Request? = null
+    @Volatile private var committed = false
+    val retryable get() = last?.action != Action.RECEIVE && last != null
+
+    override fun onCreate() {
+        super.onCreate()
+        val previous = journal.getString("active", null)
+        if (previous != null) {
+            frame.value = Frame(Action.valueOf(previous), Phase.FAILED, "YajuDrop",
+                error = "処理が中断されました。もう一度ファイルを選んでください")
+        }
+        recovery = scope.launch(Dispatchers.IO) {
+            storage.recover()
+            journal.edit().clear().commit()
+        }
+    }
+
+    fun select(uris: List<Uri>) {
+        selectionJob?.cancel()
+        files.value = Selection(loading = true)
+        selectionJob = scope.launch {
+            if (uris.size > MAX_FILES) {
+                files.value = Selection(message = "選べるファイルは最大${MAX_FILES}個です")
+                return@launch
+            }
+            try {
+                val sources = withContext(Dispatchers.IO) { uris.map(storage::source) }
+                files.value = Selection(sources)
+                val preview = withContext(Dispatchers.IO) { Previews(this@YajuDrop).source(sources.first()) }
+                files.update { it.copy(preview = preview) }
+            } catch (e: Exception) {
+                if (isActive) files.value = Selection(message = "ファイルを読み込めません")
+            }
+        }
+    }
+
+    fun clearSelection() {
+        selectionJob?.cancel()
+        files.value = Selection()
+    }
+
+    fun begin(action: Action, peer: Peer? = null) {
+        val items = files.value
+        val incoming = if (action == Action.RECEIVE) hub.incoming.getAndUpdate { null } ?: return else null
+        if (incoming == null && items.sources.isEmpty()) return
+        begin(Request(action, prefs.options.value.preset, if (incoming == null) items.sources else emptyList(),
+            peer ?: incoming?.peer, incoming, if (action == Action.SEND || action == Action.ENCODE) items.preview else null))
+    }
+
+    private fun begin(req: Request) {
+        if (active || running != null || pending != null) return
+        val names = req.incoming?.names ?: req.sources.map { it.name }
+        val first = names.firstOrNull() ?: "ファイル"
+        frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias,
+            names.size.coerceAtLeast(1), req.preview)
+        last = if (req.incoming == null) req else null
+        committed = false
+        pending = req
+        try {
+            startForegroundService(Intent(this, TransferService::class.java))
+        } catch (_: Exception) { serviceFailure() }
+    }
+
+    fun serviceFailure() {
+        pending?.incoming?.reject()
+        pending = null
+        frame.update { it?.copy(phase = Phase.FAILED, error = "処理を開始できません。アプリを開いてもう一度お試しください") }
+    }
+
+    fun runPending(finish: () -> Unit) {
+        val request = pending ?: return
+        pending = null
+        val task = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            try {
+                recovery.join()
+                journal.edit().putString("active", request.action.name).commit()
+                Pipeline(this@YajuDrop, storage, prefs, frame, request, hub.connection, { alias, digits ->
+                    val prompt = Confirmation(alias, digits, CompletableDeferred())
+                    confirm.value = prompt
+                    try { prompt.result.await() } finally { confirm.value = null }
+                }, {
+                    synchronized(this@YajuDrop) {
+                        coroutineContext.ensureActive()
+                        committed = true
+                    }
+                }).execute()
+            } catch (e: Exception) {
+                request.incoming?.reject()
+                val cancelled = e is CancellationException && e !is TimeoutCancellationException
+                frame.update { it?.copy(phase = if (cancelled) Phase.CANCELLED else Phase.FAILED,
+                    error = if (cancelled) null else errorText(e, it.phase)) }
+            } finally {
+                journal.edit().clear().commit()
+            }
+        }
+        running = task
+        task.invokeOnCompletion {
+            scope.launch {
+                running = null
+                if (active) frame.update { it?.copy(phase = Phase.CANCELLED) }
+                finish()
+            }
+        }
+        task.start()
+    }
+
+    @Synchronized fun cancel() {
+        if (committed) return
+        pending?.let {
+            it.incoming?.reject()
+            pending = null
+            frame.update { f -> f?.copy(phase = Phase.CANCELLED) }
+        }
+        running?.cancel()
+    }
+
+    fun retry() { last?.let { begin(it) } }
+    fun dismiss() {
+        if (active) return
+        if (frame.value?.phase == Phase.DONE) clearSelection()
+        frame.value = null
+        last = null
+    }
+
+    private fun errorText(e: Exception, phase: Phase): String = when {
+        e is NoSpace || e.message?.contains("ENOSPC") == true -> "空き容量が足りません"
+        e is InvalidContainer -> "このPNGからファイルを復元できません"
+        e is Rejected -> "相手が受信を拒否しました"
+        e is Busy -> "相手がほかのファイルを転送中です"
+        e is TransferStopped -> "接続が切れました"
+        e is PinRequired -> "相手のLocalSendでPINの設定を確認してください"
+        e is SSLException || e is PeerChanged -> "相手を確認できません。端末を選び直してください"
+        e is TimeoutCancellationException || e is SocketTimeoutException -> "接続がタイムアウトしました"
+        e is SecurityException -> "アクセスが許可されていません"
+        e is FileNotFoundException -> "ファイルが見つかりません"
+        phase == Phase.SAVE || phase == Phase.COMMIT -> "保存できません。空き容量を確認してください"
+        phase == Phase.CONNECT || phase == Phase.TRANSFER -> "転送できません。接続を確認してください"
+        phase == Phase.VERIFY || phase == Phase.DECODE -> "復元できません。ファイルを確認してください"
+        else -> "ファイルを処理できません"
+    }
+}

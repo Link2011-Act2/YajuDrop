@@ -4,18 +4,18 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.Text
-import jp.linkserver.pyrite.theme.PyriteStyle
-import jp.linkserver.pyrite.theme.PyriteTheme
+import jp.linkserver.yajudrop.ui.YajuApp
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            PyriteTheme(style = PyriteStyle.Material3Expressive) {
-                Text("YajuDrop " + TrickuildMetadata.CODE_NAME)
-            }
-        }
+        setContent { YajuApp(application as YajuDrop, this) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val app = application as YajuDrop
+        if (!isChangingConfigurations && !app.active) app.hub.stop()
     }
 }
