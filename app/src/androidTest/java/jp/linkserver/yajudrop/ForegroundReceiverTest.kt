@@ -32,7 +32,7 @@ class ForegroundReceiverTest {
         app = rule.activity.application as YajuDrop
         previous = app.prefs.options.value
         rule.runOnUiThread {
-            app.prefs.update(previous.copy(route = Route.LAN, history = false, retainPng = false))
+            app.prefs.update(previous.copy(route = Route.LAN, history = false, retainPng = false, quickShare = false))
         }
         waitForBoth()
     }
@@ -44,6 +44,9 @@ class ForegroundReceiverTest {
         assertTrue(app.hub.connection(Route.LAN) is LanTransport)
         assertTrue(app.hub.connection(Route.NEARBY) is NearbyTransport)
     }
+
+    // Discovered peers also have a transport subtitle. Match only the route selector.
+    private fun mode(route: Route) = rule.onNode(hasText(route.title) and isSelectable())
 
     private fun selectFile() {
         val test = File(app.cacheDir, "near-$nonce.txt").apply { writeText("Nearby") }
@@ -100,19 +103,19 @@ class ForegroundReceiverTest {
     @Test fun onlySendersChooseARouteAndBothReceiversStayOpen() {
         val lan = app.hub.connection(Route.LAN)!!
         val nearby = app.hub.connection(Route.NEARBY) as NearbyTransport
-        rule.onNodeWithText("LocalSend").assertDoesNotExist()
-        rule.onNodeWithText("Nearby").assertDoesNotExist()
+        mode(Route.LAN).assertDoesNotExist()
+        mode(Route.NEARBY).assertDoesNotExist()
         assertFalse(nearby.scanning)
         selectFile()
-        rule.onNodeWithText("LocalSend").assertIsSelected()
-        rule.onNodeWithText("Nearby").performClick()
+        mode(Route.LAN).assertIsSelected()
+        mode(Route.NEARBY).performClick()
         rule.waitUntil(8000) { nearby.scanning }
         rule.onNodeWithText("変換").performClick()
         rule.waitUntil(3000) { !nearby.scanning }
         assertSame(nearby, app.hub.connection(Route.NEARBY))
         rule.onNodeWithText("転送").performClick()
         rule.waitUntil(8000) { nearby.scanning }
-        rule.onNodeWithText("LocalSend").performClick()
+        mode(Route.LAN).performClick()
         rule.waitUntil(3000) { !nearby.scanning }
         rule.onNodeWithText("IPアドレスで接続").performScrollTo().performClick()
         rule.onNode(hasSetTextAction()).performTextInput("999.0.0.1")
@@ -123,8 +126,8 @@ class ForegroundReceiverTest {
         rule.onNodeWithContentDescription("選択を解除").performScrollTo().performClick()
         assertSame(lan, app.hub.connection(Route.LAN))
         assertSame(nearby, app.hub.connection(Route.NEARBY))
-        rule.onNodeWithText("LocalSend").assertDoesNotExist()
-        rule.onNodeWithText("Nearby").assertDoesNotExist()
+        mode(Route.LAN).assertDoesNotExist()
+        mode(Route.NEARBY).assertDoesNotExist()
         rule.onNodeWithText("受信待機中").assertIsDisplayed()
     }
 
@@ -143,17 +146,66 @@ class ForegroundReceiverTest {
         rule.onNodeWithText("Nearbyで受信待機中").assertIsDisplayed()
     }
 
+    @Test fun quickShareOptInPersistsAndStopsWithoutReplacingLan() {
+        val hub = app.hub
+        val lan = hub.connection(Route.LAN)
+        assertFalse(Options().quickShare)
+        assertNull(hub.connection(Route.QUICK_SHARE))
+        selectFile()
+        mode(Route.QUICK_SHARE).assertDoesNotExist()
+        rule.onNodeWithContentDescription("設定").performClick()
+        rule.onNodeWithText("Quick Share互換").performScrollTo().performClick()
+        rule.waitUntil(20_000) { hub.quickState.value.ready && hub.nearbyState.value.ready }
+        assertTrue(Preferences(app).options.value.quickShare)
+        assertSame(lan, hub.connection(Route.LAN))
+        val quick = hub.connection(Route.QUICK_SHARE) as RadioTransport
+        val nearby = hub.connection(Route.NEARBY) as RadioTransport
+        assertFalse(quick.scanning)
+        rule.onNodeWithContentDescription("戻る").performClick()
+        rule.onNodeWithText("実験的").assertIsDisplayed()
+        mode(Route.QUICK_SHARE).performClick()
+        rule.waitUntil(8_000) { quick.scanning && !nearby.scanning }
+        mode(Route.NEARBY).performClick()
+        rule.waitUntil(8_000) { nearby.scanning && !quick.scanning }
+        mode(Route.QUICK_SHARE).performClick()
+        rule.waitUntil(8_000) { quick.scanning && !nearby.scanning }
+        assertSame(nearby, hub.connection(Route.NEARBY))
+        assertSame(lan, hub.connection(Route.LAN))
+        assertEquals(Route.QUICK_SHARE, Preferences(app).options.value.route)
+        rule.activityRule.scenario.recreate()
+        mode(Route.QUICK_SHARE).assertIsSelected()
+        assertSame(quick, hub.connection(Route.QUICK_SHARE))
+        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertFalse(quick.scanning)
+        assertNull(hub.connection(Route.QUICK_SHARE))
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitForBoth()
+        rule.waitUntil(20_000) { hub.quickState.value.ready }
+        assertNotSame(quick, hub.connection(Route.QUICK_SHARE))
+
+        rule.onNodeWithContentDescription("設定").performClick()
+        rule.onNodeWithText("Quick Share互換").performScrollTo().performClick()
+        rule.waitUntil(10_000) { hub.connection(Route.QUICK_SHARE) == null && !hub.quickState.value.starting }
+        waitForBoth()
+        val stored = Preferences(app).options.value
+        assertFalse(stored.quickShare)
+        assertEquals(Route.LAN, stored.route)
+        rule.onNodeWithContentDescription("戻る").performClick()
+        mode(Route.QUICK_SHARE).assertDoesNotExist()
+        mode(Route.LAN).assertIsSelected()
+    }
+
     @Test fun rapidSwitchesPreserveBothListenersAndRenamingRefreshesBoth() {
         val originalLan = app.hub.connection(Route.LAN)
         val originalNearby = app.hub.connection(Route.NEARBY)
         selectFile()
-        rule.onNodeWithText("Nearby").assertIsDisplayed()
+        mode(Route.NEARBY).assertIsDisplayed()
         rule.mainClock.autoAdvance = false
         try {
             repeat(3) {
-                rule.onNodeWithText("Nearby").performClick()
+                mode(Route.NEARBY).performClick()
                 rule.mainClock.advanceTimeBy(64)
-                rule.onNodeWithText("LocalSend").performClick()
+                mode(Route.LAN).performClick()
                 rule.mainClock.advanceTimeBy(64)
             }
         } finally {
@@ -162,7 +214,7 @@ class ForegroundReceiverTest {
         waitForBoth()
         assertSame(originalLan, app.hub.connection(Route.LAN))
         assertSame(originalNearby, app.hub.connection(Route.NEARBY))
-        rule.onNodeWithText("LocalSend").assertIsSelected()
+        mode(Route.LAN).assertIsSelected()
         rule.onNodeWithContentDescription("選択を解除").performScrollTo().performClick()
         val renamed = "Receiver-$nonce"
         rule.onNodeWithContentDescription("設定").performClick()
@@ -209,7 +261,7 @@ class ForegroundReceiverTest {
             cleanup += selected
             rule.runOnUiThread { app.select(listOf(selected.uri)) }
             rule.waitUntil(8000) { app.files.value.preview != null }
-            rule.onNodeWithText("Nearby").performClick()
+            mode(Route.NEARBY).performClick()
             rule.onNodeWithText("履歴").performClick()
             val interrupted = send()
             rule.waitUntil(10000) { app.hub.incoming.value?.peer?.alias == alias }
@@ -231,7 +283,7 @@ class ForegroundReceiverTest {
             assertTrue(runCatching { runBlocking { first.await() } }.exceptionOrNull() is Rejected)
             assertNull(app.frame.value)
             rule.onNodeWithText("転送").performClick()
-            rule.onNodeWithText("Nearby").assertIsSelected()
+            mode(Route.NEARBY).assertIsSelected()
             val scanner = app.hub.connection(Route.NEARBY) as NearbyTransport
             rule.waitUntil(8000) { scanner.scanning }
             val second = send()

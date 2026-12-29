@@ -3,6 +3,8 @@ package jp.linkserver.yajudrop
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import jp.linkserver.yajudrop.container.*
@@ -177,24 +179,28 @@ class DeviceTest {
         val permissions = buildList {
             if (android.os.Build.VERSION.SDK_INT >= 31) addAll(listOf("BLUETOOTH_CONNECT", "BLUETOOTH_SCAN", "BLUETOOTH_ADVERTISE"))
             if (android.os.Build.VERSION.SDK_INT >= 33) add("NEARBY_WIFI_DEVICES")
-            else addAll(listOf("ACCESS_FINE_LOCATION", "READ_EXTERNAL_STORAGE"))
+            else addAll(listOf("ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "READ_EXTERNAL_STORAGE"))
             if (android.os.Build.VERSION.SDK_INT >= 37) add("ACCESS_LOCAL_NETWORK")
         }
         Assume.assumeTrue(permissions.all {
             context.checkSelfPermission("android.permission.$it") == PackageManager.PERMISSION_GRANTED
         })
-        runBlocking {
-            val transport = NearbyTransport(context, "YajuDrop-QA", {}, {}, { false })
-            try {
-                withTimeout(15000) { transport.start() }
-                repeat(2) {
-                    withTimeout(15000) { transport.discover() }
-                    assertTrue(transport.scanning)
-                    delay(500)
-                    transport.stopDiscovery()
-                    assertFalse(transport.scanning)
-                }
-            } finally { transport.close() }
+        // Android 10 grants location only while the test app is visible. A blank
+        // activity avoids starting MainActivity's own Nearby listener in this test.
+        ActivityScenario.launch(ComponentActivity::class.java).use {
+            runBlocking {
+                val transport = NearbyTransport(context, "YajuDrop-QA", {}, {}, { false })
+                try {
+                    withTimeout(15000) { transport.start() }
+                    repeat(2) {
+                        withTimeout(15000) { transport.discover() }
+                        assertTrue(transport.scanning)
+                        delay(500)
+                        transport.stopDiscovery()
+                        assertFalse(transport.scanning)
+                    }
+                } finally { transport.close() }
+            }
         }
     }
 }

@@ -17,6 +17,7 @@ import jp.linkserver.pyrite.theme.PyriteTheme
 import jp.linkserver.yajudrop.data.FilePreview
 import jp.linkserver.yajudrop.data.Preset
 import jp.linkserver.yajudrop.session.*
+import jp.linkserver.yajudrop.transfer.Route
 import jp.linkserver.yajudrop.ui.MotionStage
 import jp.linkserver.yajudrop.ui.PairButtons
 import jp.linkserver.yajudrop.ui.ProgressScreen
@@ -106,6 +107,61 @@ class MotionScreenTest {
         val pixels = rule.onNodeWithTag("stage").captureToImage().toPixelMap()
         val color = pixels[pixels.width / 2, pixels.height / 2]
         assertTrue(color.red > .95f && color.blue < .05f)
+    }
+
+    @Test fun threeRoutesAnimateAndRemainSelectableWithLargeText() {
+        val labels = Route.entries.map { it.title }
+        var large by mutableStateOf(false)
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,
+                if (large) 1.8f else 1f)) {
+                PyriteTheme(darkTheme = large, dynamicColor = false) {
+                    var selected by remember { mutableIntStateOf(0) }
+                    Box(Modifier.width(if (large) 280.dp else 320.dp)) {
+                        PairButtons(labels, selected, reduced = large, network = true) { selected = it }
+                    }
+                }
+            }
+        }
+        fun mode(route: Route) = rule.onNode(hasText(route.title) and isSelectable())
+        fun bounds(route: Route) = mode(route).fetchSemanticsNode().boundsInRoot
+        val small = bounds(Route.QUICK_SHARE).width
+        val big = bounds(Route.LAN).width
+        assertTrue(small < big)
+        rule.onNodeWithText("実験的").assertIsDisplayed()
+        rule.mainClock.autoAdvance = false
+        try {
+            mode(Route.QUICK_SHARE).performClick()
+            rule.mainClock.advanceTimeBy(80)
+            val moving = bounds(Route.QUICK_SHARE).width
+            assertTrue(moving > small && moving < big)
+            rule.mainClock.advanceTimeBy(1000)
+            mode(Route.QUICK_SHARE).assertIsSelected()
+            assertEquals(big, bounds(Route.QUICK_SHARE).width, 2f)
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+        rule.runOnUiThread { large = true }
+        rule.onNodeWithText("実験的").assertIsDisplayed()
+        assertTrue(bounds(Route.LAN).bottom <= bounds(Route.NEARBY).top)
+        assertTrue(bounds(Route.NEARBY).bottom <= bounds(Route.QUICK_SHARE).top)
+        Route.entries.forEach { mode(it).assertIsDisplayed().performClick().assertIsSelected() }
+    }
+
+    @Test fun unidentifiedIncomingFileDoesNotShowAnAssumedPreset() {
+        var frame by mutableStateOf(initial(Action.RECEIVE, Phase.TRANSFER, 80)
+            .copy(cover = null, original = null, title = "表.xlsx", route = Route.QUICK_SHARE))
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                MotionStage(frame, false, Modifier.widthIn(max = 220.dp).testTag("stage"))
+            }
+        }
+        rule.onNodeWithText("XLSX ファイル").assertIsDisplayed()
+        rule.runOnUiThread { frame = frame.copy(cover = cover) }
+        rule.onNodeWithText("XLSX ファイル").assertDoesNotExist()
+        val pixels = rule.onNodeWithTag("stage").captureToImage().toPixelMap()
+        val center = pixels[pixels.width / 2, pixels.height / 2]
+        assertTrue(center.blue > .95f && center.green < .05f && center.red < .05f)
     }
 
     @Test fun fileTypeLabelTurnsIntoTheCoverAndBack() {
