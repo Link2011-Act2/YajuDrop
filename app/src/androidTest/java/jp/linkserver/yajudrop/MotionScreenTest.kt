@@ -310,6 +310,35 @@ class MotionScreenTest {
         assertFalse(transfer.copy(action = Action.RECEIVE, phase = Phase.COMMIT).canCancel)
     }
 
+    @Test fun cancelStaysVisibleWithLongTitlesAndAnEstimate() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
+        val now = SystemClock.elapsedRealtime()
+        val frame = initial(Action.SEND, Phase.ENCODE, 47).copy(
+            title = "長いファイル名".repeat(12) + ".bin", count = 3, peer = "受信する端末",
+            bytes = 2_030_000_000L, total = 4_294_967_330L, speed = 70_000_000L,
+            started = now - 30_000L, measuredAt = now, route = Route.QUICK_SHARE,
+        )
+        var large by mutableStateOf(false)
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, if (large) 1.7f else 1f)) {
+                PyriteTheme(dynamicColor = false) {
+                    Box(Modifier.size(340.dp, if (large) 470.dp else 720.dp)) { ProgressScreen(app, frame, true) }
+                }
+            }
+        }
+        fun checkButton() {
+            val button = rule.onNodeWithText("キャンセル").assertIsDisplayed().assertHasClickAction().fetchSemanticsNode()
+            assertEquals(button.size.height, button.boundsInRoot.height.roundToInt())
+        }
+        checkButton()
+        rule.onNodeWithText("残り約33秒").assertIsDisplayed()
+        rule.onNodeWithText("受信する端末").assertIsDisplayed()
+        rule.runOnIdle { large = true }
+        checkButton()
+        rule.onNodeWithText("受信する端末").performScrollTo().assertIsDisplayed()
+        checkButton()
+    }
+
     @Test fun compactErrorScreenAllowsLargeFontsAndDarkTheme() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
         val error = "ファイルを読み込めません"

@@ -68,39 +68,56 @@ fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
     }) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp),
             contentAlignment = Alignment.Center) {
-            val landscape = maxWidth >= 620.dp && maxWidth > maxHeight
-            val stageHeight = if (landscape) maxHeight else maxHeight * .5f
+            val landscape = maxWidth >= 520.dp && maxWidth > maxHeight
+            val compact = maxHeight < 720.dp
+            // Budget for two filename lines, speed, ETA and a peer before the transfer
+            // starts. These rows can appear later without resizing the cover mid-flight.
+            val controls = if (compact) 396.dp else 432.dp
+            val stageHeight = if (landscape) maxHeight else minOf(maxHeight * .5f,
+                (maxHeight - controls).coerceAtLeast(132.dp))
             val stage: @Composable () -> Unit = {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     MotionStage(frame, reduced, Modifier.heightIn(max = stageHeight))
+                }
+            }
+            val details: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        if (!landscape) {
+                            stage()
+                            Spacer(Modifier.height(if (compact) 18.dp else 28.dp))
+                        }
+                        Status(app, frame, reduced, compact)
+                    }
+                    // Keep cancellation reachable even at large font scales and in split screen.
+                    if (frame.canCancel) {
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(app::cancel, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                            Text("キャンセル")
+                        }
+                    }
                 }
             }
             if (landscape) {
                 Row(Modifier.widthIn(max = 1000.dp), horizontalArrangement = Arrangement.spacedBy(26.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { stage() }
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                        Status(app, frame, reduced)
-                    }
+                    Box(Modifier.weight(1f)) { details() }
                 }
             } else {
-                Column(Modifier.widthIn(max = 470.dp).verticalScroll(rememberScrollState()).padding(vertical = 14.dp)) {
-                    stage()
-                    Spacer(Modifier.height(28.dp))
-                    Status(app, frame, reduced)
-                }
+                Box(Modifier.widthIn(max = 470.dp)) { details() }
             }
         }
     }
 }
 
 @Composable
-private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
+private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val text = MaterialTheme.typography
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
         Text(frame.status, style = text.headlineSmall, fontWeight = FontWeight.Bold,
             color = if (frame.error != null) colors.error else colors.onSurface,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -131,9 +148,6 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
                 }
             } else if (!reduced) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             frame.peer?.let { Text(it, color = colors.onSurfaceVariant, style = text.bodyMedium) }
-            if (frame.canCancel) {
-                OutlinedButton(app::cancel, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("キャンセル") }
-            }
         } else {
             frame.note?.let { Text(it, color = colors.onSurfaceVariant) }
             frame.error?.let {
@@ -155,6 +169,5 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean) {
                 Text(if (reselect) "送信先を選び直す" else "閉じる")
             }
         }
-        Spacer(Modifier.height(10.dp))
     }
 }
