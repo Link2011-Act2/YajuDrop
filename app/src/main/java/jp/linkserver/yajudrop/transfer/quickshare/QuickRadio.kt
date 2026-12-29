@@ -23,6 +23,7 @@ internal class QuickRadio(
     private val workspace = Storage(context).work
     private var advertising = false
     private var scan: EndpointDiscoveryCallback? = null
+    private var discoveryJob: Job? = null
     private var active: ShareSession? = null
     private val invitations = FastInitiation(context) {
         scope.launch {
@@ -64,6 +65,8 @@ internal class QuickRadio(
 
     fun discover(enabled: Boolean) {
         if (!enabled) {
+            discoveryJob?.cancel()
+            discoveryJob = null
             if (scan != null) {
                 scan = null
                 client.stopDiscovery()
@@ -71,28 +74,45 @@ internal class QuickRadio(
             return
         }
         if (scan != null) return
-        val callback = object : EndpointDiscoveryCallback() {
-            override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
-                if (scan !== this || info.serviceId != Endpoint.SERVICE) return
-                val name = Endpoint.name(info.endpointInfo) ?: return
-                notify { found(id, name) }
-            }
-
-            override fun onEndpointLost(id: String) {
-                if (scan === this) notify { lost(id) }
+        discoveryJob = scope.launch {
+            val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
+            // Play services can report success while the stock app still owns the BLE
+            // discovery slot. Refresh a silent search once. Never interrupt a visible
+            // result, a connection attempt, or the independent receiving advertisement.
+            repeat(2) { attempt ->
+                val callback = Search()
+                scan = callback
+                try {
+                    withTimeout(15_000) { client.startDiscovery(Endpoint.SERVICE, callback, options).await() }
+                } catch (e: Exception) {
+                    if (!isActive || scan !== callback) return@launch
+                    scan = null
+                    client.stopDiscovery()
+                    notify { discoveryFailed() }
+                    return@launch
+                }
+                if (attempt != 0 || callback.foundPeer) return@launch
+                delay(10_000)
+                if (scan !== callback || callback.foundPeer || active != null) return@launch
+                scan = null
+                client.stopDiscovery()
             }
         }
-        scan = callback
-        scope.launch {
-            try {
-                client.startDiscovery(Endpoint.SERVICE, callback, DiscoveryOptions.Builder()
-                    .setStrategy(strategy).setLowPower(false).build()).await()
-            } catch (e: Exception) {
-                if (isActive && scan === callback) {
-                    scan = null
-                    notify { discoveryFailed() }
-                }
-            }
+    }
+
+    private inner class Search : EndpointDiscoveryCallback() {
+        var foundPeer = false
+            private set
+
+        override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
+            if (scan !== this || info.serviceId != Endpoint.SERVICE) return
+            val name = Endpoint.name(info.endpointInfo) ?: return
+            foundPeer = true
+            notify { found(id, name) }
+        }
+
+        override fun onEndpointLost(id: String) {
+            if (scan === this) notify { lost(id) }
         }
     }
 
