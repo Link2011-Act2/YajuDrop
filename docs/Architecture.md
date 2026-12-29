@@ -72,7 +72,11 @@ Wi-Fiの変更時はLAN側だけ、端末名の変更時は有効な全方式を
 [公式v2実装](https://github.com/localsend/localsend/blob/0ec50e5829e8cdb3e8b53379b25edccbdb42f47d/packages/core/src/http/server/v2.rs)
 を参照。UDP 224.0.0.167:53317へ通知し、登録が失敗した場合はUDPで応答する。
 TCPは利用中のローカルIPv4アドレスにバインドし、53317が使用中なら空きポートを通知する。
-マルチキャストロックは探索終了時に解放する。
+[既定ネットワークの通知](https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback)
+から通信方式とアドレスがそろったときだけ待機する。携帯回線単独のプライベートIPv4アドレスは使わない。
+UDPと送信側のHTTPSを[同じネットワーク](https://developer.android.com/reference/android/net/Network)に固定し、
+Quick Shareで一時的に接続が変わっても別の回線へ探索や送信が流れないようにする。
+マルチキャストロックはWi-Fi接続時だけ取得し、探索終了時に解放する。
 [Android 17のLAN権限](https://developer.android.com/privacy-and-security/local-network-permission) を確認してから開始する。
 
 | HTTPSパス（共通接頭辞 `/api/localsend/v2/`） | 処理 |

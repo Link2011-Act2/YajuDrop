@@ -340,8 +340,9 @@ private fun PresetStrip(selected: Preset, change: (Preset) -> Unit) {
 
 @Composable
 private fun Destinations(app: YajuDrop, state: Discovery, tap: Boolean, search: () -> Unit) {
-    var manual by rememberSaveable(state.route) { mutableStateOf(false) }
-    var target by remember(state.route) { mutableStateOf<Peer?>(null) }
+    if (!state.ready && !state.retryable) return
+    var manual by rememberSaveable(state.route, state.local) { mutableStateOf(false) }
+    var target by remember(state.route, state.local) { mutableStateOf<Peer?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("送信先", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

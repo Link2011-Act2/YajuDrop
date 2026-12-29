@@ -1,7 +1,6 @@
 package jp.linkserver.yajudrop.transfer.lan
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
@@ -26,24 +25,24 @@ class LanTransport(
     private lateinit var client: LocalClient
     val me get() = server?.me
 
-    fun start(): Peer {
-        val manager = context.getSystemService(ConnectivityManager::class.java)
-        val address = manager.getLinkProperties(manager.activeNetwork)?.linkAddresses
-            ?.map { it.address }?.firstOrNull { it.isLocal() && !it.isLoopbackAddress }
-            ?: throw NoRouteToHostException()
+    internal fun start(link: LanLink): Peer {
+        val address = link.address
         val id = androidIdentity()
         fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer) { stopped() }
         val host = try { startServer(PORT) } catch (_: BindException) { startServer(0) }
         server = host
-        client = LocalClient(host.me, id)
+        client = LocalClient(host.me, id, link.network.socketFactory)
         host.start()
         try {
             val network = NetworkInterface.getByInetAddress(address)
-            lock = context.applicationContext.getSystemService(WifiManager::class.java)
-                ?.createMulticastLock("YajuDrop:discovery")?.also { it.acquire() }
+            if (link.wifi) {
+                lock = context.applicationContext.getSystemService(WifiManager::class.java)
+                    ?.createMulticastLock("YajuDrop:discovery")?.also { it.acquire() }
+            }
             val socket = MulticastSocket(null)
             multicast = socket
             socket.reuseAddress = true
+            link.network.bindSocket(socket)
             socket.bind(InetSocketAddress(PORT))
             socket.networkInterface = network
             socket.timeToLive = 1

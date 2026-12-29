@@ -2,7 +2,6 @@ package jp.linkserver.yajudrop.session
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.Network
 import android.os.SystemClock
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
@@ -35,6 +34,7 @@ class NetworkHub(
     val nearbyState = nearby.state.asStateFlow()
     val quickState = quick.state.asStateFlow()
     private var searching: Route? = null
+    private var lanLink: LanLink? = null
 
     fun connection(route: Route) = receivers.getValue(route).connection
 
@@ -48,16 +48,12 @@ class NetworkHub(
             }
         }
         val manager = context.getSystemService(ConnectivityManager::class.java)
-        manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onLost(network: Network) = refresh(false)
-            override fun onAvailable(network: Network) = refresh(true)
-            private fun refresh(available: Boolean) {
-                scope.launch {
-                    if (!lan.enabled || !visible()) return@launch
-                    if (busy()) lan.restartRequired = true
-                    else if (!available) lan.stop(wifiUnavailable())
-                    else if (!lan.state.value.starting) lan.start()
-                }
+        manager.registerDefaultNetworkCallback(LanNetworks { link ->
+            scope.launch {
+                if (link == lanLink) return@launch
+                lanLink = link
+                if (!lan.enabled || !visible()) return@launch
+                if (busy()) lan.restartRequired = true else lan.start()
             }
         })
     }
@@ -220,6 +216,8 @@ class NetworkHub(
         }
 
         fun start(recovering: Boolean = false) {
+            val link = lanLink
+            if (route == Route.LAN && link == null) return stop(wifiUnavailable())
             stop()
             val token = generation.get()
             val name = prefs.options.value.alias
@@ -263,7 +261,7 @@ class NetworkHub(
                             }
                         }
                         transport = listener
-                        withContext(Dispatchers.IO) { listener.start() }
+                        withContext(Dispatchers.IO) { listener.start(checkNotNull(link)) }
                     } else {
                         fun lost(id: String) {
                             state.update {

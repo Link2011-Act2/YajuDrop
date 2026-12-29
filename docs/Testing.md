@@ -99,6 +99,9 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
    転送中の両端末のインターフェース、開発者サービスが記録する接続媒体の遷移、
    FILEの媒体、切断後の一時ネットワーク解放と以前の接続の復帰を照合する。
    Wi-Fiホットスポット、Wi-Fi Direct、Bluetoothだけの転送は区別する。
+   もともとWi-Fiに接続していた側では `-e checkLanRecovery true` を付けられる。
+   試験後に元のIPv4アドレスと3方式の待機に戻るまで待ち、同じ端末のLocalSendの登録APIに
+   元の指紋を指定してHTTPSで接続する。公式LocalSendとの相互運用は別途試験する。
    通信速度や単独のインターフェース名だけで経路を断定しない。
 7. `-e expect reject` は受信側で拒否、`-e expect timeout` は承認せずに待つ。
    `-e expect cancel` はYajuDropで転送中にキャンセル、`-e expect disconnect` は
@@ -189,6 +192,14 @@ Wi-Fiに接続した試験端末でBluetoothをオフにして、`-e bluetoothOf
 出ることを検査する。Bluetoothを切るとNearbyも起動しない環境では、その状態を別途記録する。
 `-e restoreBluetooth true` も指定すると、Androidの確認画面が開く。Bluetoothをオンにすると
 3方式が受信待機に戻る。試験終了後は端末を元の設定に戻す。
+
+Wi-Fi以外のLANやVPNを使用していない試験端末で `-e switchWifi true` を付けて
+`QuickShareInteropTest#wifiHandoverRetainsRadioListeners` を実行する。アプリを前面に保ち、
+`disconnect Wi-Fi` でWi-Fiをオフにし、`restore Wi-Fi` で元に戻す。LocalSendの待機と端末一覧が
+接続に従って更新され、Quick Shareの探索とNearbyの待機が維持されることを検査する。
+携帯回線だけの端末では `-e cellularOnly true` と `QuickShareInteropTest#mobileDataDoesNotStartLanDiscovery`
+を使う。携帯回線にプライベートIPv4が割り当てられていてもLocalSendを開始せず、Nearbyと
+Quick Shareを利用できることを検査する。
 
 両端末にテストAPKを入れ、受信試験を先に開始する。両方に同じ `-e transport NEARBY`
 または `-e transport LAN` を付け、送信側に `-e localAlias YD-QA-A -e quickPeer YD-QA-B`、

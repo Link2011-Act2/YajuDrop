@@ -13,11 +13,13 @@ import java.io.IOException
 import java.net.Proxy
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class LocalClient(private val me: Peer, private val identity: Identity) {
-    private val base = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+class LocalClient(private val me: Peer, private val identity: Identity,
+    sockets: SocketFactory = SocketFactory.getDefault()) {
+    private val base = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).socketFactory(sockets)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .connectTimeout(6, TimeUnit.SECONDS).writeTimeout(35, TimeUnit.SECONDS)
         .readTimeout(100, TimeUnit.SECONDS).build()

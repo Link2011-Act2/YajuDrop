@@ -3,6 +3,8 @@ package jp.linkserver.yajudrop
 import android.app.ActivityManager
 import android.app.Notification
 import android.app.PendingIntent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Process
 import android.util.Base64
@@ -14,6 +16,8 @@ import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.RadioTransport
 import jp.linkserver.yajudrop.transfer.Route
+import jp.linkserver.yajudrop.transfer.lan.LocalClient
+import jp.linkserver.yajudrop.transfer.lan.androidIdentity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -142,6 +146,62 @@ class QuickShareInteropTest {
             }
         } finally {
             rule.runOnUiThread { app.prefs.update(original) }
+        }
+    }
+
+    @Test fun mobileDataDoesNotStartLanDiscovery() {
+        Assume.assumeTrue(args.getString("cellularOnly") == "true")
+        val manager = app.getSystemService(ConnectivityManager::class.java)
+        val network = checkNotNull(manager.activeNetwork)
+        val caps = checkNotNull(manager.getNetworkCapabilities(network))
+        assertTrue(caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+        assertFalse(caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+        assertFalse(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+        val addresses = checkNotNull(manager.getLinkProperties(network)).linkAddresses
+        status("private carrier IPv4 " + addresses.any {
+            it.address is java.net.Inet4Address && it.address.isSiteLocalAddress
+        })
+        withSelectedFile { hub, radio ->
+            rule.onNodeWithText("Wi-Fiに接続してください").assertIsDisplayed()
+            rule.onNodeWithContentDescription("端末を再検索").assertDoesNotExist()
+            rule.onNodeWithText("IPアドレスで接続").assertDoesNotExist()
+            rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
+            rule.waitUntil(5_000) { radio.scanning }
+            assertEquals(network, manager.activeNetwork)
+            assertNull(hub.connection(Route.LAN))
+            assertNull(hub.lanState.value.local)
+            assertTrue(hub.nearbyState.value.ready)
+            assertTrue(hub.quickState.value.ready)
+            rule.onNodeWithText("Wi-Fiに接続してください").assertDoesNotExist()
+            rule.onNodeWithContentDescription("端末を再検索").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    /** Operator toggles the test device's Wi-Fi off and on while Quick Share searches. */
+    @Test fun wifiHandoverRetainsRadioListeners() {
+        Assume.assumeTrue(args.getString("switchWifi") == "true")
+        withSelectedFile { hub, radio ->
+            val nearby = checkNotNull(hub.connection(Route.NEARBY))
+            rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
+            rule.waitUntil(20_000) { radio.scanning && hub.lanState.value.ready }
+            val lan = checkNotNull(hub.connection(Route.LAN))
+            fun verifyRadios() {
+                assertSame(nearby, hub.connection(Route.NEARBY))
+                assertSame(radio, hub.connection(Route.QUICK_SHARE))
+                assertTrue(radio.scanning)
+                assertTrue(hub.nearbyState.value.ready && hub.quickState.value.ready)
+            }
+            status("disconnect Wi-Fi")
+            rule.waitUntil(45_000) { hub.lanState.value.warning != null && !hub.lanState.value.ready }
+            assertNull(hub.connection(Route.LAN))
+            assertTrue(hub.lanState.value.peers.isEmpty())
+            verifyRadios()
+            status("restore Wi-Fi")
+            rule.waitUntil(60_000) { hub.lanState.value.ready }
+            assertNotSame(lan, hub.connection(Route.LAN))
+            assertNotNull(hub.lanState.value.local)
+            verifyRadios()
+            status("Wi-Fi restored")
         }
     }
 
@@ -296,6 +356,10 @@ class QuickShareInteropTest {
                     (route != Route.LAN || hub.lanState.value.local?.alias == alias)
             }
             if (!enabled) assertNull(hub.connection(Route.QUICK_SHARE))
+            val originalLan = if (args.getString("checkLanRecovery") == "true") {
+                rule.waitUntil(15_000) { hub.lanState.value.ready && hub.lanState.value.local?.alias == alias }
+                checkNotNull(hub.lanState.value.local)
+            } else null
             status("ready")
             if (route == Route.LAN) {
                 status("local ID " + checkNotNull(selected.value.local).fingerprint.take(12))
@@ -509,6 +573,22 @@ class QuickShareInteropTest {
                     assertArrayEquals(expectedDigest.digest(), digest.digest())
                 }
                 status("digest verified for ${sizes.size} file(s)")
+            }
+            if (originalLan != null) {
+                val manager = app.getSystemService(ConnectivityManager::class.java)
+                rule.waitUntil(60_000) {
+                    val current = manager.activeNetwork
+                    hub.lanState.value.ready && hub.lanState.value.local?.address == originalLan.address &&
+                        manager.getNetworkCapabilities(current)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                        manager.getLinkProperties(current)?.linkAddresses?.any {
+                            it.address.hostAddress == originalLan.address
+                        } == true && hub.quickState.value.ready && hub.nearbyState.value.ready
+                }
+                val local = checkNotNull(hub.lanState.value.local)
+                val client = LocalClient(local, androidIdentity(), checkNotNull(manager.activeNetwork).socketFactory)
+                val peer = runBlocking { client.register(local.address, local.port, originalLan.fingerprint) }
+                assertEquals(local.alias, peer.alias)
+                status("original LAN registration verified")
             }
             status("done")
         } finally {
