@@ -320,8 +320,9 @@ class QuickShareInteropTest {
         var verifiedOffer = false
         val sizes = args.getString("sizes")?.split(',')?.map(String::toLong)
             ?: args.getString("blocks", "32").split(',').map { it.toInt() * 65536L }
-        require(sizes.size in 1..256 && sizes.all { it in 0..(2L shl 30) })
-        require(sizes.sum() <= (2L shl 30))
+        val testLimit = 8L shl 30
+        require(sizes.size in 1..256 && sizes.all { it in 0..testLimit })
+        require(sizes.sum() <= testLimit)
         val expected = args.getString("expect", "done")
         require(expected in setOf("done", "cancel", "reject", "disconnect", "timeout", "damaged"))
         require(!send || expected != "damaged")
@@ -330,6 +331,7 @@ class QuickShareInteropTest {
         val observer = app.scope.launch {
             var previous: Phase? = null
             var high: Boolean? = null
+            var lastDecile = -1
             app.frame.collect { frame ->
                 if (frame?.route == route) {
                     samples.see(frame)
@@ -340,6 +342,11 @@ class QuickShareInteropTest {
                     if (reportPhases && frame.phase == Phase.TRANSFER && frame.highBandwidth != high) {
                         high = frame.highBandwidth
                         status("high bandwidth $high at ${frame.bytes} bytes")
+                    }
+                    if (reportPhases && frame.phase == Phase.TRANSFER && frame.total >= (1L shl 30) &&
+                        frame.percent / 10 > lastDecile) {
+                        lastDecile = frame.percent / 10
+                        status("radio ${frame.percent}% ${frame.bytes}/${frame.total} at ${android.os.SystemClock.elapsedRealtime()}")
                     }
                 }
             }
