@@ -420,6 +420,11 @@ class QuickShareInteropTest {
                 args.getString("expectedFirst")?.let { file ->
                     assertTrue("Unexpected first attachment", offer.names.firstOrNull() == file)
                 }
+                if (args.getString("duplicateNames") == "true") {
+                    assertEquals(sizes.size, offer.names.size)
+                    assertTrue("Select different files with the same name",
+                        offer.names.distinct().size < offer.names.size)
+                }
                 verifiedOffer = true
                 if (route != Route.QUICK_SHARE && enabled) {
                     rule.waitUntil(5_000) { hub.connection(Route.QUICK_SHARE) == null && !hub.quickState.value.starting }
@@ -556,10 +561,15 @@ class QuickShareInteropTest {
             if (!send) {
                 assertEquals(sizes.size, result.saved.size)
                 assertEquals(sizes.size, result.saved.map { it.uri }.distinct().size)
+                val storage = Storage(app)
+                val publishedNames = mutableSetOf<String>()
                 val remaining = sizes.toMutableList()
                 val pattern = ByteArray(65536) { it.toByte() }
                 val buffer = ByteArray(65536)
                 for ((index, output) in result.saved.withIndex()) {
+                    val published = storage.source(output.uri)
+                    assertTrue("Saved names must be unique", publishedNames.add(published.name.lowercase()))
+                    assertTrue("The displayed file name differs from the published one", published.name == output.name)
                     if (args.getString("namedBundle") == "true") {
                         assertTrue(output.name.endsWith("-資料 ${index + 1}.bin"))
                     }
@@ -574,6 +584,7 @@ class QuickShareInteropTest {
                         }
                     }
                     if (args.getString("namedBundle") == "true") assertEquals(sizes[index], length)
+                    published.size?.let { assertEquals(it, length) }
                     assertTrue("Unexpected file length $length", remaining.remove(length))
                     val expectedDigest = MessageDigest.getInstance("SHA-256")
                     repeat((length / pattern.size).toInt()) { expectedDigest.update(pattern) }

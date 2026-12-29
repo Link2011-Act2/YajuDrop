@@ -129,6 +129,14 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 `-e scanRounds 6` を付ける。相手は受信画面を開いたままにする。試験は接続要求を送らず、
 Quick ShareとLocalSendを往復し、各回の再発見、前回の候補の消去、Nearby待機の継続を確認する。
 
+### 同名のファイルを標準Quick Shareから受け取る
+
+別々のフォルダに同じ日本語名でサイズの違う試験ファイルを作り、標準Quick Shareで一緒に送る。
+同じファイルを繰り返し指定すると、送信側で1件にまとめられる場合がある。
+受信試験に `-e ordinary true -e duplicateNames true` と各ファイルのサイズを指定する。
+受信依頼に同名の項目が届き、保存後に別々の名前とURIで開けること、表示名がMediaStoreと一致し、
+サイズとSHA-256が元のファイルに対応することを確認する。
+
 ### 複数ファイルを1枚のPNGで往復する
 
 1. 送信試験の `-e blocks` に `128,0,64` を指定する。8 MiB、0バイト、4 MiBの3件に
