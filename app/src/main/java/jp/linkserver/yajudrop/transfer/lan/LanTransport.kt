@@ -40,7 +40,7 @@ class LanTransport(
         try {
             val network = NetworkInterface.getByInetAddress(address)
             lock = context.applicationContext.getSystemService(WifiManager::class.java)
-                .createMulticastLock("YajuDrop:discovery").also { it.acquire() }
+                ?.createMulticastLock("YajuDrop:discovery")?.also { it.acquire() }
             val socket = MulticastSocket(null)
             multicast = socket
             socket.reuseAddress = true
