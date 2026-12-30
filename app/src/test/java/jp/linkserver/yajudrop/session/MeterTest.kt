@@ -13,6 +13,16 @@ class MeterTest {
     private val meter = Meter(state) { now }
     private val frame get() = checkNotNull(state.value)
 
+    @Test fun senderPinIsLimitedToApprovalAndNeverShownInNotification() {
+        state.value = frame.copy(action = Action.SEND)
+        meter.phase(Phase.APPROVAL) { it.copy(pairingCode = "0321") }
+        assertEquals("0321", frame.pairingCode)
+        assertTrue(frame.canCancel)
+        assertFalse(TransferNotice(frame).toString().contains("0321"))
+        meter.phase(Phase.ENCODE)
+        assertNull(frame.pairingCode)
+    }
+
     @Test fun notificationShowsWhoseTurnItIsWithoutIncludingTheCode() {
         val connecting = frame.copy(action = Action.SEND, phase = Phase.CONNECT)
         assertEquals("接続中", TransferNotice(connecting).title)

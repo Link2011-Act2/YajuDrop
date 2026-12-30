@@ -567,13 +567,13 @@ class QuickShareInteropTest {
                     status("compare ID " + peer.fingerprint.take(12))
                     if (racing) {
                         rule.waitUntil(timeout) {
-                            app.confirm.value != null || app.frame.value?.phase?.ended == true ||
+                            app.frame.value?.pairingCode != null || app.frame.value?.phase?.ended == true ||
                                 app.frame.value?.phase == Phase.TRANSFER
                         }
                         val result = checkNotNull(app.frame.value)
                         route = checkNotNull(result.route)
                         status("chosen $route LAN=${result.lanSampleNanos} QS=${result.quickSampleNanos}")
-                        if (route == Route.NEARBY && app.confirm.value != null) status("compare PIN")
+                        if (route == Route.NEARBY && app.frame.value?.pairingCode != null) status("compare PIN")
                     }
                 } else {
                     // Creating a multi-GiB PNG on a slower phone can take longer than
@@ -581,17 +581,17 @@ class QuickShareInteropTest {
                     // Advance Compose's test clock throughout the mosaic animation.
                     rule.waitUntil(timeout) {
                         val phase = app.frame.value?.phase
-                        phase == Phase.CONNECT || phase?.ended == true
+                        phase?.connecting == true || phase?.ended == true
                     }
                     val prepared = checkNotNull(app.frame.value)
-                    assertEquals(prepared.error, Phase.CONNECT, prepared.phase)
-                    rule.waitUntil(90_000) { app.confirm.value != null || app.frame.value?.phase?.ended == true }
-                    assertNotNull(app.frame.value?.error, app.confirm.value)
-                    assertEquals(Phase.CONNECT, app.frame.value?.phase)
-                    assertEquals("接続中", app.frame.value?.status)
-                    checkPromptAfterRecreation { app.confirm.value }
+                    assertTrue(prepared.error, prepared.phase.connecting)
+                    rule.waitUntil(90_000) { app.frame.value?.pairingCode != null || app.frame.value?.phase?.ended == true }
+                    assertNotNull(app.frame.value?.error, app.frame.value?.pairingCode)
+                    assertEquals(Phase.APPROVAL, app.frame.value?.phase)
+                    rule.onNodeWithText("PIN: ${app.frame.value?.pairingCode}").assertIsDisplayed()
+                    checkPromptAfterRecreation { app.frame.value?.pairingCode }
                     if (args.getString("checkPairNotice") == "true") {
-                        val prompt = checkNotNull(app.confirm.value)
+                        val prompt = checkNotNull(app.frame.value?.pairingCode)
                         val manager = app.getSystemService(android.app.NotificationManager::class.java)
                         rule.waitUntil(8_000) {
                             manager.activeNotifications.any { it.id == TransferService.PROGRESS_ID &&
@@ -603,8 +603,8 @@ class QuickShareInteropTest {
                         rule.waitUntil(5_000) { !app.visible }
                         notice.notification.contentIntent.send()
                         rule.waitUntil(8_000) { app.visible }
-                        assertSame(prompt, app.confirm.value)
-                        rule.onNodeWithText("相手と同じ番号か確認してください").assertIsDisplayed()
+                        assertSame(prompt, app.frame.value?.pairingCode)
+                        rule.onNodeWithText("相手と合っているか確認してください").assertIsDisplayed()
                         status("pairing notification opened")
                     }
                     status("compare PIN")
@@ -748,7 +748,7 @@ class QuickShareInteropTest {
                     rule.waitUntil(25_000) {
                         hub.connection(route) !== radioBeforeFailure && hub.quickState.value.ready
                     }
-                    assertNull(app.confirm.value)
+                    assertNull(app.frame.value?.pairingCode)
                     assertNull(app.hub.incoming.value)
                     status("ready after interruption")
                 }
@@ -770,7 +770,7 @@ class QuickShareInteropTest {
                             app.frame.value == null && (hub.connection(route) as? RadioTransport)?.scanning == true
                         }
                         assertEquals(input, app.files.value.sources)
-                        assertNull(app.confirm.value)
+                        assertNull(app.frame.value?.pairingCode)
                         status("rediscovery with original selection")
                     }
                 }
@@ -901,7 +901,7 @@ class QuickShareInteropTest {
         rule.activityRule.scenario.recreate()
         rule.waitForIdle()
         assertSame(before, prompt())
-        rule.onNodeWithText("相手と同じ番号か確認してください").assertIsDisplayed()
+        rule.onNodeWithText(if (before is String) "PIN: $before" else "相手と同じ番号か確認してください").assertIsDisplayed()
         status("confirmation restored")
     }
 

@@ -133,7 +133,7 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 `-e invokeNotification true` では、Androidに登録した通知から実際の `PendingIntent` を取り出して
 呼び出す。通知欄の見え方やタップ操作は機種ごとに、オプションを付けずに別途確認する。
 送信側の `-e checkPairNotice true` は、番号の確認が必要になった時点で通知の案内を確認し、
-通知から同じ確認画面に戻る操作を試す。試験中も番号照合は両端末で行う。
+通知から進捗画面に戻り、同じPINが表示されることを確認する。送信側で追加の操作は行わない。
 
 探索だけを繰り返す場合は、送信試験のメソッド名を `rediscoverStockPeer` に変更して
 `-e scanRounds 6` を付ける。相手は受信画面を開いたままにする。試験は接続要求を送らず、
@@ -301,11 +301,11 @@ Quick Shareを利用できることを検査する。
 共通LANを使わず、受信側を前面に置く。送信側で16 MiBの試験ファイルを選び、送信先の
 「YajuDrop Nearby」を確認する。表示直後、5秒後、10秒後、30秒後の各条件で
 両方向8回ずつ試す。画面操作に要した実際の待ち時間も記録する。PINが一致する場合だけ
-両端末で承認し、保存した元ファイルのSHA-256を送信前と比較する。
+受信側で承認し、保存した元ファイルのSHA-256を送信前と比較する。
 
-送信側のDebugログ `YajuLink` は `control paired ble` → `confirmation sender` → 双方の承認
+送信側のDebugログ `YajuLink` は `control paired ble` → `confirmation sender` → 受信側の承認
 → `approved encoding start` → `encoding ready` → `first data sending=true` の順に各1回出ること。
-片方だけ承認した状態、受信拒否、接続失敗では格納が始まらないことを確認する。
+受信側の承認待ち、受信拒否、接続失敗では格納が始まらないことを確認する。
 グループ作成側と参加側で `group start` と `group formed` を対応付ける。作成要求の拒否、
 参加中の `client formation failed`、未形成の待ち時間超過、IP取得後のTLS失敗を区別する。
 `scanAll=true` のときは参加側の `group formed` で実際の周波数を確認する。
@@ -400,7 +400,7 @@ adb shell am instrument -w -e class jp.linkserver.yajudrop.InteropTest#sendBundl
 受信側の検証用ファイルは試験後に確認してから削除する。
 
 - **Quick Share**　Google Play開発者サービスを使える2台で、受信側は送信方式をLocalSendにしたままにする。
-  送信側でファイル、Quick Share、相手を選び、双方の番号を照合してから承認する。両方向で試し、
+  送信側でファイル、Quick Share、相手を選び、双方の番号を照合してから受信側で承認する。両方向で試し、
   拒否や中断時にファイルが公開されないこと、再度探索・送信できることを確認する。
 - **NFC**　HCE対応端末でYajuDropを開く。別のNFC対応端末で送信ファイルとLocalSendを選び、
   両端末をかざす。受信側と一致する端末IDが表示され、承認後は離しても転送が完了すること。

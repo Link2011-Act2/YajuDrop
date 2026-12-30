@@ -138,13 +138,30 @@ fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
 }
 
 @Composable
+internal fun SenderPin(digits: String) {
+    FlowRow(
+        Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text("PIN: $digits", Modifier.align(Alignment.CenterVertically),
+            style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary)
+        Text("相手と合っているか確認してください",
+            Modifier.align(Alignment.CenterVertically).widthIn(min = 112.dp).weight(1f),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val text = MaterialTheme.typography
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
-        Text(frame.status, style = text.headlineSmall, fontWeight = FontWeight.Bold,
+        if (frame.pairingCode != null) SenderPin(frame.pairingCode)
+        else Text(frame.status, style = text.headlineSmall, fontWeight = FontWeight.Bold,
             color = if (frame.error != null) colors.error else colors.onSurface,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (frame.title.isNotBlank() && frame.original !is jp.linkserver.yajudrop.data.FilePreview.Clipboard) {
@@ -171,7 +188,7 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boole
                 if (recent) frame.remainingSeconds?.let { secs ->
                     Text(if (secs > 60) "残り約${(secs + 59) / 60}分" else "残り約${secs}秒", style = text.bodySmall)
                 }
-            } else if (!reduced) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            } else if (!reduced && frame.pairingCode == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             frame.peer?.let { Text(it, color = colors.onSurfaceVariant, style = text.bodyMedium) }
         } else {
             frame.note?.let { Text(it, color = colors.onSurfaceVariant) }

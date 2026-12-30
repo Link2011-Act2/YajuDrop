@@ -101,7 +101,6 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val nearby by app.hub.nearbyState.collectAsStateWithLifecycle()
     val quick by app.hub.quickState.collectAsStateWithLifecycle()
     val incoming by app.hub.incoming.collectAsStateWithLifecycle()
-    val auth by app.confirm.collectAsStateWithLifecycle()
     val pin by app.pin.collectAsStateWithLifecycle()
     val selection by app.files.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
@@ -333,10 +332,6 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                     { app.accept(offer) }, { app.hub.dismiss(offer) }, clipboard = offer.clipboard, yaju = offer.peer.yaju)
             }
         }
-        auth?.let { confirmation ->
-            Approval(confirmation.device, confirmation.digits, emptyList(), null, null,
-                { confirmation.result.complete(true) }, { confirmation.result.complete(false) }, true)
-        }
         tapped?.let { peer ->
             SendConfirm(peer, { tapped = null; app.begin(Action.SEND, peer) }, { tapped = null })
         }
@@ -361,11 +356,11 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
 
 @Composable
 internal fun Approval(alias: String, digits: String?, names: List<String>, size: Long?, source: String?,
-    yes: () -> Unit, no: () -> Unit, sending: Boolean = false, clipboard: Boolean = false, yaju: Boolean = false) {
+    yes: () -> Unit, no: () -> Unit, clipboard: Boolean = false, yaju: Boolean = false) {
     var details by remember { mutableStateOf(false) }
     val hasDetails = clipboard || names.isNotEmpty() || size != null
     AlertDialog(onDismissRequest = no, title = {
-        if (sending) Text("相手を確認") else Row(
+        Row(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             DeviceGlyph(yaju)
@@ -378,19 +373,18 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
                 Icon(Icons.Default.Info, if (details) "詳細を隠す" else "受信内容の詳細")
             }
         }
-    }, text = if (!sending && digits == null && !details) null else {
+    }, text = if (digits == null && !details) null else {
         {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (sending) Text(alias, style = MaterialTheme.typography.titleLarge)
                 if (digits != null) {
                     Text("相手と同じ番号か確認してください")
-                    val trace = if (BuildConfig.DEBUG) remember(digits, sending) {
+                    val trace = if (BuildConfig.DEBUG) remember(digits) {
                         var first = true
                         Modifier.drawWithContent {
                             drawContent()
                             if (first) {
                                 first = false
-                                linkTrace { "PIN drawn sending=$sending" }
+                                linkTrace { "PIN drawn sending=false" }
                             }
                         }
                     } else Modifier
@@ -419,12 +413,9 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
             }
         }
     }, confirmButton = {
-        if (sending) Button(yes) { Text("送信") }
-        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(no, Modifier.weight(1f)) { Text("拒否") }
             Button(yes, Modifier.weight(1f)) { Text("受信") }
         }
-    }, dismissButton = if (sending) {
-        { TextButton(no) { Text("キャンセル") } }
-    } else null)
+    })
 }

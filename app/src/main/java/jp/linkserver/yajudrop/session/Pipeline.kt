@@ -22,7 +22,6 @@ internal class Pipeline(
     private val frame: MutableStateFlow<Frame?>,
     private val request: Request,
     private val hub: NetworkHub,
-    private val confirmation: suspend (String, String) -> Boolean,
     private val requestPin: suspend (String, Boolean) -> String,
     private val commit: () -> Unit,
 ) : TransferEvents {
@@ -58,9 +57,10 @@ internal class Pipeline(
     override fun useLocalCover() = preset(request.preset.id)
 
     override suspend fun confirm(alias: String, digits: String): Boolean {
-        val approved = confirmation(alias, digits)
-        if (approved && job.isActive && frame.value?.phase == Phase.CONNECT) meter.phase(Phase.APPROVAL)
-        return approved
+        // Selecting the destination authorizes this side. The transport still waits for the receiver.
+        if (!job.isActive || request.action != Action.SEND || frame.value?.phase != Phase.CONNECT) return false
+        meter.phase(Phase.APPROVAL) { it.copy(pairingCode = digits) }
+        return job.isActive
     }
     override suspend fun pin(alias: String, incorrect: Boolean) = requestPin(alias, incorrect)
 

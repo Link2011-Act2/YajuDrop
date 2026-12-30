@@ -374,6 +374,20 @@ class MotionScreenTest {
         }
     }
 
+    @Test fun senderShowsPinInlineUntilReceiverAccepts() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
+        var frame by mutableStateOf(Frame(Action.SEND, Phase.APPROVAL, "sample.pdf", pairingCode = "0321"))
+        rule.setContent { PyriteTheme(dynamicColor = false) { ProgressScreen(app, frame, true) } }
+        rule.onNodeWithText("PIN: 0321").assertIsDisplayed()
+        rule.onNodeWithText("相手と合っているか確認してください").assertIsDisplayed()
+        rule.onNodeWithText("相手を確認").assertDoesNotExist()
+        rule.onNode(hasText("送信") and hasClickAction()).assertDoesNotExist()
+        rule.onNodeWithText("キャンセル").assertIsDisplayed()
+        rule.runOnIdle { frame = initial(Action.SEND, Phase.TRANSFER, 42) }
+        rule.onNodeWithText("PIN: 0321").assertDoesNotExist()
+        rule.onNodeWithText("42%").assertIsDisplayed()
+    }
+
     @Test fun progressFollowsSamplesWithoutPredictingCompletionOrCarryingOver() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
         var frame by mutableStateOf(initial(Action.SEND, Phase.TRANSFER, 0))

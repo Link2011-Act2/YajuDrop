@@ -17,7 +17,6 @@ import javax.net.ssl.SSLException
 
 data class Selection(val sources: List<Source> = emptyList(), val preview: FilePreview? = null,
     val loading: Boolean = false, val message: String? = null)
-data class Confirmation(val device: String, val digits: String, val result: CompletableDeferred<Boolean>)
 data class PinPrompt(val device: String, val incorrect: Boolean, val result: CompletableDeferred<String>)
 
 class YajuDrop : Application() {
@@ -27,7 +26,6 @@ class YajuDrop : Application() {
     internal val logo = MutableStateFlow(LogoPhase(android.os.SystemClock.elapsedRealtime() -
         kotlin.random.Random.nextLong(LogoPhase.PERIOD)))
     val frame = MutableStateFlow<Frame?>(null)
-    val confirm = MutableStateFlow<Confirmation?>(null)
     val pin = MutableStateFlow<PinPrompt?>(null)
     val files = MutableStateFlow(Selection())
     val hub by lazy { NetworkHub(this, scope, prefs, { active }, { visible }) }
@@ -176,11 +174,7 @@ class YajuDrop : Application() {
             try {
                 recovery.join()
                 journal.edit(commit = true) { putString("active", request.action.name) }
-                Pipeline(this@YajuDrop, storage, prefs, frame, request, hub, { alias, digits ->
-                    val prompt = Confirmation(alias, digits, CompletableDeferred())
-                    confirm.value = prompt
-                    try { prompt.result.await() } finally { confirm.value = null }
-                }, { alias, incorrect ->
+                Pipeline(this@YajuDrop, storage, prefs, frame, request, hub, { alias, incorrect ->
                     val prompt = PinPrompt(alias, incorrect, CompletableDeferred())
                     pin.value = prompt
                     try { prompt.result.await() } finally { pin.value = null }
@@ -194,7 +188,7 @@ class YajuDrop : Application() {
                 request.incoming?.reject()
                 val cancelled = e is CancellationException && e !is TimeoutCancellationException
                 frame.update { it?.copy(phase = if (cancelled) Phase.CANCELLED else Phase.FAILED,
-                    interruptedTransfer = it.phase == Phase.TRANSFER,
+                    pairingCode = null, interruptedTransfer = it.phase == Phase.TRANSFER,
                     error = if (cancelled) null else errorText(e, it.phase)) }
             } finally {
                 journal.edit(commit = true) { clear() }
@@ -204,7 +198,7 @@ class YajuDrop : Application() {
         task.invokeOnCompletion {
             scope.launch {
                 running = null
-                if (active) frame.update { it?.copy(phase = Phase.CANCELLED) }
+                if (active) frame.update { it?.copy(phase = Phase.CANCELLED, pairingCode = null) }
                 if (!visible) hub.stop()
                 else hub.refreshIfNeeded()
                 finish()
@@ -218,7 +212,7 @@ class YajuDrop : Application() {
         pending?.let {
             it.incoming?.reject()
             pending = null
-            frame.update { f -> f?.copy(phase = Phase.CANCELLED) }
+            frame.update { f -> f?.copy(phase = Phase.CANCELLED, pairingCode = null) }
         }
         running?.cancel()
     }

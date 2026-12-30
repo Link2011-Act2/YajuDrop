@@ -15,7 +15,7 @@ internal data class TransferNotice(
     val title: String, val percent: Int, val indeterminate: Boolean, val canCancel: Boolean,
     private val transport: String?,
 ) {
-    constructor(frame: Frame, comparing: Boolean = false, enteringPin: Boolean = false) : this(
+    constructor(frame: Frame, comparing: Boolean = frame.pairingCode != null, enteringPin: Boolean = false) : this(
         when {
             frame.phase.connecting && comparing -> "相手と同じ番号か確認してください"
             frame.phase.connecting && enteringPin -> "PINを入力してください"
@@ -78,9 +78,9 @@ class TransferService : Service() {
             monitor = app.scope.launch {
                 // An unchanged percentage during a long transfer needs no timer or Binder call.
                 var shown = initial
-                combine(app.frame.filterNotNull(), app.confirm, app.pin) { current, confirmation, pin ->
+                combine(app.frame.filterNotNull(), app.pin) { current, pin ->
                     if (current.phase.ended) null
-                    else TransferNotice(current, confirmation != null, pin != null)
+                    else TransferNotice(current, enteringPin = pin != null)
                 }.takeWhile { it != null }.filterNotNull().distinctUntilChanged().conflate()
                     .collect { next ->
                         if (shown != next) {

@@ -57,6 +57,7 @@ data class Frame(
     val outgoingCover: Preset? = null,
     val lanSampleNanos: Long? = null,
     val quickSampleNanos: Long? = null,
+    val pairingCode: String? = null,
 ) {
     val coverRatio get() = cover?.let { it.width.toFloat() / it.height } ?: outgoingCover?.aspectRatio
     val fraction get() = when {
@@ -109,7 +110,7 @@ internal class Meter(
 
     @Synchronized fun phase(phase: Phase, change: (Frame) -> Frame = { it }) {
         val now = clock()
-        state.update { it?.let(change)?.copy(phase = phase, started = now, finished = false,
+        state.update { it?.copy(pairingCode = null)?.let(change)?.copy(phase = phase, started = now, finished = false,
             bytes = 0, total = 0, speed = 0, measuredAt = 0, highBandwidth = null) }
         previous = 0
         previousTime = now

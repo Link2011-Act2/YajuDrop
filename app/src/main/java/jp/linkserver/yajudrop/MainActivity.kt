@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
     private fun receiveShare(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
         val app = application as YajuDrop
-        if (app.active || app.confirm.value != null || app.hub.incoming.value != null) {
+        if (app.active || app.hub.incoming.value != null) {
             Toast.makeText(this, "転送が終わってから共有してください", Toast.LENGTH_SHORT).show()
             return
         }
