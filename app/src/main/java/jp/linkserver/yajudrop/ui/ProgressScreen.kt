@@ -107,12 +107,13 @@ fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
                 }
             }
             val details: @Composable () -> Unit = {
-                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        if (!landscape) {
-                            stage()
-                            Spacer(Modifier.height(if (compact) 18.dp else 28.dp))
-                        }
+                Column(Modifier.fillMaxSize().padding(vertical = 12.dp)) {
+                    // Anchor the artwork to the viewport. Only the status rows scroll.
+                    if (!landscape) {
+                        stage()
+                        Spacer(Modifier.height(if (compact) 18.dp else 28.dp))
+                    }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                         Status(app, frame, reduced, compact)
                     }
                     // Keep cancellation reachable even at large font scales and in split screen.
@@ -125,7 +126,7 @@ fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
                 }
             }
             if (landscape) {
-                Row(Modifier.widthIn(max = 1000.dp), horizontalArrangement = Arrangement.spacedBy(26.dp),
+                Row(Modifier.widthIn(max = 1000.dp).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(26.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { stage() }
                     Box(Modifier.weight(1f)) { details() }

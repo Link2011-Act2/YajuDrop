@@ -436,6 +436,31 @@ class MotionScreenTest {
         assertFalse(transfer.copy(action = Action.RECEIVE, phase = Phase.COMMIT).canCancel)
     }
 
+    @Test fun artworkStaysAnchoredAcrossPinProgressAndScrolling() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
+        val start = initial(Action.SEND, Phase.CONNECT, 0).copy(total = 0)
+        var frame by mutableStateOf(start)
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                Box(Modifier.size(340.dp, 510.dp)) { ProgressScreen(app, frame, true) }
+            }
+        }
+        fun bounds() = rule.onNodeWithContentDescription(frame.status).fetchSemanticsNode().boundsInRoot
+        val anchor = bounds()
+        assertTrue(anchor.height > 0)
+        rule.runOnIdle { frame = start.copy(phase = Phase.APPROVAL, pairingCode = "0321") }
+        assertEquals(anchor, bounds())
+        rule.runOnIdle {
+            frame = start.copy(phase = Phase.TRANSFER, title = "長い名前".repeat(25), peer = "宛先",
+                total = 100_000_000, bytes = 5_000_000, speed = 1_000_000, measuredAt = SystemClock.elapsedRealtime())
+        }
+        assertEquals(anchor, bounds())
+        rule.onNodeWithText("宛先").performScrollTo().assertIsDisplayed()
+        assertEquals(anchor, bounds())
+        rule.runOnIdle { frame = frame.copy(speed = 0, peer = null, title = "x") }
+        assertEquals(anchor, bounds())
+    }
+
     @Test fun cancelStaysVisibleWithLongTitlesAndAnEstimate() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
         val now = SystemClock.elapsedRealtime()
