@@ -1,6 +1,8 @@
 package jp.linkserver.yajudrop.transfer.lan
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
@@ -44,12 +46,23 @@ class LanTransport(
             val socket = MulticastSocket(null)
             multicast = socket
             socket.reuseAddress = true
-            link.network.bindSocket(socket)
+            val systemRouting = try {
+                link.network.bindSocket(socket)
+                false
+            } catch (failure: SocketException) {
+                // A VPN may forbid explicit Network binding but allow local traffic
+                // through system routes. No request has been sent at this point.
+                val cm = context.getSystemService(ConnectivityManager::class.java)
+                if (cm.getNetworkCapabilities(cm.activeNetwork)
+                        ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) throw failure
+                client = LocalClient(host.me, id)
+                true
+            }
             socket.bind(InetSocketAddress(PORT))
             socket.networkInterface = network
             socket.timeToLive = 1
             socket.joinGroup(InetSocketAddress(group, PORT), network)
-            listening = scope.launch { listen(socket, host.me) }
+            listening = scope.launch { listen(socket, host.me, systemRouting) }
             scope.launch {
                 while (isActive) {
                     announce(socket, host.me, true)
@@ -73,7 +86,7 @@ class LanTransport(
         }
     }
 
-    private suspend fun listen(socket: MulticastSocket, local: Peer) {
+    private suspend fun listen(socket: MulticastSocket, local: Peer, systemRouting: Boolean) {
         val buf = ByteArray(8192)
         while (currentCoroutineContext().isActive) {
             val packet = DatagramPacket(buf, buf.size)
@@ -92,7 +105,10 @@ class LanTransport(
             if (json.optBoolean("announce") && pending.size < 8 && pending.add(host)) {
                 scope.launch {
                     try {
-                        found(client.register(host, peer.port, peer.fingerprint))
+                        // HTTPS registration through a VPN can advertise its gateway
+                        // as our server. Reply on the multicast interface instead.
+                        if (systemRouting) announce(socket, local, false)
+                        else found(client.register(host, peer.port, peer.fingerprint))
                     } catch (_: Exception) {
                         if (isActive) announce(socket, local, false)
                     } finally {

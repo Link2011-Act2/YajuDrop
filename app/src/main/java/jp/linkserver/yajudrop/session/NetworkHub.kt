@@ -92,7 +92,7 @@ class NetworkHub(
             }
         }
         val manager = context.getSystemService(ConnectivityManager::class.java)
-        manager.registerDefaultNetworkCallback(LanNetworks { link ->
+        manager.registerNetworkCallback(lanRequest(), LanNetworks { link ->
             scope.launch {
                 if (link == lanLink) return@launch
                 lanLink = link

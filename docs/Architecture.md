@@ -113,10 +113,14 @@ Nearbyでは格納とWi-Fi Direct接続を並行し、両方の完了後に本�
 [公式v2実装](https://github.com/localsend/localsend/blob/0ec50e5829e8cdb3e8b53379b25edccbdb42f47d/packages/core/src/http/server/v2.rs)
 を参照。UDP 224.0.0.167:53317へ通知し、登録が失敗した場合はUDPで応答する。
 TCPは利用中のローカルIPv4アドレスにバインドし、53317が使用中なら空きポートを通知する。
-[既定ネットワークの通知](https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback)
-から通信方式とアドレスがそろったときだけ待機する。携帯回線単独のプライベートIPv4アドレスは使わない。
-UDPと送信側のHTTPSを[同じネットワーク](https://developer.android.com/reference/android/net/Network)に固定し、
+[ネットワークごとの通知](https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback)
+から利用可能なLANを追跡し、Wi-Fiを優先する。VPNが既定でもトンネルのアドレスは広告しない。
+携帯回線単独、Wi-Fi Directの一時グループ、OSが通信をブロックした回線は対象外。
+VPNがLANアクセスを禁止している場合は、その制限に従う。
+通常はUDPと送信側のHTTPSを[同じネットワーク](https://developer.android.com/reference/android/net/Network)に固定し、
 Quick Shareで一時的に接続が変わっても別の回線へ探索や送信が流れないようにする。
+VPNが明示的な回線指定を拒否した場合、HTTPSはOSの経路選択に従う。
+この場合、VPNの出口が受信先として登録されないように、探索にはLAN上のUDPで応答する。
 マルチキャストロックはWi-Fi接続時だけ取得し、探索終了時に解放する。
 [Android 17のLAN権限](https://developer.android.com/privacy-and-security/local-network-permission) を確認してから開始する。
 

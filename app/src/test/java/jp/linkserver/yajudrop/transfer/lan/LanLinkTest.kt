@@ -19,7 +19,13 @@ class LanLinkTest {
         assertTrue(eligible(TRANSPORT_ETHERNET))
         assertTrue(eligible(TRANSPORT_BLUETOOTH))
         assertTrue(eligible(TRANSPORT_WIFI_AWARE))
-        assertTrue(eligible(TRANSPORT_CELLULAR, TRANSPORT_VPN))
-        assertTrue(eligible(TRANSPORT_CELLULAR, TRANSPORT_WIFI, TRANSPORT_VPN))
+        assertTrue(eligible(TRANSPORT_WIFI, TRANSPORT_CELLULAR))
+    }
+
+    @Test fun aTunnelIsNotThePhysicalLanEvenWhenItInheritsWifi() {
+        assertFalse(eligible(TRANSPORT_VPN))
+        assertFalse(eligible(TRANSPORT_CELLULAR, TRANSPORT_VPN))
+        assertFalse(eligible(TRANSPORT_WIFI, TRANSPORT_VPN))
+        assertFalse(eligible(TRANSPORT_CELLULAR, TRANSPORT_WIFI, TRANSPORT_VPN))
     }
 }
