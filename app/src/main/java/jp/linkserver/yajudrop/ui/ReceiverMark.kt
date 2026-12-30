@@ -5,7 +5,9 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import jp.linkserver.yajudrop.YajuDrop
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
@@ -70,7 +72,8 @@ internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifie
                 }
             }
         }
-        val gesture = if (app == null) Modifier else Modifier.pointerInput(app) {
+        val haptic = LocalHapticFeedback.current
+        val gesture = if (app == null) Modifier else Modifier.pointerInput(app, haptic) {
             fun finish() {
                 if (!held.value) return
                 resume()
@@ -81,6 +84,7 @@ internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifie
             try {
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         // Sample at touch time, even if automatic animation frames were paused.
                         if (!following.value) angle.floatValue = clock?.degrees(SystemClock.elapsedRealtime())
                             ?: angle.floatValue
