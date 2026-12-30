@@ -1,4 +1,5 @@
 /.ai-local/
+design/
 .gradle/
 .kotlin/
 .idea/
