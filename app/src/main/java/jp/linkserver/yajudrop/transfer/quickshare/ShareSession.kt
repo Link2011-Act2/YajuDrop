@@ -2,6 +2,8 @@ package jp.linkserver.yajudrop.transfer.quickshare
 
 import android.content.Context
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.system.Os
@@ -23,11 +25,24 @@ internal class ShareSession(
     private val context: Context,
     private val client: ConnectionsClient,
     val token: Long,
-    val endpoint: String,
+    endpoint: String,
     val alias: String,
     private val workspace: File,
     private val events: IQuickEvents,
 ) {
+    var endpoint = endpoint
+        private set
+
+    var expectedHost: ByteArray? = null
+    private var callbackLink = false
+
+    fun acceptCallback(id: String, pin: String) {
+        check(!invited.isCompleted)
+        callbackLink = true
+        endpoint = id
+        invited.complete(pin)
+    }
+
     val invited = CompletableDeferred<String>()
     val connected = CompletableDeferred<Unit>()
     val decision = CompletableDeferred<String?>()
@@ -119,6 +134,24 @@ internal class ShareSession(
         withTimeoutOrNull(5_000) { ended.await() }
     }
 
+    // Limit the performance lock to bulk reception on platforms that still
+    // implement it. From API 34 this mode becomes a low-latency lock instead.
+    @Suppress("DEPRECATION")
+    private fun receptionLock(bytes: Long): WifiManager.WifiLock? {
+        if (bytes < 8L * 1024 * 1024 || Build.VERSION.SDK_INT >= 34) return null
+        return try {
+            context.applicationContext.getSystemService(WifiManager::class.java)
+                ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "YajuDrop:receive")
+                ?.apply { acquire() }
+        } catch (_: SecurityException) {
+            null // The radio may still be usable without the optional lock.
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: IllegalStateException) {
+            null
+        }
+    }
+
     suspend fun receive(pin: String) {
         pair()
         val intro = try {
@@ -157,10 +190,12 @@ internal class ShareSession(
         events.progress(token, 0, intro.size, quality)
         coroutineScope {
             val preview = launch(Dispatchers.IO) { probe(headerUri.await()) }
+            val lock = receptionLock(intro.size)
             try {
                 write(ShareProtocol.response(ShareProtocol.ACCEPT))
                 watch()
             } finally {
+                lock?.release()
                 preview.cancel()
             }
         }
@@ -242,8 +277,12 @@ internal class ShareSession(
             // is a separate decision. Unexpected FILE or STREAM payloads are cancelled.
             client.acceptConnection(endpoint, callback).await()
             connected.await()
-            write(ShareProtocol.key())
+            // With reversed link roles, the initiator can still be processing the
+            // connection result when the host gets SUCCESS. Its first key frame
+            // proves the control channel is ready in both directions.
+            if (!callbackLink) write(ShareProtocol.key())
             if (read() != ShareFrame.Key) throw PeerChanged()
+            if (callbackLink) write(ShareProtocol.key())
             write(ShareProtocol.unpaired())
             if (read() != ShareFrame.Unpaired) throw PeerChanged()
         }

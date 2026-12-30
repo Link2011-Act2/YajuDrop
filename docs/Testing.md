@@ -218,7 +218,7 @@ adb -s <送信側> shell am instrument -w -r -e class jp.linkserver.yajudrop.Qui
   標準の受信画面またはYajuDropを別端末で開く。
   [通常の広告ヘッダー](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/connections/implementation/mediums/ble/ble_advertisement_header.cc)
   と[拡張広告](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/connections/implementation/mediums/ble/ble_advertisement.cc)
-  の両方を調べる。サービスが別々に届く場合もある。Bluetoothアドレスや広告本文は記録しない。
+  の両方を調べる。Bluetoothアドレスや広告本文は記録しない。
   標準サービスの広告やBloomフィルターの偽陽性もあるので、相手の確認と往復転送は別途実施する。
 
 ### Quick Share用プロセスの終了と復帰
@@ -262,6 +262,8 @@ Wi-Fi以外のLANやVPNを使用していない試験端末で `-e switchWifi tr
 を使う。携帯回線にプライベートIPv4が割り当てられていてもLocalSendを開始せず、
 Quick Shareを利用できることを検査する。
 
+### YajuDrop同士の双方向転送
+
 両端末にテストAPKを入れ、受信試験を先に開始する。両方に同じ `-e transport QUICK_SHARE`
 または `-e transport LAN` を付け、送信側に `-e localAlias YD-QA-A -e quickPeer YD-QA-B`、
 受信側に `-e localAlias YD-QA-B -e quickPeer YD-QA-A` を指定する。LAN試験は同一Wi-Fiに接続し
@@ -271,6 +273,14 @@ Quick Shareを利用できることを検査する。
 
 受信側の広告が見えていても、BLEでの接続が確立するとは限らない。探索成功、番号照合、
 ファイル受信、復元を別々に確認し、番号表示前の失敗を受信拒否として扱わない。
+
+直接転送の速度比較では、Android 10または11側だけをWi-Fiに接続し、Android 12以降の端末は
+Wi-Fiをオンのまま未接続にする。両方に `-e blocks 1024 -e reportPhases true`、
+受信側に `-e ordinary false -e expectedCover MUR` を追加し、役割を交互に入れ替える。
+各回で事前の接続状態への復帰を待ち、転送時のインターフェース、媒体、回線切り替え時間、
+送信側の `CONNECT` から `TRANSFER`、`TRANSFER` から `DONE` を分けて記録する。
+承認時間を含む全体時間も比較する。受信側のSHA-256、失敗・キャンセル時のロック解放、
+8 MiB未満および標準端末での通常接続も確認する。
 
 ### 大容量の直接受信
 

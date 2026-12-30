@@ -1,12 +1,18 @@
 package jp.linkserver.yajudrop.transfer.quickshare
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.RemoteException
+import android.os.SystemClock
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.*
 import jp.linkserver.yajudrop.data.Storage
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
@@ -17,19 +23,23 @@ internal class QuickRadio(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val client = Nearby.getConnectionsClient(context)
-    private val local = Endpoint.encode(alias)
+    private val local = LinkRoles.advertise(Endpoint.encode(alias), legacy = Build.VERSION.SDK_INT <= 30)
     private val strategy = Strategy.P2P_POINT_TO_POINT
     private val workspace = Storage(context).work
     private var advertising = false
     private var scan: EndpointDiscoveryCallback? = null
     private var discoveryJob: Job? = null
     private var active: ShareSession? = null
-    private val invitations = FastInitiation(context) {
+    private val clients = mutableMapOf<String, ByteArray>()
+    private var expectedCallback: ByteArray? = null
+    private var lookup: Job? = null
+    private var nextLookup = 0L
+    private val invitations = FastInitiation(context, local, ::findSender) {
         scope.launch {
             // Android may change the system service's advertising mode on fast initiation.
             // Re-announce our public endpoint once, after that transition has settled.
             delay(2_800)
-            if (advertising && active == null) {
+            if (advertising && active == null && lookup?.isActive != true) {
                 client.stopAdvertising()
                 advertise()
             }
@@ -74,6 +84,8 @@ internal class QuickRadio(
             return
         }
         if (scan != null) return
+        lookup?.cancel()
+        clients.clear()
         discoveryJob = scope.launch {
             invitations.signal()
             val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
@@ -109,13 +121,69 @@ internal class QuickRadio(
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
             if (scan !== this || info.serviceId != Endpoint.SERVICE) return
             val name = Endpoint.name(info.endpointInfo) ?: return
+            if (LinkRoles.isClient(info.endpointInfo)) clients[id] = info.endpointInfo
+            else clients.remove(id)
             foundPeer = true
             notify { found(id, name) }
         }
 
         override fun onEndpointLost(id: String) {
-            if (scan === this) notify { lost(id) }
+            if (scan === this) {
+                clients.remove(id)
+                notify { lost(id) }
+            }
         }
+    }
+
+    // Some older phones run a second AP alongside their existing Wi-Fi connection.
+    // For a large direct send let the disconnected, newer phone advertise the link.
+    // Do not change which user sends the introduction or approves the file.
+    private fun findSender(sender: ByteArray) {
+        val now = SystemClock.elapsedRealtime()
+        if (!advertising || active != null || scan != null || lookup?.isActive == true || now < nextLookup) return
+        nextLookup = now + 12_000
+        lookup = scope.launch {
+            val match = CompletableDeferred<Pair<String, ByteArray>>()
+            val callback = object : EndpointDiscoveryCallback() {
+                override fun onEndpointLost(id: String) {}
+                override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
+                    if (info.serviceId == Endpoint.SERVICE && LinkRoles.matches(info.endpointInfo, sender)) {
+                        match.complete(id to info.endpointInfo)
+                    }
+                }
+            }
+            val (id, remote) = try {
+                withTimeoutOrNull(4_500) {
+                    val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
+                    client.startDiscovery(Endpoint.SERVICE, callback, options).await()
+                    match.await()
+                }
+            } catch (_: ApiException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            } finally {
+                client.stopDiscovery()
+            } ?: return@launch
+            if (!advertising || active != null || scan != null) return@launch
+            val name = Endpoint.name(remote) ?: return@launch
+            val incoming = ShareSession(context, client, UUID.randomUUID().leastSignificantBits,
+                id, name, workspace, events)
+            lookup = null
+            incoming.expectedHost = remote
+            runSession(incoming) {
+                val pin = withTimeout(8_000) {
+                    request(LinkRoles.callback(local), id, ConnectionType.DISRUPTIVE)
+                    invited.await()
+                }
+                receive(pin)
+            }
+        }
+    }
+
+    private suspend fun request(info: ByteArray, id: String, mode: Int) {
+        val options = ConnectionOptions.Builder().setConnectionType(mode).setLowPower(false).build()
+        client.requestConnection(info, id, lifecycle, options).awaitConnectionRequest()
     }
 
     private fun notify(block: IQuickEvents.() -> Unit) {
@@ -140,6 +208,13 @@ internal class QuickRadio(
             }
             val pin = Endpoint.pin(token)
             if (info.isIncomingConnection) {
+                if (LinkRoles.isCallback(info.endpointInfo)) {
+                    if (session != null && session.alias == name && !session.invited.isCompleted &&
+                        info.endpointInfo.contentEquals(expectedCallback)) {
+                        session.acceptCallback(id, pin)
+                    } else client.rejectConnection(id)
+                    return
+                }
                 if (session != null || !advertising) {
                     client.rejectConnection(id)
                     return
@@ -147,7 +222,8 @@ internal class QuickRadio(
                 val incoming = ShareSession(context, client, UUID.randomUUID().leastSignificantBits,
                     id, name, workspace, events)
                 runSession(incoming) { receive(pin) }
-            } else if (session != null && session.endpoint == id && session.alias == name) {
+            } else if (session != null && session.endpoint == id && session.alias == name &&
+                session.expectedHost?.contentEquals(info.endpointInfo) != false) {
                 session.invited.complete(pin)
             } else {
                 client.rejectConnection(id)
@@ -172,6 +248,7 @@ internal class QuickRadio(
     }
 
     private fun runSession(session: ShareSession, operation: suspend ShareSession.() -> Unit) {
+        lookup?.cancel()
         active = session
         scope.launch {
             var error: Exception? = null
@@ -188,6 +265,28 @@ internal class QuickRadio(
         }
     }
 
+    private suspend fun ShareSession.tryCallback(peer: ByteArray, size: Long) {
+        if (!advertising || Endpoint.name(peer) != alias) return
+        val cm = this@QuickRadio.context.getSystemService(ConnectivityManager::class.java)
+        val wifi = cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val hint = LinkRoles.invite(local, peer, size, wifi) ?: return
+        val unavailable = CompletableDeferred<Unit>()
+        expectedCallback = LinkRoles.callback(peer)
+        try {
+            invitations.stopSignal()
+            invitations.signal(hint) { unavailable.complete(Unit) }
+            withTimeoutOrNull(8_000) {
+                select<Unit> {
+                    invited.onAwait { }
+                    unavailable.onAwait { }
+                }
+            }
+        } finally {
+            expectedCallback = null
+            invitations.stopSignal()
+        }
+    }
+
     fun send(token: Long, endpoint: String, alias: String, directory: String, name: String) {
         if (active != null) {
             notify { failed(token, QuickFailure.BUSY.ordinal) }
@@ -198,9 +297,8 @@ internal class QuickRadio(
             // As in Google's sender, prefer high bandwidth for files over 1 MB.
             val size = withContext(Dispatchers.IO) { java.io.File(workspace.quickDirectory(directory), "encoded.png").length() }
             val mode = if (size > 1_000_000) ConnectionType.DISRUPTIVE else ConnectionType.BALANCED
-            val options = ConnectionOptions.Builder().setConnectionType(mode)
-                .setLowPower(false).build()
-            withTimeout(60_000) { client.requestConnection(local, endpoint, lifecycle, options).awaitConnectionRequest() }
+            clients[endpoint]?.let { tryCallback(it, size) }
+            if (!invited.isCompleted) withTimeout(60_000) { request(local, endpoint, mode) }
             send(directory, name)
         }
     }
@@ -214,6 +312,7 @@ internal class QuickRadio(
     }
 
     fun stopAdvertising() {
+        lookup?.cancel()
         invitations.stop()
         discover(false)
         if (advertising) {

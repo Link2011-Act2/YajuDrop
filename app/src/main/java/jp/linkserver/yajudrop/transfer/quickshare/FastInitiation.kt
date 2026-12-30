@@ -12,26 +12,36 @@ import android.os.SystemClock
  * send sheet opens. This is a wake-up hint only. Do not collect addresses or trust it as
  * identification. One burst may contain hundreds of identical advertisements.
  */
-internal class FastInitiation(context: Context, private val onBurst: () -> Unit) : ScanCallback() {
+internal class FastInitiation(
+    context: Context,
+    private val local: ByteArray,
+    private val onInvite: (ByteArray) -> Unit,
+    private val onBurst: () -> Unit,
+) : ScanCallback() {
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private var scanner: BluetoothLeScanner? = null
     private val bursts = InvitationBursts()
     private val uuid = ParcelUuid.fromString("0000fe2c-0000-1000-8000-00805f9b34fb")
+    private val roleUuid = ParcelUuid.fromString("b5302e45-db75-4d87-9d53-b277c0e01b45")
     private var invitation: AdvertiseCallback? = null
     private var advertiser: BluetoothLeAdvertiser? = null
 
-    /** Only while searching from the send screen. Let a receiver re-announce its
-     * endpoint if the stock service owns Bluetooth. Never request a user alert. */
+    /** Silent wake-up during discovery, or a targeted role hint during connection. */
     @SuppressLint("MissingPermission")
-    fun signal() {
+    fun signal(hint: ByteArray? = null, unavailable: () -> Unit = {}) {
         if (invitation != null) return
         try {
-            val sender = manager?.adapter?.bluetoothLeAdvertiser ?: return
+            val sender = manager?.adapter?.bluetoothLeAdvertiser ?: return unavailable()
+            val mode = if (hint == null) AdvertiseSettings.ADVERTISE_MODE_BALANCED
+                else AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY
             val options = AdvertiseSettings.Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+                .setAdvertiseMode(mode)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW)
                 .setConnectable(false).setTimeout(8_000).build()
-            val data = AdvertiseData.Builder().addServiceData(uuid, FastInitBeacon.silent()).build()
+            val data = AdvertiseData.Builder().apply {
+                if (hint == null) addServiceData(uuid, FastInitBeacon.silent())
+                else addServiceData(roleUuid, hint)
+            }.build()
             val callback = object : AdvertiseCallback() {
                 override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
                     // The user can leave this screen while registration is in flight.
@@ -42,6 +52,7 @@ internal class FastInitiation(context: Context, private val onBurst: () -> Unit)
                     if (invitation === this) {
                         invitation = null
                         advertiser = null
+                        unavailable()
                     }
                 }
             }
@@ -51,6 +62,7 @@ internal class FastInitiation(context: Context, private val onBurst: () -> Unit)
         } catch (_: RuntimeException) {
             // Some chipsets have no spare advertising slot. Connections still scans.
             stopSignal()
+            unavailable()
         }
     }
 
@@ -70,7 +82,11 @@ internal class FastInitiation(context: Context, private val onBurst: () -> Unit)
             val filter = ScanFilter.Builder().setServiceData(uuid, FastInitBeacon.model).build()
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
             scanner = source
-            source.startScan(listOf(filter), settings, this)
+            val filters = mutableListOf(filter)
+            if (LinkRoles.isClient(local)) {
+                filters += ScanFilter.Builder().setServiceData(roleUuid, LinkRoles.id(local)).build()
+            }
+            source.startScan(filters, settings, this)
         } catch (_: SecurityException) {
             scanner = null
         } catch (_: IllegalStateException) {
@@ -80,7 +96,12 @@ internal class FastInitiation(context: Context, private val onBurst: () -> Unit)
 
     override fun onScanResult(callbackType: Int, result: ScanResult) {
         if (scanner == null) return
-        val bytes = result.scanRecord?.getServiceData(uuid) ?: return
+        val record = result.scanRecord ?: return
+        record.getServiceData(roleUuid)?.let { hint ->
+            LinkRoles.sender(local, hint)?.let(onInvite)
+            return
+        }
+        val bytes = record.getServiceData(uuid) ?: return
         if (!FastInitBeacon.matches(bytes)) return
         if (bursts.detect(SystemClock.elapsedRealtime())) onBurst()
     }

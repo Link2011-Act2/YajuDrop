@@ -1,0 +1,43 @@
+package jp.linkserver.yajudrop.transfer.quickshare
+
+/**
+ * Optional role negotiation between two public endpoints. These are routing hints,
+ * never credentials. Both users still check the PIN of the actual connection.
+ */
+internal object LinkRoles {
+    // Private TLV after the public device name. Unknown TLVs are skipped by Share.
+    private val prefix = byteArrayOf(0xf1.toByte(), 4, 89, 68, 1)
+    private const val HOST = 1
+    private const val CLIENT = 2
+    private const val CALLBACK = 3
+    private const val ID_SIZE = 6
+
+    fun advertise(base: ByteArray, legacy: Boolean): ByteArray =
+        base + prefix + (if (legacy) CLIENT else HOST).toByte()
+
+    private fun role(info: ByteArray): Int {
+        val start = info.size - prefix.size - 1
+        if (start <= 18 || start != 18 + (info[17].toInt() and 255)) return 0
+        if (!prefix.indices.all { info[start + it] == prefix[it] }) return 0
+        return info.last().toInt()
+    }
+
+    fun isClient(info: ByteArray) = role(info) == CLIENT
+    fun isCallback(info: ByteArray) = role(info) == CALLBACK
+    fun callback(info: ByteArray) = info.copyOf().apply { this[lastIndex] = CALLBACK.toByte() }
+
+    // The first six random bytes change with each advertisement session.
+    fun id(info: ByteArray) = info.copyOfRange(1, 1 + ID_SIZE)
+
+    fun invite(local: ByteArray, peer: ByteArray, size: Long, wifiConnected: Boolean): ByteArray? {
+        if (size < 8L * 1024 * 1024 || wifiConnected || role(local) != HOST || !isClient(peer)) return null
+        return id(peer) + id(local)
+    }
+
+    fun sender(local: ByteArray, hint: ByteArray): ByteArray? {
+        if (!isClient(local) || hint.size != ID_SIZE * 2 || !hint.copyOf(ID_SIZE).contentEquals(id(local))) return null
+        return hint.copyOfRange(ID_SIZE, hint.size)
+    }
+
+    fun matches(info: ByteArray, sender: ByteArray) = role(info) == HOST && id(info).contentEquals(sender)
+}
