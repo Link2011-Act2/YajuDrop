@@ -69,6 +69,7 @@ internal class ShareSession(
     private var lastReport = 0L
     private var reportedBytes = 0L
     private var hostDirect: Boolean? = null
+    private var negotiateChannels = false
     @Volatile private var bulkComplete = false
     private var closed = false
     private var terminal: Long? = null
@@ -318,7 +319,7 @@ internal class ShareSession(
     private suspend fun tryDirect(meta: ShareFile, file: File, sending: Boolean): Boolean {
         val host = hostDirect ?: return false
         if (meta.size < DirectLink.MIN_SIZE) return false
-        return DirectLink(context, ::write, ::read).open(host) { socket, activity ->
+        return DirectLink(context, ::write, ::read).open(host, negotiateChannels) { socket, activity ->
             val job = currentCoroutineContext().job
             var last = 0L
             fun progress(bytes: Long) {
@@ -384,15 +385,17 @@ internal class ShareSession(
             // connection result when the host gets SUCCESS. Its first key frame
             // proves the control channel is ready in both directions.
             val local = if (direct && allowDirect) DirectLink.capability(context) else null
-            if (!callbackLink) write(ShareProtocol.key(local))
+            val channels = local?.channels == true
+            if (!callbackLink) write(ShareProtocol.key(local?.onFiveGhz, channels))
             when (val key = read()) {
                 is ShareFrame.DirectKey -> if (local != null) {
-                    hostDirect = DirectOffer.host(sender, local, key.onFiveGhz)
+                    hostDirect = DirectOffer.host(sender, local.onFiveGhz, key.onFiveGhz)
+                    negotiateChannels = channels && key.channels
                 }
                 ShareFrame.Key -> Unit
                 else -> throw PeerChanged()
             }
-            if (callbackLink) write(ShareProtocol.key(local))
+            if (callbackLink) write(ShareProtocol.key(local?.onFiveGhz, channels))
             write(ShareProtocol.unpaired())
             if (read() != ShareFrame.Unpaired) throw PeerChanged()
         }

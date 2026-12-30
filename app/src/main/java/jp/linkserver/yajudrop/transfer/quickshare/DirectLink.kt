@@ -1,6 +1,7 @@
 package jp.linkserver.yajudrop.transfer.quickshare
 
 import android.content.Context
+import android.net.wifi.WifiAvailableChannel
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
@@ -27,15 +28,35 @@ internal class DirectLink(
 ) {
     companion object {
         const val MIN_SIZE = 16L shl 20
+        // Public WifiManager channel queries require inclusion of DFS channels.
+        private const val FIVE_GHZ_WITH_DFS = 6
+
+        private fun candidates(context: Context): Set<Int> {
+            if (Build.VERSION.SDK_INT < 34) return emptySet()
+            return try {
+                val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
+                // These are scan hints only. Some drivers report no GO entries
+                // even for groups they can create. Never assume a channel is
+                // allowed for hosting just because a client can scan it.
+                wifi.getUsableChannels(FIVE_GHZ_WITH_DFS, WifiAvailableChannel.OP_MODE_WIFI_DIRECT_CLI)
+                    .map { it.frequencyMhz }.filter { it in 5000..5895 }
+                    .toSortedSet().take(DirectChannels.MAX_COUNT).toSet()
+            } catch (_: SecurityException) {
+                emptySet()
+            } catch (_: UnsupportedOperationException) {
+                emptySet()
+            }
+        }
 
         @Suppress("DEPRECATION")
-        fun capability(context: Context): Boolean? {
+        fun capability(context: Context): ShareFrame.DirectKey? {
             if (Build.VERSION.SDK_INT < 31 ||
                 !context.packageManager.hasSystemFeature("android.hardware.wifi.direct")) return null
             return try {
                 val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
-                if (wifi.isWifiEnabled && wifi.is5GHzBandSupported) wifi.connectionInfo.frequency in 5000..5895
-                else null
+                if (!wifi.isWifiEnabled || !wifi.is5GHzBandSupported) return null
+                val frequency = wifi.connectionInfo.frequency
+                ShareFrame.DirectKey(frequency in 5000..5895, Build.VERSION.SDK_INT >= 34 && frequency <= 0)
             } catch (_: SecurityException) { null }
         }
     }
@@ -45,10 +66,20 @@ internal class DirectLink(
         DirectOffer.decode(next.bytes)
     }
 
-    suspend fun open(host: Boolean, transfer: StreamTransfer): Boolean =
-        attempt(host, false, transfer) || attempt(host, true, transfer)
+    suspend fun open(host: Boolean, negotiateChannels: Boolean, transfer: StreamTransfer): Boolean {
+        if (negotiateChannels) {
+            // Exchange only after both users accept. Never publish channel lists in discovery.
+            val local = withContext(Dispatchers.IO) { candidates(context) }
+            send(DirectOffer.encode(DirectChannels.encode(local)))
+            val peer = DirectChannels.decode(message())
+            for (plan in DirectChannels.plan(host, local, peer)) {
+                if (attempt(plan.host, false, plan.frequency, transfer)) return true
+            }
+        } else if (attempt(host, false, 0, transfer)) return true
+        return attempt(host, true, 0, transfer)
+    }
 
-    private suspend fun attempt(host: Boolean, fallback: Boolean, transfer: StreamTransfer): Boolean {
+    private suspend fun attempt(host: Boolean, fallback: Boolean, preferred: Int, transfer: StreamTransfer): Boolean {
         val offer = if (host) null else {
             val message = message()
             if (message == DirectOffer.SKIP) return false
@@ -61,9 +92,13 @@ internal class DirectLink(
         var committed = false
         try {
             @Suppress("DEPRECATION")
-            val frequency = offer?.frequency ?: if (fallback) 0 else
-                context.applicationContext.getSystemService(WifiManager::class.java)
+            val frequency = when {
+                offer != null -> offer.frequency
+                fallback -> 0
+                preferred != 0 -> preferred
+                else -> context.applicationContext.getSystemService(WifiManager::class.java)
                     .connectionInfo.frequency.takeIf { it in 5000..5895 } ?: 0
+            }
             return context.withDirectGroup(name, password, host, frequency, fallback) { link ->
                 if (offer == null) {
                     val identity = withContext(Dispatchers.IO) { androidIdentity() }

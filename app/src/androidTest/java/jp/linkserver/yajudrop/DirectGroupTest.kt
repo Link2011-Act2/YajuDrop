@@ -22,9 +22,10 @@ class DirectGroupTest {
         val start = SystemClock.elapsedRealtime()
         fun report(value: String) = inst.sendStatus(0, Bundle().apply { putString("p2p", value) })
         runBlocking {
-            require(!host || !args.containsKey("freq"))
+            val frequency = args.getString("freq", "0").toInt()
+            require(frequency == 0 || frequency in 5000..5895)
             inst.targetContext.withDirectGroup("DIRECT-${key.take(16)}", key.drop(16), host,
-                args.getString("freq", "0").toInt()) { link ->
+                frequency) { link ->
                 report("ready ${link.frequency} MHz in ${SystemClock.elapsedRealtime() - start}ms")
                 val port = 44192
                 if (host) ServerSocket(port, 1, link.local).use {
