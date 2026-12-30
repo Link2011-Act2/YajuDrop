@@ -115,19 +115,25 @@ internal class DirectLink(
                             DirectOffer.JOINED -> Unit
                             else -> throw PeerChanged()
                         }
-                        linkTrace { "TCP accept" }
-                        val socket = withContext(Dispatchers.IO) { listener.accept() }
-                        secure(socket, tls, group, true, transfer)
+                        retryHandshake {
+                            linkTrace { "TCP accept" }
+                            val socket = withContext(Dispatchers.IO) { listener.accept() }
+                            secure(socket, tls, group, true, transfer)
+                        }
                     }
                 } else {
                     val tls = SSLContext.getInstance("TLS").apply {
                         init(null, arrayOf(PeerTrust(offer.fingerprint)), null)
                     }
-                    linkTrace { "TCP connect" }
-                    link.withOwnerSocket(offer.port) { socket ->
-                        committed = true
-                        send(DirectOffer.encode(DirectOffer.JOINED))
-                        secure(socket, tls, offer, false, transfer)
+                    retryHandshake {
+                        linkTrace { "TCP connect" }
+                        link.withOwnerSocket(offer.port) { socket ->
+                            if (!committed) {
+                                committed = true
+                                send(DirectOffer.encode(DirectOffer.JOINED))
+                            }
+                            secure(socket, tls, offer, false, transfer)
+                        }
                     }
                 }
                 true
@@ -139,6 +145,22 @@ internal class DirectLink(
                 e !is SecurityException && e !is UnsupportedOperationException) throw e
             send(DirectOffer.encode(DirectOffer.SKIP))
             return false
+        }
+    }
+
+    private class LostHandshake(val failure: IOException) : IOException(failure)
+
+    private suspend fun retryHandshake(connect: suspend () -> Unit) {
+        repeat(2) { attempt ->
+            try {
+                connect()
+                return
+            } catch (e: LostHandshake) {
+                currentCoroutineContext().ensureActive()
+                if (attempt != 0) throw e.failure
+                linkTrace { "TLS retry type=${e.failure.javaClass.simpleName}" }
+                delay(180)
+            }
         }
     }
 
@@ -166,7 +188,12 @@ internal class DirectLink(
                         socket.useClientMode = !host
                         socket.enabledProtocols = arrayOf("TLSv1.3")
                         linkTrace { "TLS start" }
-                        socket.startHandshake()
+                        try {
+                            socket.startHandshake()
+                        } catch (e: IOException) {
+                            if (canRetryHandshake(e)) throw LostHandshake(e)
+                            throw e
+                        }
                         linkTrace { "TLS connected" }
                         // The client pins the owner's certificate. The owner requires the
                         // one-use ticket sent separately over the PIN-verified channel.

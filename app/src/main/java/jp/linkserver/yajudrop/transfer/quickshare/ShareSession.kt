@@ -40,6 +40,11 @@ internal class ShareSession(
     var expectedTarget: String? = null
     private var callbackLink = false
 
+    fun selectEndpoint(id: String) {
+        check(!invited.isCompleted && !connected.isCompleted && !offerStarted)
+        endpoint = id
+    }
+
     fun acceptCallback(id: String, pin: String) {
         check(!invited.isCompleted)
         callbackLink = true

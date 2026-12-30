@@ -49,6 +49,14 @@ internal suspend fun <T> Context.withDirectGroup(
         manager.requestGroupInfo(channel) { result.complete(it) }
         return result.await()
     }
+    // Wi-Fi Direct can be invisible to ConnectivityManager callbacks. Query
+    // the P2P service instead of mistaking an existing AP or VPN for this link.
+    @Suppress("DEPRECATION")
+    suspend fun connected(): Boolean {
+        val result = CompletableDeferred<Boolean>()
+        manager.requestNetworkInfo(channel) { result.complete(it?.isConnected == true) }
+        return result.await()
+    }
     suspend fun action(call: (WifiP2pManager.ActionListener) -> Unit) {
         val result = CompletableDeferred<Unit>()
         call(object : WifiP2pManager.ActionListener {
@@ -95,6 +103,7 @@ internal suspend fun <T> Context.withDirectGroup(
                 }
             }
             var ready: DirectGroup? = null
+            var connectedAddress: Inet4Address? = null
             while (ready == null) {
                 delay(100)
                 val current = group() ?: continue
@@ -111,7 +120,21 @@ internal suspend fun <T> Context.withDirectGroup(
                 val owner = result.await().groupOwnerAddress as? Inet4Address ?: continue
                 val iface = NetworkInterface.getByName(current.getInterface()) ?: continue
                 val local = iface.inetAddresses.toList().filterIsInstance<Inet4Address>().firstOrNull() ?: continue
-                if ((owner == local) == host) ready = DirectGroup(owner, local, current.frequency)
+                if ((owner == local) != host) continue
+                if (!host) {
+                    // Android can destroy early TCP sockets when installing the route.
+                    // Require CONNECTED and the same group/address on the next poll.
+                    if (!connected()) {
+                        connectedAddress = null
+                        continue
+                    }
+                    if (connectedAddress != local) {
+                        connectedAddress = local
+                        continue
+                    }
+                    linkTrace { "client network connected" }
+                }
+                ready = DirectGroup(owner, local, current.frequency)
             }
             ready
         }

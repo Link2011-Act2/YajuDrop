@@ -32,14 +32,17 @@ internal class QuickRadio(
     private var active: ShareSession? = null
     private val clients = mutableMapOf<String, ByteArray>()
     private val bulkTargets = mutableMapOf<String, String>()
+    private val lastSeen = mutableMapOf<String, Long>()
     private var expectedCallback: ByteArray? = null
     private var lookup: Job? = null
     private var nextLookup = 0L
     private val invitations = FastInitiation(context, local, direct, ::findSender) {
-        scope.launch {
+        // Only the public registration competes with the system receiver.
+        // Restarting the private one invalidates endpoints already visible to a sender.
+        if (!direct) scope.launch {
             // Android may change the system service's advertising mode on fast initiation.
             // Re-announce our public endpoint once, after that transition has settled.
-            delay(if (direct) 4_000 else 2_800)
+            delay(2_800)
             if (advertising && active == null && lookup?.isActive != true) {
                 client.stopAdvertising()
                 advertise()
@@ -101,6 +104,7 @@ internal class QuickRadio(
         lookup?.cancel()
         clients.clear()
         bulkTargets.clear()
+        lastSeen.clear()
         discoveryJob = scope.launch {
             if (signal) invitations.signal()
             val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
@@ -143,6 +147,7 @@ internal class QuickRadio(
             if (direct && LinkRoles.supportsBulk(info.endpointInfo)) {
                 bulkTargets[id] = LinkRoles.target(info.endpointInfo)
             } else bulkTargets.remove(id)
+            if (direct) lastSeen[id] = SystemClock.elapsedRealtime()
             foundPeer = true
             linkTrace { "discovery found private=$direct bulk=${id in bulkTargets}" }
             notify { found(id, name, LinkRoles.target(info.endpointInfo)) }
@@ -152,6 +157,7 @@ internal class QuickRadio(
             if (scan === this) {
                 clients.remove(id)
                 bulkTargets.remove(id)
+                lastSeen.remove(id)
                 notify { lost(id) }
             }
         }
@@ -208,6 +214,32 @@ internal class QuickRadio(
         linkTrace { "request start private=$direct controlOnly=$controlOnly" }
         client.requestConnection(info, id, lifecycle, options).awaitConnectionRequest()
         linkTrace { "request submitted" }
+    }
+
+    // Discovery is stopped while encoding. A selected endpoint may already have
+    // expired. Match the full salted advertisement, never a device name alone.
+    private suspend fun ShareSession.refreshTarget(target: String, requireBulk: Boolean) {
+        check(direct && target.isNotEmpty() && !invited.isCompleted)
+        val result = CompletableDeferred<String>()
+        val callback = object : EndpointDiscoveryCallback() {
+            override fun onEndpointLost(id: String) = Unit
+            override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
+                if (info.serviceId == serviceId && LinkRoles.accepts(target, info.endpointInfo) &&
+                    (!requireBulk || LinkRoles.supportsBulk(info.endpointInfo))) result.complete(id)
+            }
+        }
+        linkTrace { "discovery recheck" }
+        try {
+            val match = withTimeout(6_000) {
+                val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
+                client.startDiscovery(serviceId, callback, options).await()
+                result.await()
+            }
+            linkTrace { "discovery verified changed=${endpoint != match}" }
+            selectEndpoint(match)
+        } finally {
+            client.stopDiscovery()
+        }
     }
 
     private fun notify(block: IQuickEvents.() -> Unit) {
@@ -348,7 +380,22 @@ internal class QuickRadio(
                 if (!LinkRoles.accepts(target, it)) throw PeerChanged()
                 tryCallback(it, size)
             }
-            if (!invited.isCompleted) withTimeout(60_000) { request(local, endpoint, mode, controlOnly) }
+            if (!invited.isCompleted) withTimeout(60_000) {
+                val recheck = direct && target.isNotEmpty() && clients[endpoint] == null
+                val seen = lastSeen[endpoint]
+                if (recheck && (seen == null || SystemClock.elapsedRealtime() - seen >= 4_000)) {
+                    refreshTarget(target, controlOnly)
+                }
+                try {
+                    request(local, outgoing.endpoint, mode, controlOnly)
+                } catch (e: TransferStopped) {
+                    val status = (e.cause as? ApiException)?.statusCode
+                    if (!recheck || invited.isCompleted || !canRetryRequest(status)) throw e
+                    linkTrace { "request retry status=$status" }
+                    refreshTarget(target, controlOnly)
+                    request(local, outgoing.endpoint, mode, controlOnly)
+                }
+            }
             send(directory, name, allowDirect = controlOnly)
         }
     }
