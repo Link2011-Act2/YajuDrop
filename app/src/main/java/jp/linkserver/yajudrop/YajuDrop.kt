@@ -67,12 +67,12 @@ class YajuDrop : Application() {
         if (remaining.isEmpty()) clearSelection() else loadSelection(remaining.size) { remaining[it] }
     }
 
-    fun paste(clip: android.content.ClipData?) {
+    fun paste(clip: android.content.ClipData?, error: String = "貼り付けられない内容です") {
         if (clip == null || clip.itemCount == 0) {
             files.update { it.copy(message = "クリップボードは空です") }
             return
         }
-        loadSelection(clip.itemCount, "貼り付けられない内容です") { i ->
+        loadSelection(clip.itemCount, error) { i ->
             val item = clip.getItemAt(i)
             val uri = item.uri
             if (uri?.scheme == "content") storage.source(uri) else {

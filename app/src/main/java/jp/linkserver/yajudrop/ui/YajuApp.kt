@@ -237,6 +237,13 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val tapActive = idle && incoming == null && lan.local != null && tap?.isEnabled == true
     val canRead = tapActive && Route.LAN in searchRoutes
     var tapError by remember { mutableStateOf(false) }
+    if (activity.openSend.value) LaunchedEffect(Unit) {
+        page = Page.HOME
+        tab = Tab.SEND
+        extract = false
+        choosing = false
+        activity.openSend.value = false
+    }
     var tapped by remember(canRead) { mutableStateOf<Peer?>(null) }
     LifecycleResumeEffect(canRead, lan.local, tapActive) {
         if (tapActive && !canRead) Tap.receiver = lan.local
