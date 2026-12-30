@@ -9,11 +9,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import jp.linkserver.yajudrop.YajuDrop
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import android.os.SystemClock
 import kotlin.math.atan2
 import androidx.compose.runtime.*
+import jp.linkserver.yajudrop.session.LogoFollower
 import jp.linkserver.yajudrop.session.LogoPhase
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,27 +32,31 @@ internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifie
         val clock by rememberUpdatedState(phase)
         val angle = remember { mutableFloatStateOf(phase?.degrees(SystemClock.elapsedRealtime()) ?: 0f) }
         val held = remember { mutableStateOf(false) }
-        val following = remember { mutableStateOf(false) }
+        var follower by remember { mutableStateOf<LogoFollower?>(null) }
         fun resume() {
             app?.logo?.value = LogoPhase.resume(SystemClock.elapsedRealtime(), angle.floatValue)
         }
         LaunchedEffect(app) {
-            app?.hub?.rotations?.collectLatest { sample ->
-                if (held.value) return@collectLatest
-                val value = sample.angle ?: return@collectLatest
-                val target = if (sample.released) {
-                    val elapsed = sample.releaseDelay(System.currentTimeMillis())
-                    value + (elapsed + 75) * 360f / LogoPhase.PERIOD
-                } else value
-                following.value = true
-                val from = angle.floatValue
-                val delta = (target - from + 180f).mod(360f) - 180f
-                animate(0f, 1f, animationSpec = tween(75, easing = LinearEasing)) { fraction, _ ->
-                    if (!held.value && following.value) angle.floatValue = from + delta * fraction
+            app?.hub?.rotations?.collect { sample ->
+                if (held.value) return@collect
+                val value = sample.angle ?: return@collect
+                val now = SystemClock.elapsedRealtime()
+                val motion = follower ?: LogoFollower(angle.floatValue, now).also { follower = it }
+                motion.update(value, sample.released, now, sample.releaseDelay(System.currentTimeMillis()))
+            }
+        }
+        LaunchedEffect(follower) {
+            val motion = follower ?: return@LaunchedEffect
+            while (follower === motion) {
+                withFrameMillis {
+                    if (follower !== motion) return@withFrameMillis
+                    val now = SystemClock.elapsedRealtime()
+                    angle.floatValue = motion.advance(now)
+                    if (motion.finished(now)) {
+                        resume()
+                        follower = null
+                    }
                 }
-                if (!sample.released) delay(1300)
-                if (!held.value && following.value) resume()
-                following.value = false
             }
         }
         if (held.value) LaunchedEffect(app) {
@@ -61,13 +65,14 @@ internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifie
                 app?.hub?.rotate(angle.floatValue, false)
             }
         }
-        LaunchedEffect(Unit) {
+        LaunchedEffect(follower, held.value) {
+            if (follower != null || held.value) return@LaunchedEffect
             val start = SystemClock.elapsedRealtime()
             val independent = LogoPhase(start)
             val first = withInfiniteAnimationFrameMillis { it }
             while (true) {
                 withInfiniteAnimationFrameMillis { frame ->
-                    if (!held.value && !following.value) angle.floatValue = clock?.degrees(SystemClock.elapsedRealtime())
+                    if (!held.value && follower == null) angle.floatValue = clock?.degrees(SystemClock.elapsedRealtime())
                         ?: independent.degrees(start + (frame - first))
                 }
             }
@@ -86,9 +91,9 @@ internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifie
                     onDragStart = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         // Sample at touch time, even if automatic animation frames were paused.
-                        if (!following.value) angle.floatValue = clock?.degrees(SystemClock.elapsedRealtime())
+                        if (follower == null) angle.floatValue = clock?.degrees(SystemClock.elapsedRealtime())
                             ?: angle.floatValue
-                        following.value = false
+                        follower = null
                         held.value = true
                         app.hub.rotate(angle.floatValue, false)
                     },
