@@ -31,6 +31,7 @@ internal class QuickRadio(
     private var discoveryJob: Job? = null
     private var active: ShareSession? = null
     private val clients = mutableMapOf<String, ByteArray>()
+    private val bulkTargets = mutableMapOf<String, String>()
     private var expectedCallback: ByteArray? = null
     private var lookup: Job? = null
     private var nextLookup = 0L
@@ -61,7 +62,9 @@ internal class QuickRadio(
                 var retries = 0
                 while (advertising) {
                     try {
-                        client.startAdvertising(local, serviceId, lifecycle, options).await()
+                        val info = if (direct && DirectLink.capability(context) != null)
+                            LinkRoles.bulkAdvertisement(local) else local
+                        client.startAdvertising(info, serviceId, lifecycle, options).await()
                         break
                     } catch (e: ApiException) {
                         if (listening || active != null || retries == 2) throw e
@@ -97,6 +100,7 @@ internal class QuickRadio(
         if (scan != null) return
         lookup?.cancel()
         clients.clear()
+        bulkTargets.clear()
         discoveryJob = scope.launch {
             if (signal) invitations.signal()
             val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
@@ -135,6 +139,9 @@ internal class QuickRadio(
             val name = Endpoint.name(info.endpointInfo) ?: return onEndpointLost(id)
             if (LinkRoles.isClient(info.endpointInfo)) clients[id] = info.endpointInfo
             else clients.remove(id)
+            if (direct && LinkRoles.supportsBulk(info.endpointInfo)) {
+                bulkTargets[id] = LinkRoles.target(info.endpointInfo)
+            } else bulkTargets.remove(id)
             foundPeer = true
             notify { found(id, name, LinkRoles.target(info.endpointInfo)) }
         }
@@ -142,6 +149,7 @@ internal class QuickRadio(
         override fun onEndpointLost(id: String) {
             if (scan === this) {
                 clients.remove(id)
+                bulkTargets.remove(id)
                 notify { lost(id) }
             }
         }
@@ -193,8 +201,8 @@ internal class QuickRadio(
         }
     }
 
-    private suspend fun request(info: ByteArray, id: String, mode: Int) {
-        val options = ConnectionOptions.Builder().setConnectionType(mode).setLowPower(false).build()
+    private suspend fun request(info: ByteArray, id: String, mode: Int, controlOnly: Boolean = false) {
+        val options = ConnectionOptions.Builder().setConnectionType(mode).setLowPower(controlOnly).build()
         client.requestConnection(info, id, lifecycle, options).awaitConnectionRequest()
     }
 
@@ -320,13 +328,21 @@ internal class QuickRadio(
             }
             // As in Google's sender, prefer high bandwidth for files over 1 MB.
             val size = withContext(Dispatchers.IO) { java.io.File(workspace.quickDirectory(directory), "encoded.png").length() }
-            val mode = if (size > 1_000_000) ConnectionType.DISRUPTIVE else ConnectionType.BALANCED
+            // Let Play services manage the normal FILE route for stock, older or
+            // unconfirmed peers. Otherwise reserve Wi-Fi for post-PIN group setup.
+            val controlOnly = direct && size >= DirectLink.MIN_SIZE && bulkTargets[endpoint] == target &&
+                DirectLink.capability(context) != null
+            val mode = when {
+                controlOnly -> ConnectionType.NON_DISRUPTIVE
+                size > 1_000_000 -> ConnectionType.DISRUPTIVE
+                else -> ConnectionType.BALANCED
+            }
             clients[endpoint]?.let {
                 if (!LinkRoles.accepts(target, it)) throw PeerChanged()
                 tryCallback(it, size)
             }
-            if (!invited.isCompleted) withTimeout(60_000) { request(local, endpoint, mode) }
-            send(directory, name)
+            if (!invited.isCompleted) withTimeout(60_000) { request(local, endpoint, mode, controlOnly) }
+            send(directory, name, allowDirect = controlOnly)
         }
     }
 

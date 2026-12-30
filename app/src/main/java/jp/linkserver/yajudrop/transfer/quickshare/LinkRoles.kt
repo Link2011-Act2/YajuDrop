@@ -7,6 +7,16 @@ package jp.linkserver.yajudrop.transfer.quickshare
 internal object LinkRoles {
     // Private TLV after the public device name. Unknown TLVs are skipped by Share.
     private val prefix = byteArrayOf(0xf1.toByte(), 4, 89, 68, 1)
+    // Appended only on the private service. Strip it for discovery deduplication
+    // with the public endpoint and LocalSend, never for PIN verification.
+    private val bulk = byteArrayOf(0xf2.toByte(), 3, 89, 68, 1)
+    fun bulkAdvertisement(info: ByteArray) = info + bulk
+    fun supportsBulk(info: ByteArray): Boolean {
+        val end = info.size - bulk.size
+        return end > 18 && bulk.indices.all { info[end + it] == bulk[it] } &&
+            role(info.copyOf(end)) == HOST
+    }
+
     private const val HOST = 1
     private const val CLIENT = 2
     private const val CALLBACK = 3
@@ -24,9 +34,12 @@ internal object LinkRoles {
 
     // Pin the selected public advertisement, including its random salt. This is
     // a routing check only. Authentication still requires the session PIN.
-    fun target(info: ByteArray): String = when (role(info)) {
-        HOST, CLIENT -> java.util.Base64.getEncoder().encodeToString(info)
-        else -> ""
+    fun target(info: ByteArray): String {
+        val base = if (supportsBulk(info)) info.copyOf(info.size - bulk.size) else info
+        return when (role(base)) {
+            HOST, CLIENT -> java.util.Base64.getEncoder().encodeToString(base)
+            else -> ""
+        }
     }
 
     // A short-lived join key for discovery only. Keep the full endpoint off the LAN.

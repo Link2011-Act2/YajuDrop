@@ -416,6 +416,8 @@ class QuickShareInteropTest {
             var previous: Phase? = null
             var high: Boolean? = null
             var lastDecile = -1
+            var firstByteAt = 0L
+            var measured = false
             app.frame.collect { frame ->
                 if (frame != null && (frame.route == route || racing)) {
                     samples.see(frame)
@@ -428,6 +430,14 @@ class QuickShareInteropTest {
                     if (reportPhases && previous != frame.phase) {
                         status("phase ${frame.phase.name} at ${android.os.SystemClock.elapsedRealtime()}")
                         previous = frame.phase
+                    }
+                    if (reportPhases && frame.phase == Phase.TRANSFER && frame.bytes > 0 && !measured) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (firstByteAt == 0L) firstByteAt = now
+                        if (frame.bytes == frame.total) {
+                            status("first to last byte sample ${now - firstByteAt}ms")
+                            measured = true
+                        }
                     }
                     if (reportPhases && frame.phase == Phase.TRANSFER && frame.highBandwidth != high) {
                         high = frame.highBandwidth

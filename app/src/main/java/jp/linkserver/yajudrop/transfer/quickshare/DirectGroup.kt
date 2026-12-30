@@ -1,0 +1,134 @@
+package jp.linkserver.yajudrop.transfer.quickshare
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.wifi.p2p.*
+import android.os.Looper
+import kotlinx.coroutines.*
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.InetSocketAddress
+import java.net.Socket
+
+internal class DirectGroup(val owner: Inet4Address, val local: Inet4Address, val frequency: Int) {
+    // DHCP can publish an address before Android installs the route. Retry
+    // connect only, never the authenticated transfer inside the block.
+    suspend fun withOwnerSocket(port: Int, block: suspend (Socket) -> Unit) {
+        for (attempt in 0..2) {
+            Socket().use { socket ->
+                try {
+                    withContext(Dispatchers.IO) {
+                        socket.bind(InetSocketAddress(local, 0))
+                        socket.connect(InetSocketAddress(owner, port), 600)
+                    }
+                } catch (e: IOException) {
+                    if (attempt == 2) throw e
+                    delay(150)
+                    return@use
+                }
+                block(socket)
+                return
+            }
+        }
+    }
+}
+
+/** A non-persistent, session-specific group. Never evict somebody else's group. */
+@SuppressLint("MissingPermission") // Same Wi-Fi runtime permissions as Quick Share.
+internal suspend fun <T> Context.withDirectGroup(
+    name: String, password: String, host: Boolean, frequency: Int = 0,
+    fallback: Boolean = false,
+    block: suspend (DirectGroup) -> T
+): T {
+    val manager = getSystemService(WifiP2pManager::class.java) ?: throw IOException("No P2P service")
+    val channel = manager.initialize(applicationContext, Looper.getMainLooper(), null)
+        ?: throw IOException("No P2P channel")
+    suspend fun group(): WifiP2pGroup? {
+        val result = CompletableDeferred<WifiP2pGroup?>()
+        manager.requestGroupInfo(channel) { result.complete(it) }
+        return result.await()
+    }
+    suspend fun action(call: (WifiP2pManager.ActionListener) -> Unit) {
+        val result = CompletableDeferred<Unit>()
+        call(object : WifiP2pManager.ActionListener {
+            override fun onSuccess() { result.complete(Unit) }
+            override fun onFailure(reason: Int) { result.completeExceptionally(IOException("P2P error $reason")) }
+        })
+        result.await()
+    }
+    var requested = false
+    var formed = false
+    try {
+        val link = withTimeout(3800) {
+            if (group() != null) throw IOException("P2P busy")
+            var requestedFrequency = frequency
+            fun config() = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password)
+                .enablePersistentMode(false).apply {
+                    when {
+                        requestedFrequency != 0 -> setGroupOperatingFrequency(requestedFrequency)
+                        fallback -> setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ)
+                        else -> setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+                    }
+                }.build()
+            // Wait for the action result before releasing the channel, even if
+            // cancellation arrives between the binder request and its callback.
+            withContext(NonCancellable) {
+                withTimeout(1500) {
+                    if (host) {
+                        try {
+                            action { manager.createGroup(channel, config(), it) }
+                        } catch (e: IOException) {
+                            if (requestedFrequency == 0 || group() != null) throw e
+                            // Some chipsets reject a fixed channel while accepting
+                            // the same band. Let Android select another 5 GHz channel.
+                            requestedFrequency = 0
+                            action { manager.createGroup(channel, config(), it) }
+                        }
+                    } else action { manager.connect(channel, config(), it) }
+                    requested = true
+                }
+            }
+            var ready: DirectGroup? = null
+            while (ready == null) {
+                delay(100)
+                val current = group() ?: continue
+                if (current.networkName != name || current.isGroupOwner != host) throw IOException("Unexpected group")
+                val band = if (fallback) 2412..2484 else 5000..5895
+                if (current.frequency == 0) continue
+                if (current.frequency !in band || requestedFrequency != 0 && current.frequency != requestedFrequency) {
+                    throw IOException("Unexpected P2P frequency")
+                }
+                formed = true
+                val result = CompletableDeferred<WifiP2pInfo>()
+                manager.requestConnectionInfo(channel) { result.complete(it) }
+                val owner = result.await().groupOwnerAddress as? Inet4Address ?: continue
+                val iface = NetworkInterface.getByName(current.getInterface()) ?: continue
+                val local = iface.inetAddresses.toList().filterIsInstance<Inet4Address>().firstOrNull() ?: continue
+                if ((owner == local) == host) ready = DirectGroup(owner, local, current.frequency)
+            }
+            ready
+        }
+        return block(link)
+    } finally {
+        try {
+            if (requested) withContext(NonCancellable) {
+                withTimeoutOrNull(1500) {
+                    if (!formed && group() == null) runCatching { action { manager.cancelConnect(channel, it) } }
+                    repeat(6) {
+                        delay(120)
+                        if (group()?.networkName != name) return@withTimeoutOrNull
+                        try {
+                            action { manager.removeGroup(channel, it) }
+                            return@withTimeoutOrNull
+                        } catch (_: IOException) {
+                            // Firmware can report BUSY until IP configuration finishes.
+                        }
+                    }
+                }
+            }
+        } finally {
+            channel.close()
+        }
+    }
+}

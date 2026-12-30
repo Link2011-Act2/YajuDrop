@@ -10,6 +10,7 @@ import android.system.Os
 import com.google.android.gms.nearby.connection.*
 import jp.linkserver.yajudrop.container.OpenYjtp
 import jp.linkserver.yajudrop.container.stage
+import jp.linkserver.yajudrop.container.pump
 import jp.linkserver.yajudrop.data.transferSpace
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
@@ -67,6 +68,8 @@ internal class ShareSession(
     private var lastActivity = 0L
     private var lastReport = 0L
     private var reportedBytes = 0L
+    private var hostDirect: Boolean? = null
+    @Volatile private var bulkComplete = false
     private var closed = false
     private var terminal: Long? = null
     private val flushed = CompletableDeferred<Unit>()
@@ -91,9 +94,9 @@ internal class ShareSession(
         }
     }
 
-    suspend fun send(directory: String, name: String, trial: Boolean = false) {
+    suspend fun send(directory: String, name: String, trial: Boolean = false, allowDirect: Boolean = false) {
         val pin = withTimeout(if (trial) 6_000L else 60_000L) { invited.await() }
-        pair()
+        pair(sender = true, allowDirect = allowDirect)
         if (trial) {
             val packet = LinkSample.packet()
             val ack = ShareFrame.Sample(LinkSample.id(packet), true)
@@ -139,6 +142,11 @@ internal class ShareSession(
             }
         }
         failure?.let { throw it }
+        if (hostDirect != null && meta.size >= DirectLink.MIN_SIZE) {
+            if (tryDirect(meta, file, sending = true)) return
+            // Do not race a FILE against the receiver re-arming its ledger.
+            if (withTimeout(8000) { read() } != ShareFrame.Response(ShareProtocol.ACCEPT)) throw TransferStopped()
+        }
         val files = FileLedger(ShareFrame.Introduction(listOf(meta)))
         files.file(payload.id)
         ledger = files
@@ -212,20 +220,29 @@ internal class ShareSession(
             throw NoSpace()
         }
         val dir = withContext(Dispatchers.IO) { workspace.quickDirectory(directory) }
+        val bulk = hostDirect != null && intro.files.size == 1 && intro.size >= DirectLink.MIN_SIZE
         firstId = intro.files.first().payloadId
-        ledger = FileLedger(intro)
+        if (!bulk) ledger = FileLedger(intro)
         events.progress(token, 0, intro.size, quality)
         coroutineScope {
             val preview = launch(Dispatchers.IO) { probe(headerUri.await()) }
             val lock = receptionLock(intro.size)
             try {
                 write(ShareProtocol.response(ShareProtocol.ACCEPT))
+                if (bulk) {
+                    val reply = withTimeout(65000) { read() }
+                    if (reply != ShareFrame.Response(ShareProtocol.ACCEPT)) throw Rejected()
+                    if (tryDirect(intro.files.single(), dir.quickFile(0), sending = false)) return@coroutineScope
+                    ledger = FileLedger(intro)
+                    write(ShareProtocol.response(ShareProtocol.ACCEPT))
+                }
                 watch()
             } finally {
                 lock?.release()
                 preview.cancel()
             }
         }
+        if (bulkComplete) return
         val files = intro.files.map { incoming.getValue(it.payloadId) }
         withContext(Dispatchers.IO) {
             // Hash the scoped-storage stream while copying it. The private copy can
@@ -298,7 +315,66 @@ internal class ShareSession(
         coverReported = true
     }
 
-    private suspend fun pair() {
+    private suspend fun tryDirect(meta: ShareFile, file: File, sending: Boolean): Boolean {
+        val host = hostDirect ?: return false
+        if (meta.size < DirectLink.MIN_SIZE) return false
+        return DirectLink(context, ::write, ::read).open(host) { socket, activity ->
+            val job = currentCoroutineContext().job
+            var last = 0L
+            fun progress(bytes: Long) {
+                job.ensureActive()
+                val now = SystemClock.elapsedRealtime()
+                if (now - last >= 50 || bytes == meta.size) {
+                    activity()
+                    events.progress(token, bytes, meta.size, BandwidthInfo.Quality.HIGH)
+                    last = now
+                }
+            }
+            progress(0)
+            val input = DataInputStream(socket.inputStream.buffered(131072))
+            val output = socket.outputStream.buffered(131072)
+            if (sending) {
+                val sent = file.inputStream().use { source ->
+                    source.pump(meta.size) { data, n, total ->
+                        output.write(data, 0, n)
+                        progress(total)
+                    }
+                }
+                if (sent != meta.size) throw TransferStopped()
+                output.flush()
+                if (input.read() != 1) throw TransferStopped()
+                bulkComplete = true
+                output.write(1)
+                output.flush()
+            } else {
+                val prefix = ByteArray(PROBE_BYTES)
+                input.mark(PROBE_BYTES)
+                input.readFully(prefix)
+                input.reset()
+                reportCover(prefix)
+                // Read exactly the descriptor length, leaving the final ACK on the socket.
+                val bounded = object : java.io.FilterInputStream(input) {
+                    var left = meta.size
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        if (left == 0L) return -1
+                        val n = super.read(b, off, minOf(left, len.toLong()).toInt())
+                        if (n < 0) throw TransferStopped()
+                        left -= n
+                        return n
+                    }
+                }
+                val entry = bounded.stage(file, meta.name, meta.mime, meta.size, ::progress).entry
+                if (entry.size != meta.size) throw TransferStopped()
+                events.staged(token, 0, entry.size, entry.sha256, entry.crc)
+                bulkComplete = true
+                output.write(1)
+                output.flush()
+                if (input.read() != 1) throw TransferStopped()
+            }
+        }
+    }
+
+    private suspend fun pair(sender: Boolean = false, allowDirect: Boolean = true) {
         withTimeout(15_000) {
             // Accept only the encrypted control channel. The application-level file offer
             // is a separate decision. Unexpected FILE or STREAM payloads are cancelled.
@@ -307,9 +383,16 @@ internal class ShareSession(
             // With reversed link roles, the initiator can still be processing the
             // connection result when the host gets SUCCESS. Its first key frame
             // proves the control channel is ready in both directions.
-            if (!callbackLink) write(ShareProtocol.key())
-            if (read() != ShareFrame.Key) throw PeerChanged()
-            if (callbackLink) write(ShareProtocol.key())
+            val local = if (direct && allowDirect) DirectLink.capability(context) else null
+            if (!callbackLink) write(ShareProtocol.key(local))
+            when (val key = read()) {
+                is ShareFrame.DirectKey -> if (local != null) {
+                    hostDirect = DirectOffer.host(sender, local, key.onFiveGhz)
+                }
+                ShareFrame.Key -> Unit
+                else -> throw PeerChanged()
+            }
+            if (callbackLink) write(ShareProtocol.key(local))
             write(ShareProtocol.unpaired())
             if (read() != ShareFrame.Unpaired) throw PeerChanged()
         }
@@ -372,6 +455,7 @@ internal class ShareSession(
                     Payload.Type.BYTES -> {
                         val bytes = payload.asBytes() ?: throw TransferStopped()
                         val decoded = when {
+                            direct && DirectOffer.matches(bytes) -> ShareFrame.DirectControl(bytes)
                             direct && LinkSample.isRequest(bytes) -> ShareFrame.Sample(LinkSample.id(bytes), false)
                             direct && LinkSample.isAck(bytes) -> ShareFrame.Sample(LinkSample.ackId(bytes), true)
                             else -> ShareProtocol.decode(bytes)
@@ -431,7 +515,7 @@ internal class ShareSession(
 
     fun disconnected() {
         ended.complete(Unit)
-        if (terminal == null && ledger?.complete != true) abort(TransferStopped())
+        if (!bulkComplete && terminal == null && ledger?.complete != true) abort(TransferStopped())
     }
 
     fun abort(error: Exception, cancel: Boolean = false) {
@@ -451,7 +535,7 @@ internal class ShareSession(
         closed = true
         control.close()
         outgoing?.let {
-            if (ledger?.complete != true) client.cancelPayload(it.id)
+            if (!bulkComplete && ledger?.complete != true) client.cancelPayload(it.id)
             runCatching { it.close() }
         }
         incoming.values.forEach { file ->

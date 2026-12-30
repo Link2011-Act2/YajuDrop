@@ -22,6 +22,8 @@ internal class UnsupportedShare : IOException()
 
 internal sealed interface ShareFrame {
     data class Sample(val id: String, val ack: Boolean) : ShareFrame
+    data class DirectKey(val onFiveGhz: Boolean) : ShareFrame
+    class DirectControl(val bytes: ByteArray) : ShareFrame
     data object Key : ShareFrame
     data object Unpaired : ShareFrame
     // This is a well-formed offer of a kind we cannot receive. Keep it in order
@@ -55,9 +57,11 @@ internal object ShareProtocol {
 
     // A public peer has no shared contact certificate. Use the protocol's random placeholders,
     // report UNABLE (never SUCCESS) and require an explicit PIN decision on every connection.
-    fun key(): ByteArray = frame(3, proto {
+    fun key(onFiveGhz: Boolean? = null): ByteArray = frame(3, proto {
         writeByteArray(1, ByteArray(72).also(random::nextBytes))
         writeByteArray(2, ByteArray(6).also(random::nextBytes))
+        // A private, optional capability on the YajuDrop service only.
+        if (onFiveGhz != null) writeBool(1145, onFiveGhz)
     })
 
     fun unpaired(): ByteArray = frame(4, proto {
@@ -156,17 +160,19 @@ internal object ShareProtocol {
     }
 
     private fun parseKey(bytes: ByteArray): ShareFrame {
+        var host: Boolean? = null
         var signature = false
         var hash = false
         bytes.fields { tag ->
             when (tag) {
+                1145 shl 3 -> { require(host == null); host = readBool() }
                 10 -> { require(!signature && readByteArray().size in 1..256); signature = true }
                 18 -> { require(!hash && readByteArray().size == 6); hash = true }
                 else -> skip(tag)
             }
         }
         require(signature && hash)
-        return ShareFrame.Key
+        return host?.let { ShareFrame.DirectKey(it) } ?: ShareFrame.Key
     }
 
     private fun status(bytes: ByteArray): Int {
