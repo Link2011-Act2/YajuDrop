@@ -387,7 +387,6 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
         if (tap) Hint("端末をかざしても送信できます")
         peers.forEach { peer ->
             key(peer.key, peer.quickTarget) {
-                val yaju = peer.yaju
                 val timing = if (BuildConfig.DEBUG && peer.direct) remember(peer.direct) {
                     var first = true
                     Modifier.drawWithContent {
@@ -398,24 +397,10 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
                         }
                     }
                 } else Modifier
-                ListItem(
-                    content = { Text(peer.alias) },
-                    leadingContent = {
-                        if (yaju) Glyph(Symbol.YAJUDROP, tint = MaterialTheme.colorScheme.primary)
-                        else Glyph(Symbol.PHONE)
-                    },
-                    supportingContent = {
-                        Column {
-                            Text(peer.label)
-                            if (peer.route == Route.LAN) Text("${peer.address}:${peer.port}")
-                        }
-                    },
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                    modifier = timing.clip(MaterialTheme.shapes.medium).clickable {
-                        if (peer.direct) linkTrace { "private peer tapped" }
-                        app.begin(Action.SEND, peer)
-                    }
-                )
+                DestinationCard(peer, timing) {
+                    if (peer.direct) linkTrace { "private peer tapped" }
+                    app.begin(Action.SEND, peer)
+                }
             }
         }
         if (local != null) TextButton({ manual = true }) { Text("IPアドレスで接続") }
@@ -444,4 +429,43 @@ fun SendConfirm(peer: Peer, send: () -> Unit, dismiss: () -> Unit) {
         text = { Text("${peer.address}\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}") },
         confirmButton = { Button(send) { Text("送信") } },
         dismissButton = { TextButton(dismiss) { Text("キャンセル") } })
+}
+
+@Composable
+internal fun DestinationCard(peer: Peer, modifier: Modifier = Modifier, send: () -> Unit) {
+    var details by remember(peer.key) { mutableStateOf(false) }
+    ListItem(
+        content = { Text(peer.alias, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        leadingContent = { DeviceGlyph(peer.yaju) },
+        supportingContent = { Text(peer.label) },
+        trailingContent = {
+            IconButton({ details = true }) { Icon(Icons.Default.Info, "端末の詳細") }
+        },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = send)
+    )
+    if (details) AlertDialog(
+        onDismissRequest = { details = false },
+        title = { Text(peer.alias, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(peer.label)
+                if (peer.route == Route.LAN) {
+                    Text("IPアドレス  ${peer.address}")
+                    Text("ポート  ${peer.port}")
+                    if (peer.fingerprint.isNotBlank()) Text("端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}")
+                } else {
+                    val id = peer.discoveryId.ifBlank { peer.address }
+                    if (id.isNotBlank()) Text("一時ID  $id")
+                }
+            }
+        },
+        confirmButton = { TextButton({ details = false }) { Text("閉じる") } }
+    )
+}
+
+@Composable
+internal fun DeviceGlyph(yaju: Boolean) {
+    if (yaju) Glyph(Symbol.YAJUDROP, tint = MaterialTheme.colorScheme.primary)
+    else Glyph(Symbol.PHONE)
 }

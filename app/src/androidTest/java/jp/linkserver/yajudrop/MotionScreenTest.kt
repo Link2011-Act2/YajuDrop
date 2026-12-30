@@ -92,12 +92,31 @@ class MotionScreenTest {
                 Approval("A", "0321", listOf("メッセージ.txt"), 22, "Quick Share", {}, {}, clipboard = clipboard)
             }
         }
+        rule.onNodeWithText("クリップボード").assertDoesNotExist()
+        rule.onNodeWithContentDescription("受信内容の詳細").performClick()
         rule.onNodeWithText("クリップボード").assertIsDisplayed()
         rule.onNodeWithText("0321").assertIsDisplayed()
         rule.onNodeWithText("メッセージ.txt").assertDoesNotExist()
         rule.runOnIdle { clipboard = false }
         rule.onNodeWithText("メッセージ.txt").assertIsDisplayed()
         rule.onNodeWithText("クリップボード").assertDoesNotExist()
+    }
+
+    @Test fun inspectingDestinationDoesNotSend() {
+        var sent = false
+        val peer = jp.linkserver.yajudrop.transfer.Peer(Route.LAN, "Phone", "192.0.2.1", 53317)
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                jp.linkserver.yajudrop.ui.DestinationCard(peer) { sent = true }
+            }
+        }
+        rule.onNodeWithText(peer.address, substring = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("端末の詳細").performClick()
+        rule.onNodeWithText(peer.address, substring = true).assertIsDisplayed()
+        rule.onNodeWithText("閉じる").performClick()
+        rule.runOnIdle { assertFalse(sent) }
+        rule.onNodeWithText(peer.alias).performClick()
+        rule.runOnIdle { assertTrue(sent) }
     }
 
     @Test fun receiverCanReviewEveryAttachmentBeforeDeciding() {
@@ -111,6 +130,8 @@ class MotionScreenTest {
             }
         }
         rule.onNodeWithText("0321").assertIsDisplayed()
+        rule.onNodeWithText("a.xlsx").assertDoesNotExist()
+        rule.onNodeWithContentDescription("受信内容の詳細").performClick()
         rule.onNodeWithText("final.zip").assertDoesNotExist()
         rule.onNodeWithText("残り2件を表示").performScrollTo().performClick()
         rule.onNodeWithText(title.replace('\u202e', '_')).performScrollTo().assertIsDisplayed()

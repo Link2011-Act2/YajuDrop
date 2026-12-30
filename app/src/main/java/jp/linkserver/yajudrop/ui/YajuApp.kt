@@ -19,6 +19,8 @@ import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,7 +50,7 @@ import kotlinx.coroutines.*
 enum class Page { HOME, SETTINGS, PRESETS, ABOUT }
 class AccessPrompt(val message: String, val label: String, val open: () -> Unit)
 enum class Tab(val label: String, val symbol: Symbol) {
-    SEND("転送", Symbol.DROP), CONVERT("変換", Symbol.CONVERT), HISTORY("履歴", Symbol.HISTORY)
+    SEND("転送", Symbol.YAJUDROP), CONVERT("変換", Symbol.CONVERT), HISTORY("履歴", Symbol.HISTORY)
 }
 
 private fun permissions(route: Route) = buildList {
@@ -326,12 +328,10 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             }
         }
         incoming?.let { offer ->
-            Approval(offer.peer.alias, offer.digits, offer.names, offer.size,
-                when (offer.peer.route) {
-                    Route.LAN -> offer.peer.address
-                    Route.NEARBY, Route.QUICK_SHARE -> offer.peer.label
-                },
-                { app.accept(offer) }, { app.hub.dismiss(offer) }, clipboard = offer.clipboard)
+            key(offer) {
+                Approval(offer.peer.alias, offer.digits, offer.names, offer.size, offer.peer.label,
+                    { app.accept(offer) }, { app.hub.dismiss(offer) }, clipboard = offer.clipboard, yaju = offer.peer.yaju)
+            }
         }
         auth?.let { confirmation ->
             Approval(confirmation.device, confirmation.digits, emptyList(), null, null,
@@ -360,13 +360,28 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
 }
 
 @Composable
-internal fun Approval(alias: String, digits: String?, names: List<String>, size: Long?, address: String?,
-    yes: () -> Unit, no: () -> Unit, sending: Boolean = false, clipboard: Boolean = false) {
-    AlertDialog(onDismissRequest = no, title = { Text(if (sending) "相手を確認" else "受信しますか？") },
-        text = {
+internal fun Approval(alias: String, digits: String?, names: List<String>, size: Long?, source: String?,
+    yes: () -> Unit, no: () -> Unit, sending: Boolean = false, clipboard: Boolean = false, yaju: Boolean = false) {
+    var details by remember { mutableStateOf(false) }
+    val hasDetails = clipboard || names.isNotEmpty() || size != null
+    AlertDialog(onDismissRequest = no, title = {
+        if (sending) Text("相手を確認") else Row(
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            DeviceGlyph(yaju)
+            Column(Modifier.weight(1f)) {
+                Text(alias, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
+                if (source != null) Text(source, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (hasDetails) IconButton({ details = !details }) {
+                Icon(Icons.Default.Info, if (details) "詳細を隠す" else "受信内容の詳細")
+            }
+        }
+    }, text = if (!sending && digits == null && !details) null else {
+        {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(alias, style = MaterialTheme.typography.titleLarge)
-                if (address != null) Text(address)
+                if (sending) Text(alias, style = MaterialTheme.typography.titleLarge)
                 if (digits != null) {
                     Text("相手と同じ番号か確認してください")
                     val trace = if (BuildConfig.DEBUG) remember(digits, sending) {
@@ -381,17 +396,17 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
                     } else Modifier
                     Text(digits, modifier = trace, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp)
                 }
-                if (clipboard) {
+                if (details && clipboard) {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Glyph(Symbol.PASTE)
                         Text("クリップボード", Modifier.weight(1f))
                         size?.let { Text(amount(it)) }
                     }
-                } else if (names.isNotEmpty()) {
+                } else if (details) {
                     val files = remember(names) { names.filterNot(String::isTransferPngName).map { it.displayFileName() } }
                     var expanded by remember(names) { mutableStateOf(false) }
-                    Text("${names.size}個のファイル ・ ${amount(size ?: 0)}")
+                    Text("${names.size}個のファイル" + (size?.let { " ・ ${amount(it)}" } ?: ""))
                     (if (expanded) files else files.take(3)).forEach {
                         Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     }
@@ -402,6 +417,14 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
                     }
                 }
             }
-        }, confirmButton = { Button(yes) { Text(if (sending) "送信" else "受信") } },
-        dismissButton = { TextButton(no) { Text(if (sending) "キャンセル" else "拒否") } })
+        }
+    }, confirmButton = {
+        if (sending) Button(yes) { Text("送信") }
+        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(no, Modifier.weight(1f)) { Text("拒否") }
+            Button(yes, Modifier.weight(1f)) { Text("受信") }
+        }
+    }, dismissButton = if (sending) {
+        { TextButton(no) { Text("キャンセル") } }
+    } else null)
 }
