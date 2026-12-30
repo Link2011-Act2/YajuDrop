@@ -90,6 +90,7 @@ private fun quickShareIssue(activity: MainActivity): String? {
     return null
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val options by app.prefs.options.collectAsStateWithLifecycle()
@@ -114,6 +115,22 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     }
     val idle = frame?.phase?.ended != false
     val reduced = options.reduced || !ValueAnimator.areAnimatorsEnabled()
+    val logo by app.logo.collectAsStateWithLifecycle()
+    val seekLogo = !logo.synced && !reduced && page == Page.HOME && tab == Tab.SEND &&
+        frame == null && selection.sources.isEmpty() && incoming == null
+    val listenRoutes = if (seekLogo) setOf(Route.NEARBY) else searchRoutes
+    LaunchedEffect(seekLogo, nearby.peers.isNotEmpty()) {
+        if (seekLogo && nearby.peers.any { it.direct }) {
+            val fix = withContext(Dispatchers.IO) {
+                // This clock reads Android's cached time fix and makes no network request.
+                val reference = if (Build.VERSION.SDK_INT >= 33) runCatching {
+                    android.os.SystemClock.currentNetworkTimeClock().millis()
+                }.getOrNull() else null
+                logo.align(android.os.SystemClock.elapsedRealtime(), reference ?: System.currentTimeMillis())
+            }
+            app.logo.value = fix
+        }
+    }
     val dark = when (options.theme) {
         Appearance.SYSTEM -> isSystemInDarkTheme()
         Appearance.LIGHT -> false
@@ -143,7 +160,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         val allowed = requirements.filter { (route, required) ->
             required.none { it in missing } && (route == Route.LAN || issue == null && !needsBluetooth)
         }.keys
-        app.hub.listen(allowed, searchRoutes, refresh)
+        app.hub.listen(allowed, listenRoutes, refresh)
     }
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { syncReceivers() }
     fun requestAccess() {
@@ -173,7 +190,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     }
     // In multi-resume Android need not resume us again when the other pane
     // closes. Re-evaluate a failed listener without disturbing a healthy one.
-    DisposableEffect(activity, idle, searchRoutes) {
+    DisposableEffect(activity, idle, listenRoutes) {
         val listener = androidx.core.util.Consumer<androidx.core.app.MultiWindowModeChangedInfo> { mode ->
             if (!mode.isInMultiWindowMode && idle) {
                 if (app.hub.quickState.value.ready) app.hub.restoreShareListener() else syncReceivers()
@@ -182,7 +199,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         activity.addOnMultiWindowModeChangedListener(listener)
         onDispose { activity.removeOnMultiWindowModeChangedListener(listener) }
     }
-    LifecycleResumeEffect(searchRoutes, options.alias, idle to page) {
+    LifecycleResumeEffect(listenRoutes, options.alias, idle to page) {
         issue = quickShareIssue(activity)
         if (idle) {
             syncReceivers()
@@ -205,6 +222,10 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             }
         } else null
         onPauseOrDispose { watcher?.let(activity::unregisterReceiver) }
+    }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val mediaPicker = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { uris ->
+        if (uris.isNotEmpty()) app.select(uris)
     }
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) app.select(uris)
@@ -238,6 +259,32 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     }
 
     PyriteTheme(PyriteStyle.Material3Expressive, dark, options.dynamic) {
+        if (choosing && frame == null && incoming == null) {
+            ModalBottomSheet(onDismissRequest = { choosing = false }) {
+                @Composable
+                fun choice(label: String, icon: Symbol, action: () -> Unit) {
+                    Row(Modifier.fillMaxWidth().clickable {
+                        choosing = false
+                        action()
+                    }.padding(horizontal = 24.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Glyph(icon, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(20.dp))
+                        Text(label, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                choice("写真・動画を選ぶ", Symbol.MEDIA) {
+                    mediaPicker.launch(androidx.activity.result.PickVisualMediaRequest())
+                }
+                choice("ファイルを選ぶ", Symbol.FILE) { picker.launch(arrayOf("*/*")) }
+                choice("クリップボードから貼り付け", Symbol.PASTE) {
+                    app.paste(runCatching {
+                        activity.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+                    }.getOrNull())
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
         val current = frame
         if (current != null) {
             ProgressScreen(app, current, reduced)
@@ -261,7 +308,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                         onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
                         pick = {
                             if (tab == Tab.CONVERT && extract) pngPicker.launch(arrayOf("*/*"))
-                            else picker.launch(arrayOf("*/*"))
+                            else choosing = true
                         }, convertFiles = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
                         search = { syncReceivers(refresh = true) }, changeRoute = { app.prefs.update(options.copy(route = it)) })
                     Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back, issue,

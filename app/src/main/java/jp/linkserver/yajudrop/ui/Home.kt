@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.draw.drawWithContent
 import jp.linkserver.yajudrop.BuildConfig
 import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
@@ -86,7 +87,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                     if (!convert && empty) {
                                         val receivers = listOf(lan, nearby, quick)
                                         ReceiverMark(receivers.any { it.ready } && !reduced, options.dynamic,
-                                            Modifier.size(markSize))
+                                            Modifier.size(markSize), app.logo.collectAsStateWithLifecycle().value)
                                         DeviceName(options.alias, receivers, search)
                                     }
                                     if (!convert && access != null) {
@@ -111,7 +112,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                                 style = MaterialTheme.typography.titleMedium)
                                         }
                                         else -> Selected(selection, restore, pick, { index ->
-                                            app.select(selection.sources.filterIndexed { i, _ -> i != index }.map { it.uri })
+                                            app.removeSelected(index)
                                         }, app::clearSelection)
                                     }
                                     selection.message?.let { Hint(it) }

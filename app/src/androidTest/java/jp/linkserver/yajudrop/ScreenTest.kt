@@ -34,6 +34,29 @@ class ScreenTest {
         }
     }
 
+    @Test fun selectionOffersMediaDocumentsAndClipboard() {
+        rule.onNodeWithText("ファイルを選ぶ").performClick()
+        rule.onNodeWithText("写真・動画を選ぶ").assertIsDisplayed()
+        rule.onNodeWithText("クリップボードから貼り付け").assertIsDisplayed()
+        rule.onAllNodesWithText("ファイルを選ぶ").onLast().assertIsDisplayed()
+    }
+
+    @Test fun pastedTextStagesAsUtf8WithoutReadingSystemClipboard() {
+        val text = "こんにちは\nhttps://example.org/"
+        val dir = File(app.cacheDir, UUID.randomUUID().toString()).apply { mkdirs() }
+        try {
+            rule.runOnUiThread { app.paste(android.content.ClipData.newPlainText(null, text)) }
+            rule.waitUntil(5000) { app.files.value.sources.isNotEmpty() }
+            val sources = app.files.value.sources
+            assertEquals("text/plain", sources.single().mime)
+            val part = Storage(app).stage(sources, dir) { _, _ -> }.single()
+            assertArrayEquals(text.encodeToByteArray(), part.file.readBytes())
+        } finally {
+            rule.runOnUiThread { app.clearSelection() }
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun tabsSettingsAndBack() {
         rule.onNodeWithText("ファイルを選ぶ").assertIsDisplayed()
         rule.onNodeWithText("変換").performClick()

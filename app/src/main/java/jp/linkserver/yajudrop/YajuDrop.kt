@@ -24,6 +24,8 @@ class YajuDrop : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val prefs by lazy { Preferences(this) }
     private val storage by lazy { Storage(this) }
+    internal val logo = MutableStateFlow(LogoPhase(android.os.SystemClock.elapsedRealtime() -
+        kotlin.random.Random.nextLong(LogoPhase.PERIOD)))
     val frame = MutableStateFlow<Frame?>(null)
     val confirm = MutableStateFlow<Confirmation?>(null)
     val pin = MutableStateFlow<PinPrompt?>(null)
@@ -58,19 +60,45 @@ class YajuDrop : Application() {
         }
     }
 
-    fun select(uris: List<Uri>) {
+    fun select(uris: List<Uri>) = loadSelection(uris.size) { storage.source(uris[it]) }
+
+    fun removeSelected(index: Int) {
+        val remaining = files.value.sources.filterIndexed { i, _ -> i != index }
+        if (remaining.isEmpty()) clearSelection() else loadSelection(remaining.size) { remaining[it] }
+    }
+
+    fun paste(clip: android.content.ClipData?) {
+        if (clip == null || clip.itemCount == 0) {
+            files.update { it.copy(message = "クリップボードは空です") }
+            return
+        }
+        loadSelection(clip.itemCount, "貼り付けられない内容です") { i ->
+            val item = clip.getItemAt(i)
+            val uri = item.uri
+            if (uri?.scheme == "content") storage.source(uri) else {
+                val text = (item.text?.toString() ?: uri?.takeIf { it.scheme in listOf("http", "https") }?.toString())
+                require(!text.isNullOrEmpty())
+                val bytes = text.encodeToByteArray()
+                val suffix = if (clip.itemCount == 1) "" else "-${i + 1}"
+                Source(Uri.EMPTY, "クリップボード$suffix.txt", "text/plain", bytes.size.toLong(), bytes)
+            }
+        }
+    }
+
+    private fun loadSelection(count: Int, error: String = "ファイルを読み込めません", read: (Int) -> Source) {
+        val previous = files.value.copy(loading = false)
         selectionJob?.cancel()
+        if (count !in 1..MAX_FILES) {
+            files.value = previous.copy(message = "選べるファイルは最大${MAX_FILES}個です")
+            return
+        }
         files.value = Selection(loading = true)
         selectionJob = scope.launch {
-            if (uris.size > MAX_FILES) {
-                files.value = Selection(message = "選べるファイルは最大${MAX_FILES}個です")
-                return@launch
-            }
             try {
                 val sources = withContext(Dispatchers.IO) {
-                    uris.map { uri ->
+                    List(count) { index ->
                         ensureActive()
-                        storage.source(uri)
+                        read(index)
                     }
                 }
                 files.value = Selection(sources)
@@ -81,7 +109,7 @@ class YajuDrop : Application() {
                 }
                 files.update { it.copy(preview = preview) }
             } catch (e: Exception) {
-                if (isActive) files.value = Selection(message = "ファイルを読み込めません")
+                if (isActive) files.value = previous.copy(message = error)
             }
         }
     }

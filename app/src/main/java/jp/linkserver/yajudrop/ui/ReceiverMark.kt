@@ -3,14 +3,15 @@ package jp.linkserver.yajudrop.ui
 import android.os.Build
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import jp.linkserver.yajudrop.session.LogoPhase
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.colorResource
 
 @Composable
-internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifier) {
+internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifier, phase: LogoPhase? = null) {
     val themed = dynamic && Build.VERSION.SDK_INT >= 31
     val left = if (themed) colorResource(android.R.color.system_accent2_400) else Color(0xFF979F9B)
     val right = if (themed) colorResource(android.R.color.system_accent3_200) else Color(0xFFC9BFB6)
@@ -18,12 +19,20 @@ internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifie
     val hub = if (themed) colorResource(android.R.color.system_accent1_500) else Color(0xFFA1736B)
 
     val rotation = if (spinning) {
-        val angle = rememberInfiniteTransition(label = "Receiving").animateFloat(
-            initialValue = 0f, targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(24000, easing = LinearEasing)),
-            label = "Receiver rotation",
-        )
-        Modifier.graphicsLayer { rotationZ = angle.value }
+        val clock by rememberUpdatedState(phase)
+        val angle = remember { mutableFloatStateOf(phase?.degrees(android.os.SystemClock.elapsedRealtime()) ?: 0f) }
+        LaunchedEffect(Unit) {
+            val start = android.os.SystemClock.elapsedRealtime()
+            val independent = LogoPhase(start)
+            val first = withInfiniteAnimationFrameMillis { it }
+            while (true) {
+                withInfiniteAnimationFrameMillis { frame ->
+                    angle.floatValue = clock?.degrees(android.os.SystemClock.elapsedRealtime())
+                        ?: independent.degrees(start + (frame - first))
+                }
+            }
+        }
+        Modifier.graphicsLayer { rotationZ = angle.floatValue }
     } else Modifier
 
     // ドキュメント.svg: the circular clip has radius 360, the hub 180.

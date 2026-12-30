@@ -14,7 +14,7 @@ import jp.linkserver.yajudrop.transfer.NoSpace
 import java.io.*
 
 const val BINARY = "application/octet-stream"
-data class Source(val uri: Uri, val name: String, val mime: String, val size: Long?)
+data class Source(val uri: Uri, val name: String, val mime: String, val size: Long?, val pastedText: ByteArray? = null)
 data class Output(val file: File, val name: String, val mime: String, val encoded: Boolean)
 data class Saved(val uri: Uri, val name: String, val mime: String)
 
@@ -97,7 +97,7 @@ class Storage(private val context: Context) {
         checkSpace(total)
         var done = 0L
         return sources.mapIndexed { i, src ->
-            val part = (resolver.openInputStream(src.uri) ?: throw FileNotFoundException()).use { input ->
+            val part = (src.pastedText?.inputStream() ?: resolver.openInputStream(src.uri) ?: throw FileNotFoundException()).use { input ->
                 input.stage(File(dir, "source-$i"), src.name, src.mime, MAX_CONTENT - done) {
                     progress(done + it, if (knownSize) total else 0L)
                 }

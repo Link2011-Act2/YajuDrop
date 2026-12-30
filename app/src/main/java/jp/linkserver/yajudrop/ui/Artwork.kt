@@ -32,7 +32,7 @@ internal fun FileTypePreview(name: String, modifier: Modifier = Modifier) {
     }
 }
 
-enum class Symbol { DROP, CONVERT, HISTORY, DOWNLOAD, PLUS, WIFI, QUICK_SHARE, YAJUDROP, PHONE, FILE, SHARE }
+enum class Symbol { DROP, CONVERT, HISTORY, DOWNLOAD, PLUS, WIFI, QUICK_SHARE, YAJUDROP, PHONE, FILE, MEDIA, PASTE, SHARE }
 
 @Composable
 fun Glyph(symbol: Symbol, modifier: Modifier = Modifier, tint: Color = androidx.compose.material3.LocalContentColor.current) {
@@ -49,6 +49,17 @@ fun Glyph(symbol: Symbol, modifier: Modifier = Modifier, tint: Color = androidx.
                 segment(x - 4 * d, y + 4, x, y)
             }
             when (symbol) {
+                Symbol.MEDIA -> {
+                    drawRoundRect(tint, Offset(3f, 3f), Size(18f, 18f), CornerRadius(3f), style = line)
+                    drawCircle(tint, 1.6f, Offset(8f, 8f))
+                    segment(4, 17, 9, 12); segment(9, 12, 12, 15)
+                    segment(12, 15, 16, 10); segment(16, 10, 21, 16)
+                }
+                Symbol.PASTE -> {
+                    drawRoundRect(tint, Offset(5f, 4f), Size(14f, 17f), CornerRadius(2f), style = line)
+                    drawRoundRect(tint, Offset(8f, 2f), Size(8f, 5f), CornerRadius(2f))
+                    segment(9, 11, 15, 11); segment(9, 15, 13, 15)
+                }
                 Symbol.DROP -> {
                     drawPath(Path().apply {
                         moveTo(12f, 2f); cubicTo(9f, 6f, 4f, 10f, 4f, 14f)
