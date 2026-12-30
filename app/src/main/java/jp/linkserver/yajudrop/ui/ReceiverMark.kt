@@ -3,6 +3,14 @@ package jp.linkserver.yajudrop.ui
 import android.os.Build
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import jp.linkserver.yajudrop.YajuDrop
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import android.os.SystemClock
+import kotlin.math.atan2
 import androidx.compose.runtime.*
 import jp.linkserver.yajudrop.session.LogoPhase
 import androidx.compose.ui.Modifier
@@ -11,7 +19,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.colorResource
 
 @Composable
-internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifier, phase: LogoPhase? = null) {
+internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifier, phase: LogoPhase? = null, app: YajuDrop? = null) {
     val themed = dynamic && Build.VERSION.SDK_INT >= 31
     val left = if (themed) colorResource(android.R.color.system_accent2_400) else Color(0xFF979F9B)
     val right = if (themed) colorResource(android.R.color.system_accent3_200) else Color(0xFFC9BFB6)
@@ -20,19 +28,82 @@ internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifie
 
     val rotation = if (spinning) {
         val clock by rememberUpdatedState(phase)
-        val angle = remember { mutableFloatStateOf(phase?.degrees(android.os.SystemClock.elapsedRealtime()) ?: 0f) }
+        val angle = remember { mutableFloatStateOf(phase?.degrees(SystemClock.elapsedRealtime()) ?: 0f) }
+        val held = remember { mutableStateOf(false) }
+        val following = remember { mutableStateOf(false) }
+        fun resume() {
+            app?.logo?.value = LogoPhase.resume(SystemClock.elapsedRealtime(), angle.floatValue)
+        }
+        LaunchedEffect(app) {
+            app?.hub?.rotations?.collectLatest { sample ->
+                if (held.value) return@collectLatest
+                val value = sample.angle ?: return@collectLatest
+                val target = if (sample.released) {
+                    val elapsed = sample.releaseDelay(System.currentTimeMillis())
+                    value + (elapsed + 75) * 360f / LogoPhase.PERIOD
+                } else value
+                following.value = true
+                val from = angle.floatValue
+                val delta = (target - from + 180f).mod(360f) - 180f
+                animate(0f, 1f, animationSpec = tween(75, easing = LinearEasing)) { fraction, _ ->
+                    if (!held.value && following.value) angle.floatValue = from + delta * fraction
+                }
+                if (!sample.released) delay(1300)
+                if (!held.value && following.value) resume()
+                following.value = false
+            }
+        }
+        if (held.value) LaunchedEffect(app) {
+            while (true) {
+                delay(600)
+                app?.hub?.rotate(angle.floatValue, false)
+            }
+        }
         LaunchedEffect(Unit) {
-            val start = android.os.SystemClock.elapsedRealtime()
+            val start = SystemClock.elapsedRealtime()
             val independent = LogoPhase(start)
             val first = withInfiniteAnimationFrameMillis { it }
             while (true) {
                 withInfiniteAnimationFrameMillis { frame ->
-                    angle.floatValue = clock?.degrees(android.os.SystemClock.elapsedRealtime())
+                    if (!held.value && !following.value) angle.floatValue = clock?.degrees(SystemClock.elapsedRealtime())
                         ?: independent.degrees(start + (frame - first))
                 }
             }
         }
-        Modifier.graphicsLayer { rotationZ = angle.floatValue }
+        val gesture = if (app == null) Modifier else Modifier.pointerInput(app) {
+            fun finish() {
+                if (!held.value) return
+                resume()
+                app.hub.rotate(angle.floatValue, true)
+                held.value = false
+            }
+            fun bearing(v: Offset) = atan2(v.y, v.x)
+            try {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        // Sample at touch time, even if automatic animation frames were paused.
+                        if (!following.value) angle.floatValue = clock?.degrees(SystemClock.elapsedRealtime())
+                            ?: angle.floatValue
+                        following.value = false
+                        held.value = true
+                        app.hub.rotate(angle.floatValue, false)
+                    },
+                    onDragCancel = ::finish,
+                    onDragEnd = ::finish
+                ) { change, movement ->
+                    change.consume()
+                    val point = change.position - Offset(size.width / 2f, size.height / 2f)
+                    val previous = point - movement
+                    val deadZone = minOf(size.width, size.height) * .08f
+                    if (point.getDistance() > deadZone && previous.getDistance() > deadZone) {
+                        val delta = (bearing(point) - bearing(previous)) * 180f / kotlin.math.PI.toFloat()
+                        angle.floatValue = (angle.floatValue + delta).mod(360f)
+                        app.hub.rotate(angle.floatValue, false)
+                    }
+                }
+            } finally { finish() }
+        }
+        gesture.graphicsLayer { rotationZ = angle.floatValue }
     } else Modifier
 
     // ドキュメント.svg: the circular clip has radius 360, the hub 180.

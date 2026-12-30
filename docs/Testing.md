@@ -418,3 +418,20 @@ adb shell am instrument -w -e class jp.linkserver.yajudrop.InteropTest#sendBundl
 | 縦横の異なる画像、PDF、動画、音声、APK、未知の形式 | 表紙と元ファイルが切れず、プレビューできない形式はアイコンになる |
 | ライト、ダーク、Dynamic Color、狭い画面、文字拡大、TalkBack | 選択中の表紙・操作名・進捗が判別でき、ボタンへ到達できる |
 | 動きの軽減、システムのアニメーション無効 | 大きな移動を抑え、進捗と完了が正しく表示される |
+
+### Nearbyの長い端末名とロゴ操作
+
+2台のテスト端末で `NearbyPairTest#exchange` をほぼ同時に起動する。
+両方に `-e pairKey <試験ごとに異なる小文字16進8桁> -e full yes -e rounds 4` を指定し、
+片方だけに `-e first yes` を付ける。Bluetooth関連の権限はあらかじめ許可する。
+アプリ内の端末名は変更せず、試験専用の名前で末尾の異なる2台を探索する。
+`-e rotate yes` を両方に追加すると送受信前に角度更新と終了位置を双方向で検査する。
+
+`foundMs` は探索から完全名の取得まで、`pinMs` は送信処理開始から照合番号の通知まで、
+`sentMs` は送信処理全体のミリ秒。試験用の小さなPNGをBLEで交互に転送し、受信側は
+バイト単位で照合する。通常のUI、手動承認、Wi-Fi Directの速度はこの測定に含まれない。
+
+ホーム画面での操作は両端末をロック解除し、アニメーション有効の状態で
+`ScreenTest#pairedLogoGesture` を片方は `-e logoSide drive`、もう片方は
+`-e logoSide follow` で起動する。操作側が長押しで半周回し、両端末で通常回転からの
+位相変化を検査する。周囲に別のYajuDrop端末がない環境を使う。

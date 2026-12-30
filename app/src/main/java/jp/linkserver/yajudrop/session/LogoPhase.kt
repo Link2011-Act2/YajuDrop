@@ -20,5 +20,8 @@ internal data class LogoPhase(
         return (((now - origin + eased * correction).mod(PERIOD.toDouble())) * 360 / PERIOD).toFloat()
     }
 
-    companion object { const val PERIOD = 24_000L }
+    companion object {
+        const val PERIOD = 24_000L
+        fun resume(now: Long, angle: Float) = LogoPhase(now - (angle.mod(360f) * PERIOD / 360).toLong(), now)
+    }
 }

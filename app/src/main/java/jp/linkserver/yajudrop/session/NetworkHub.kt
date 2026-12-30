@@ -38,6 +38,13 @@ class NetworkHub(
     private val busy: () -> Boolean,
     private val visible: () -> Boolean,
 ) {
+    internal val rotations = MutableSharedFlow<NearbyExtra>(extraBufferCapacity = 1,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+
+    internal fun rotate(angle: Float, released: Boolean) {
+        (connection(Route.NEARBY) as? OpenYjtnpTransport)?.rotate(angle, released)
+    }
+
     private val pendingOffer = MutableStateFlow<Incoming?>(null)
     val incoming = pendingOffer.asStateFlow()
     private val receivers = Route.entries.associateWith { Receiver(it) }
@@ -66,7 +73,7 @@ class NetworkHub(
         if (!prefs.options.value.automatic || peer == null || peer.route != Route.LAN ||
             !peer.yaju || peer.discoveryId.isEmpty()) return null
         return nearby.state.value.peers.singleOrNull {
-            it.direct && it.discoveryId == peer.discoveryId && it.alias == peer.alias.utf8Prefix(13).trim()
+            it.direct && it.discoveryId == peer.discoveryId && (it.alias == peer.alias || it.alias == peer.alias.utf8Prefix(13).trim())
         }
     }
 
@@ -325,7 +332,9 @@ class NetworkHub(
                         }
                         val stopped = { if (token == generation.get()) quickShareStopped() }
                         val listener: RadioTransport = if (route == Route.NEARBY) {
-                            OpenYjtnpTransport(context, name, info, ::found, ::lost, ::pending, { claim(it) }, stopped)
+                            OpenYjtnpTransport(context, name, info, ::found, ::lost, ::pending, { claim(it) }, stopped) {
+                                if (token == generation.get() && visible() && !busy()) rotations.tryEmit(it)
+                            }
                         } else {
                             if (com.google.android.gms.common.GoogleApiAvailabilityLight.getInstance()
                                     .isGooglePlayServicesAvailable(context) != com.google.android.gms.common.ConnectionResult.SUCCESS) {

@@ -18,6 +18,39 @@ class ScreenTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val app get() = rule.activity.application as YajuDrop
 
+    @Test fun pairedLogoGesture() {
+        val registry = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val side = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("logoSide")
+        Assume.assumeTrue(side == "drive" || side == "follow")
+        rule.waitUntil(20_000) { app.logo.value.synced }
+        val before = app.logo.value
+        val mark = rule.onNodeWithTag("receiver-mark").assertIsDisplayed()
+        if (side == "drive") {
+            Thread.sleep(3200)
+            mark.performTouchInput {
+                down(centerRight - androidx.compose.ui.geometry.Offset(width * .12f, 0f))
+                advanceEventTime(800)
+                moveTo(centerRight - androidx.compose.ui.geometry.Offset(width * .12f, 0f))
+            }
+            repeat(24) { step ->
+                val theta = Math.PI * (step + 1) / 24
+                mark.performTouchInput {
+                    moveTo(center + androidx.compose.ui.geometry.Offset(kotlin.math.cos(theta).toFloat(),
+                        kotlin.math.sin(theta).toFloat()) * (width * .38f), 60)
+                }
+                // Let the real BLE controller transmit between batches of simulated events.
+                Thread.sleep(60)
+            }
+            mark.performTouchInput { up() }
+        }
+        rule.waitUntil(15000) { app.logo.value != before }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val change = (app.logo.value.degrees(now) - before.degrees(now)).mod(360f)
+        registry.sendStatus(2, android.os.Bundle().apply { putString("sample", "angleChange=$change") })
+        Thread.sleep(2000)
+        assertTrue(change in 110f..200f)
+    }
+
     @Test fun coverStripFollowsEachImageWithNoSpacersInsideTheFrame() {
         val prefs = app.prefs
         val old = prefs.options.value

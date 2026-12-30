@@ -105,7 +105,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
 
     suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents, trial: QuickTrial?, pin: String) {
         val target = parse(read().decodeToString(throwOnInvalidSequence = true))
-        if (peer.discoveryId != target.discoveryId || peer.alias != target.alias.utf8Prefix(13).trim()) throw PeerChanged()
+        if (peer.discoveryId != target.discoveryId || (peer.alias != target.alias && peer.alias != target.alias.utf8Prefix(13).trim())) throw PeerChanged()
         if (trial != null) {
             budget(11000)
             val packet = LinkSample.packet()

@@ -1,0 +1,91 @@
+package jp.linkserver.yajudrop.transfer.quickshare
+
+import android.annotation.SuppressLint
+import android.bluetooth.le.*
+import android.os.ParcelUuid
+import android.os.SystemClock
+import jp.linkserver.yajudrop.data.utf8Prefix
+import jp.linkserver.yajudrop.transfer.displayName
+import java.nio.ByteBuffer
+import java.util.Base64
+
+/** Optional, non-connectable companion to the legacy connectable advertisement.
+ * The rotating ID associates display hints only. Never take a socket address or PSM here.
+ */
+internal data class NearbyExtra(
+    val id: String, val alias: String, val sequence: Int, val angle: Float?,
+    val released: Boolean = false, val tick: Int = 0,
+) {
+    // Only use clock differences compatible with a recently broadcast release.
+    fun releaseDelay(now: Long): Int {
+        val elapsed = (now - tick).mod(24000)
+        return if (released && elapsed <= 2200) elapsed else 0
+    }
+
+    fun encode(): ByteArray {
+        val name = alias.utf8Prefix(96).encodeToByteArray()
+        val flags = (sequence and 32767) or if (released) 32768 else 0
+        val degrees = angle?.let { (it.mod(360f) * 100).toInt() } ?: -1
+        return ByteBuffer.allocate(22 + name.size).put(Base64.getUrlDecoder().decode(id))
+            .putShort(flags.toShort()).putShort(degrees.toShort()).putShort(tick.toShort()).put(name).array()
+    }
+
+    companion object {
+        fun decode(bytes: ByteArray): NearbyExtra? {
+            if (bytes.size !in 23..118) return null
+            val id = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.copyOf(16))
+            val buffer = ByteBuffer.wrap(bytes, 16, 6)
+            val seq = buffer.short.toInt() and 65535
+            val angle = buffer.short.toInt() and 65535
+            if (angle >= 36000 && angle != 65535) return null
+            val tick = buffer.short.toInt()
+            if (tick !in 0..23999) return null
+            val name = bytes.decodeToString(22)
+            if (!name.encodeToByteArray().contentEquals(bytes.copyOfRange(22, bytes.size))) return null
+            if (name.isBlank() || name.displayName() != name) return null
+            return NearbyExtra(id, name, seq and 32767, if (angle == 65535) null else angle / 100f, seq >= 32768, tick)
+        }
+    }
+}
+
+@SuppressLint("MissingPermission")
+internal class NearbyExtras(private val id: String, private val alias: String) {
+    companion object {
+        val service = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba702")
+    }
+
+    @Volatile private var active: AdvertisingSet? = null
+    private var sequence = 0
+    private var last = 0L
+    private fun data(angle: Float?, released: Boolean = false) = AdvertiseData.Builder().addServiceData(service,
+        NearbyExtra(id, alias, sequence, angle, released, if (released) System.currentTimeMillis().mod(24000) else 0).encode()).build()
+
+    private val callback = object : AdvertisingSetCallback() {
+        override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
+            active = set
+            linkTrace { "BLE display advertising status=$status" }
+        }
+        override fun onAdvertisingSetStopped(set: AdvertisingSet?) { active = null }
+    }
+
+    fun start(ble: BluetoothLeAdvertiser) {
+        val parameters = AdvertisingSetParameters.Builder().setLegacyMode(false)
+            .setConnectable(false).setScannable(false)
+            .setInterval(AdvertisingSetParameters.INTERVAL_LOW).build()
+        ble.startAdvertisingSet(parameters, data(null), null, null, null, callback)
+    }
+
+    fun publish(angle: Float?, force: Boolean) {
+        val set = active ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - last < 80) return
+        last = now
+        sequence++
+        runCatching { set.setAdvertisingData(data(angle, force)) }
+    }
+
+    fun stop(ble: BluetoothLeAdvertiser) {
+        active = null
+        ble.stopAdvertisingSet(callback)
+    }
+}

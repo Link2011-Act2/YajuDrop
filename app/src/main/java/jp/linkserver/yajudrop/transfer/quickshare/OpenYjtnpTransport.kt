@@ -19,6 +19,7 @@ internal class OpenYjtnpTransport(
     private val found: (Peer) -> Unit, private val lost: (String) -> Unit,
     private val offer: (Incoming) -> Boolean, private val withdraw: (Incoming) -> Unit,
     private val failed: () -> Unit,
+    private val rotation: (NearbyExtra) -> Unit = {},
 ) : RadioTransport {
     private val service = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba701")
     // Reserve the low 56 bits of the response UUID for the rest of the
@@ -27,6 +28,8 @@ internal class OpenYjtnpTransport(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val busy = AtomicBoolean()
     private val id = LinkRoles.discoveryId(LinkRoles.target(local))
+    private val extras = NearbyExtras(id, alias.displayName())
+    private val extended get() = adapter.isLeExtendedAdvertisingSupported
     private val adapter get() = context.getSystemService(BluetoothManager::class.java).adapter
     private var listener: BluetoothServerSocket? = null
     private var advertiser: BluetoothLeAdvertiser? = null
@@ -56,6 +59,7 @@ internal class OpenYjtnpTransport(
             AdvertiseData.Builder().addServiceData(nameKey, response).build(), advertising)
         withTimeout(3000) { ready.await() }
         linkTrace { "BLE listening" }
+        if (extended) runCatching { extras.start(ble) }.onFailure { linkTrace { "BLE display unavailable" } }
         scope.launch {
             try {
                 while (isActive) {
@@ -82,7 +86,18 @@ internal class OpenYjtnpTransport(
         }
     }
 
-    private data class Target(val device: BluetoothDevice, val psm: Int, val seen: Long)
+    private data class Target(val device: BluetoothDevice, val psm: Int, val seen: Long, val short: String, var label: String)
+    private var clear: Job? = null
+
+    fun rotate(angle: Float, released: Boolean) {
+        clear?.cancel()
+        extras.publish(angle, released)
+        clear = scope.launch(Dispatchers.Main) {
+            delay(if (released) 1800 else 1500)
+            extras.publish(null, true)
+        }
+    }
+
     private val targets = linkedMapOf<String, Target>()
     private var expiry: Job? = null
     private var scan: ScanCallback? = null
@@ -93,10 +108,28 @@ internal class OpenYjtnpTransport(
         val ble = adapter.bluetoothLeScanner ?: throw TransferStopped()
         scanner = ble
         targets.clear()
+        val hints = linkedMapOf<String, NearbyExtra>()
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 if (scan !== this) return
                 val record = result.scanRecord ?: return
+                record.getServiceData(NearbyExtras.service)?.let { data ->
+                    val extra = NearbyExtra.decode(data) ?: return
+                    val key = "ble-${extra.id}"
+                    if (extra.id == id) return
+                    val prior = hints[key]
+                    if (prior == null && hints.size >= 64) hints.remove(hints.keys.first())
+                    if (prior != null && (extra.sequence - prior.sequence).mod(32768) > 16384) return
+                    hints[key] = extra
+                    val current = targets[key] ?: return
+                    if (extra.alias.utf8Prefix(13).trim() != current.short) return
+                    if (extra.angle != null && prior != extra) rotation(extra)
+                    if (current.label != extra.alias) {
+                        current.label = extra.alias
+                        found(Peer(Route.NEARBY, extra.alias, key, quickTarget = key, direct = true, discoveryId = extra.id))
+                    }
+                    return
+                }
                 val first = record.getServiceData(service) ?: return
                 val keyData = record.serviceData?.keys?.singleOrNull {
                     it.uuid.mostSignificantBits == prefix.mostSignificantBits &&
@@ -114,10 +147,18 @@ internal class OpenYjtnpTransport(
                 val key = "ble-$target"
                 val label = second.decodeToString().displayName()
                 if (targets.size >= 64 && key !in targets) return
-                val previous = targets.put(key, Target(result.device, psm, SystemClock.elapsedRealtime()))
-                if (previous != null && previous.device == result.device && previous.psm == psm) return
+                val previous = targets[key]
+                val now = SystemClock.elapsedRealtime()
+                if (previous != null && previous.device == result.device && previous.psm == psm && previous.short == label) {
+                    targets[key] = previous.copy(seen = now)
+                    return
+                }
+                val hint = hints[key]?.takeIf { it.alias.utf8Prefix(13).trim() == label }
+                val display = hint?.alias ?: label
+                targets[key] = Target(result.device, psm, now, label, display)
+                if (hint?.angle != null) rotation(hint)
                 linkTrace { "discovery found private=true ble" }
-                found(Peer(Route.NEARBY, label, key, quickTarget = key, direct = true, discoveryId = target))
+                found(Peer(Route.NEARBY, display, key, quickTarget = key, direct = true, discoveryId = target))
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -129,13 +170,16 @@ internal class OpenYjtnpTransport(
         }
         scan = callback
         val filter = ScanFilter.Builder().setServiceData(service, byteArrayOf()).build()
-        ble.startScan(listOf(filter), ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
+        val filters = mutableListOf(filter)
+        if (extended) filters += ScanFilter.Builder().setServiceData(NearbyExtras.service, byteArrayOf()).build()
+        ble.startScan(filters, ScanSettings.Builder().setLegacy(!extended)
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
         linkTrace { "discovery started private=true ble" }
         expiry = scope.launch(Dispatchers.Main) {
             while (isActive) {
                 delay(2000)
                 val now = SystemClock.elapsedRealtime()
-                targets.filterValues { now - it.seen > 12000 }.keys.forEach { targets.remove(it); lost(it) }
+                targets.filterValues { now - it.seen > 12000 }.keys.forEach { targets.remove(it); hints.remove(it); lost(it) }
             }
         }
     }
@@ -151,6 +195,7 @@ internal class OpenYjtnpTransport(
         stopDiscovery()
         val server = listener
         listener = null
+        runCatching { advertiser?.let { extras.stop(it) } }
         runCatching { advertiser?.stopAdvertising(advertising) }
         runCatching { server?.close() }
     }

@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -87,7 +88,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                     if (!convert && empty) {
                                         val receivers = listOf(lan, nearby, quick)
                                         ReceiverMark(receivers.any { it.ready } && !reduced, options.dynamic,
-                                            Modifier.size(markSize), app.logo.collectAsStateWithLifecycle().value)
+                                            Modifier.size(markSize).testTag("receiver-mark"), app.logo.collectAsStateWithLifecycle().value, app)
                                         DeviceName(options.alias, receivers, search)
                                     }
                                     if (!convert && access != null) {
