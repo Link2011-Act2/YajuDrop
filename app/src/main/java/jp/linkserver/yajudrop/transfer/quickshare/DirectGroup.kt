@@ -53,13 +53,17 @@ internal suspend fun <T> Context.withDirectGroup(
         val result = CompletableDeferred<Unit>()
         call(object : WifiP2pManager.ActionListener {
             override fun onSuccess() { result.complete(Unit) }
-            override fun onFailure(reason: Int) { result.completeExceptionally(IOException("P2P error $reason")) }
+            override fun onFailure(reason: Int) {
+                linkTrace { "p2p action failed reason=$reason" }
+                result.completeExceptionally(IOException("P2P error $reason"))
+            }
         })
         result.await()
     }
     var requested = false
     var formed = false
     try {
+        linkTrace { "group start host=$host frequency=$frequency fallback=$fallback" }
         val link = withTimeout(3800) {
             if (group() != null) throw IOException("P2P busy")
             var requestedFrequency = frequency
@@ -82,6 +86,7 @@ internal suspend fun <T> Context.withDirectGroup(
                             if (requestedFrequency == 0 || group() != null) throw e
                             // Some chipsets reject a fixed channel while accepting
                             // the same band. Let Android select another 5 GHz channel.
+                            linkTrace { "group retry automatic 5GHz" }
                             requestedFrequency = 0
                             action { manager.createGroup(channel, config(), it) }
                         }
@@ -99,6 +104,7 @@ internal suspend fun <T> Context.withDirectGroup(
                 if (current.frequency !in band || requestedFrequency != 0 && current.frequency != requestedFrequency) {
                     throw IOException("Unexpected P2P frequency")
                 }
+                if (!formed) linkTrace { "group formed frequency=${current.frequency}, waiting for IP" }
                 formed = true
                 val result = CompletableDeferred<WifiP2pInfo>()
                 manager.requestConnectionInfo(channel) { result.complete(it) }
@@ -109,6 +115,7 @@ internal suspend fun <T> Context.withDirectGroup(
             }
             ready
         }
+        linkTrace { "IP ready" }
         return block(link)
     } finally {
         try {

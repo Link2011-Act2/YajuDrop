@@ -112,6 +112,7 @@ internal class QuickRadio(
                 scan = callback
                 try {
                     withTimeout(15_000) { client.startDiscovery(serviceId, callback, options).await() }
+                    linkTrace { "discovery started private=$direct" }
                 } catch (e: Exception) {
                     if (!isActive || scan !== callback) return@launch
                     scan = null
@@ -143,6 +144,7 @@ internal class QuickRadio(
                 bulkTargets[id] = LinkRoles.target(info.endpointInfo)
             } else bulkTargets.remove(id)
             foundPeer = true
+            linkTrace { "discovery found private=$direct bulk=${id in bulkTargets}" }
             notify { found(id, name, LinkRoles.target(info.endpointInfo)) }
         }
 
@@ -203,7 +205,9 @@ internal class QuickRadio(
 
     private suspend fun request(info: ByteArray, id: String, mode: Int, controlOnly: Boolean = false) {
         val options = ConnectionOptions.Builder().setConnectionType(mode).setLowPower(controlOnly).build()
+        linkTrace { "request start private=$direct controlOnly=$controlOnly" }
         client.requestConnection(info, id, lifecycle, options).awaitConnectionRequest()
+        linkTrace { "request submitted" }
     }
 
     private fun notify(block: IQuickEvents.() -> Unit) {
@@ -218,6 +222,7 @@ internal class QuickRadio(
     private val lifecycle = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             if (!scope.isActive) return
+            linkTrace { "request initiated incoming=${info.isIncomingConnection}" }
             val session = active
             val name = Endpoint.name(info.endpointInfo)
             val token = info.rawAuthenticationToken
@@ -253,6 +258,7 @@ internal class QuickRadio(
 
         override fun onConnectionResult(id: String, result: ConnectionResolution) {
             active?.takeIf { it.endpoint == id }?.let {
+                linkTrace { "request result status=${result.status.statusCode}" }
                 if (result.status.isSuccess) it.connected.complete(Unit)
                 else it.abort(connectionFailure(result.status.statusCode))
             }
@@ -276,6 +282,7 @@ internal class QuickRadio(
                 session.execute(operation)
             } catch (e: Exception) {
                 error = e
+                linkTrace { "session failed type=${e.javaClass.simpleName} status=${(e.cause as? ApiException)?.statusCode}" }
             } finally {
                 session.release()
                 if (active === session) active = null

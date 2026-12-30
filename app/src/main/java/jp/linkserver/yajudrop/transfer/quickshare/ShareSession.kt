@@ -120,6 +120,7 @@ internal class ShareSession(
         // No file, thumbnail or original filename is sent until BOTH people consent.
         offerStarted = true
         write(ShareProtocol.introduction(meta))
+        linkTrace { "confirmation sender" }
         events.confirm(token, pin)
         withTimeout(60_000) {
             coroutineScope {
@@ -152,6 +153,7 @@ internal class ShareSession(
         files.file(payload.id)
         ledger = files
         events.progress(token, 0, files.total, quality)
+        linkTrace { "file transport" }
         write(ShareProtocol.startTransfer())
         withTimeout(15_000) { client.sendPayload(endpoint, payload).await() }
         watch()
@@ -204,6 +206,7 @@ internal class ShareSession(
             terminal(ShareProtocol.response(ShareProtocol.NO_SPACE))
             throw NoSpace()
         }
+        linkTrace { "confirmation receiver" }
         events.offer(token, endpoint, alias, pin, intro.files.map { it.name }.toTypedArray(),
             intro.files.map { it.mime }.toTypedArray(), intro.size)
         val directory = try {
@@ -319,6 +322,7 @@ internal class ShareSession(
     private suspend fun tryDirect(meta: ShareFile, file: File, sending: Boolean): Boolean {
         val host = hostDirect ?: return false
         if (meta.size < DirectLink.MIN_SIZE) return false
+        linkTrace { "channel selection host=$host" }
         return DirectLink(context, ::write, ::read).open(host, negotiateChannels) { socket, activity ->
             val job = currentCoroutineContext().job
             var last = 0L
@@ -381,6 +385,7 @@ internal class ShareSession(
             // is a separate decision. Unexpected FILE or STREAM payloads are cancelled.
             client.acceptConnection(endpoint, callback).await()
             connected.await()
+            linkTrace { "control connected" }
             // With reversed link roles, the initiator can still be processing the
             // connection result when the host gets SUCCESS. Its first key frame
             // proves the control channel is ready in both directions.
@@ -398,6 +403,7 @@ internal class ShareSession(
             if (callbackLink) write(ShareProtocol.key(local?.onFiveGhz, channels))
             write(ShareProtocol.unpaired())
             if (read() != ShareFrame.Unpaired) throw PeerChanged()
+            linkTrace { "control paired bulk=${hostDirect != null} channelExchange=$negotiateChannels" }
         }
     }
 

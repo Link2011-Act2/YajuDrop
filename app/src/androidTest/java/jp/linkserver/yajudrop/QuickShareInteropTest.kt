@@ -523,6 +523,10 @@ class QuickShareInteropTest {
                     status("merged")
                 }
                 status("discovered")
+                // Exercise the same list item after one or more advertising refreshes.
+                args.getString("discoveryDelayMs")?.let {
+                    Thread.sleep(it.toLong().also { delay -> require(delay in 0..60_000L) })
+                }
                 val peer = selected.value.peers.single { it.alias == partner }
                 assertEquals(route, peer.route)
                 args.getString("expectDirect")?.let {

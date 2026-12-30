@@ -64,7 +64,7 @@ internal suspend fun Task<Void>.awaitConnectionRequest() {
     try {
         await()
     } catch (e: ApiException) {
-        throw connectionFailure(e.statusCode)
+        throw connectionFailure(e.statusCode).apply { initCause(e) }
     }
 }
 

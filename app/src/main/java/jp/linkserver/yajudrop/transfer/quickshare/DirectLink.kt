@@ -72,6 +72,7 @@ internal class DirectLink(
             val local = withContext(Dispatchers.IO) { candidates(context) }
             send(DirectOffer.encode(DirectChannels.encode(local)))
             val peer = DirectChannels.decode(message())
+            linkTrace { "channel exchange common=${local.intersect(peer).size}" }
             for (plan in DirectChannels.plan(host, local, peer)) {
                 if (attempt(plan.host, false, plan.frequency, transfer)) return true
             }
@@ -114,6 +115,7 @@ internal class DirectLink(
                             DirectOffer.JOINED -> Unit
                             else -> throw PeerChanged()
                         }
+                        linkTrace { "TCP accept" }
                         val socket = withContext(Dispatchers.IO) { listener.accept() }
                         secure(socket, tls, group, true, transfer)
                     }
@@ -121,6 +123,7 @@ internal class DirectLink(
                     val tls = SSLContext.getInstance("TLS").apply {
                         init(null, arrayOf(PeerTrust(offer.fingerprint)), null)
                     }
+                    linkTrace { "TCP connect" }
                     link.withOwnerSocket(offer.port) { socket ->
                         committed = true
                         send(DirectOffer.encode(DirectOffer.JOINED))
@@ -130,6 +133,7 @@ internal class DirectLink(
                 true
             }
         } catch (e: Exception) {
+            linkTrace { "direct failed type=${e.javaClass.simpleName} committed=$committed" }
             currentCoroutineContext().ensureActive()
             if (committed || e !is IOException && e !is TimeoutCancellationException &&
                 e !is SecurityException && e !is UnsupportedOperationException) throw e
@@ -161,7 +165,9 @@ internal class DirectLink(
                     socket.use {
                         socket.useClientMode = !host
                         socket.enabledProtocols = arrayOf("TLSv1.3")
+                        linkTrace { "TLS start" }
                         socket.startHandshake()
+                        linkTrace { "TLS connected" }
                         // The client pins the owner's certificate. The owner requires the
                         // one-use ticket sent separately over the PIN-verified channel.
                         val ticket = offer.ticket.encodeToByteArray()
@@ -175,7 +181,9 @@ internal class DirectLink(
                             if (socket.inputStream.read() != 1) throw PeerChanged()
                         }
                         socket.soTimeout = 15000
+                        linkTrace { "authenticated transfer start" }
                         transfer(socket) { activity.set(SystemClock.elapsedRealtime()) }
+                        linkTrace { "transfer complete" }
                     }
                 }
             } finally {
