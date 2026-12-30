@@ -303,7 +303,15 @@ Quick Shareを利用できることを検査する。
 両方向8回ずつ試す。画面操作に要した実際の待ち時間も記録する。PINが一致する場合だけ
 両端末で承認し、保存した元ファイルのSHA-256を送信前と比較する。
 
-Debug版の `YajuLink` で `private peer tapped` から `PIN drawn sending=true`、
+送信側のDebugログ `YajuLink` は `control paired ble` → `encoding start` → `encoding ready`
+→ `confirmation sender` の順に各1回出ること。接続前の失敗で変換が始まらないことも確認する。
+グループ作成側と参加側で `group start` と `group formed` を対応付ける。作成要求の拒否、
+参加中の `client formation failed`、未形成の待ち時間超過、IP取得後のTLS失敗を区別する。
+`scanAll=true` のときは参加側の `group formed` で実際の周波数を確認する。
+作成側の通知が5 GHzでも参加時点で2.4 GHzに切り替わることがあるため、
+`fallback=true` の再作成回数と実際に2.4 GHzで参加した回数は別々に数える。
+
+`private peer tapped` から `PIN drawn sending=true`、
 受信承認から `first data sending=false` を測定する。到達回数、中央値、P95、最大値、
 5秒以内の件数を各方向で集計し、未到達やタイムアウトも分母に残す。認証前のソケット再試行、
 5 GHzからの切り替え、受信拒否、接続中断を区別し、ファイル紹介や保存の重複がないか確認する。
