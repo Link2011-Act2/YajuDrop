@@ -14,7 +14,21 @@ data class Discovery(
     val route: Route, val starting: Boolean = false, val ready: Boolean = false,
     val local: Peer? = null, val peers: List<Peer> = emptyList(), val warning: String? = null,
     val retryable: Boolean = true,
-)
+) {
+    internal fun withPeer(peer: Peer): Discovery {
+        // Re-advertising can rotate the endpoint ID while retaining the same
+        // session. Never merge by name: stock and YajuDrop may share one.
+        val next = peers.toMutableList()
+        if (peer.quickTarget.isNotEmpty()) {
+            next.removeAll { it.key != peer.key && it.quickTarget == peer.quickTarget }
+        }
+        val position = next.indexOfFirst { it.key == peer.key }
+        if (position < 0) next.add(peer) else next[position] = peer
+        if (next.size > 64) next.removeAt(0)
+        if (route == Route.QUICK_SHARE) next.sortBy { it.quickTarget.isEmpty() }
+        return copy(peers = next)
+    }
+}
 
 class NetworkHub(
     private val context: Context,
@@ -234,11 +248,7 @@ class NetworkHub(
             fun found(peer: Peer) {
                 state.update { current ->
                     if (token != generation.get() || peer.route != route) return@update current
-                    val peers = current.peers
-                    val position = peers.indexOfFirst { it.key == peer.key }
-                    val next = if (position == -1) (peers + peer).takeLast(64)
-                        else peers.toMutableList().apply { set(position, peer) }
-                    current.copy(peers = next)
+                    current.withPeer(peer)
                 }
             }
             fun warn(msg: String) {

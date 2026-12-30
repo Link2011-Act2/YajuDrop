@@ -115,7 +115,7 @@ internal class QuickShareTransport(
             active = exchange
             exchange.run(events) {
                 val directory = payload.file.parentFile?.name ?: throw TransferStopped()
-                call { send(owner, exchange.id, peer.address, peer.alias, directory, payload.name) }
+                call { send(owner, exchange.id, peer.address, peer.alias, peer.quickTarget, directory, payload.name) }
             }
         }
 
@@ -195,8 +195,8 @@ internal class QuickShareTransport(
     private val callback = object : IQuickEvents.Stub() {
         override fun started() = dispatch { ready.complete(Unit) }
         override fun unavailable() = dispatch { disconnected() }
-        override fun found(endpoint: String, alias: String) = dispatch {
-            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint))
+        override fun found(endpoint: String, alias: String, target: String) = dispatch {
+            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint, quickTarget = target))
         }
         override fun lost(endpoint: String) = dispatch { if (scanning) onLost(endpoint) }
         override fun discoveryFailed() = dispatch {

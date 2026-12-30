@@ -3,7 +3,7 @@ package jp.linkserver.yajudrop.transfer.quickshare;
 oneway interface IQuickEvents {
     void started();
     void unavailable();
-    void found(String endpoint, String alias);
+    void found(String endpoint, String alias, String target);
     void lost(String endpoint);
     void discoveryFailed();
     void offer(long session, String endpoint, String alias, String digits,

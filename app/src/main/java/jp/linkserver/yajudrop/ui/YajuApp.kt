@@ -171,6 +171,15 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             }
         }
     }
+    // In multi-resume Android need not resume us again when the other pane
+    // closes. Re-evaluate a failed listener without disturbing a healthy one.
+    DisposableEffect(activity, idle, searchRoute) {
+        val listener = androidx.core.util.Consumer<androidx.core.app.MultiWindowModeChangedInfo> { mode ->
+            if (!mode.isInMultiWindowMode && idle && !app.hub.quickState.value.ready) syncReceivers()
+        }
+        activity.addOnMultiWindowModeChangedListener(listener)
+        onDispose { activity.removeOnMultiWindowModeChangedListener(listener) }
+    }
     LifecycleResumeEffect(searchRoute, options.alias, idle to page) {
         issue = quickShareIssue(activity)
         if (idle) {

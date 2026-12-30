@@ -56,7 +56,18 @@ internal class QuickRadio(
             try {
                 val options = AdvertisingOptions.Builder().setStrategy(strategy)
                     .setConnectionType(ConnectionType.DISRUPTIVE).setLowPower(false).build()
-                client.startAdvertising(local, Endpoint.SERVICE, lifecycle, options).await()
+                // The system receiver may still be releasing the same service.
+                // Retry only initial registration, never a live link or a refresh.
+                var retries = 0
+                while (advertising) {
+                    try {
+                        client.startAdvertising(local, Endpoint.SERVICE, lifecycle, options).await()
+                        break
+                    } catch (e: ApiException) {
+                        if (listening || active != null || retries == 2) throw e
+                        delay(if (retries++ == 0) 1_000L else 3_000L)
+                    }
+                }
                 if (advertising) {
                     if (!listening) {
                         listening = true
@@ -120,11 +131,12 @@ internal class QuickRadio(
 
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
             if (scan !== this || info.serviceId != Endpoint.SERVICE) return
-            val name = Endpoint.name(info.endpointInfo) ?: return
+            if (LinkRoles.isCallback(info.endpointInfo)) return onEndpointLost(id)
+            val name = Endpoint.name(info.endpointInfo) ?: return onEndpointLost(id)
             if (LinkRoles.isClient(info.endpointInfo)) clients[id] = info.endpointInfo
             else clients.remove(id)
             foundPeer = true
-            notify { found(id, name) }
+            notify { found(id, name, LinkRoles.target(info.endpointInfo)) }
         }
 
         override fun onEndpointLost(id: String) {
@@ -170,7 +182,7 @@ internal class QuickRadio(
             val incoming = ShareSession(context, client, UUID.randomUUID().leastSignificantBits,
                 id, name, workspace, events)
             lookup = null
-            incoming.expectedHost = remote
+            incoming.expectedTarget = LinkRoles.target(remote)
             runSession(incoming) {
                 val pin = withTimeout(8_000) {
                     request(LinkRoles.callback(local), id, ConnectionType.DISRUPTIVE)
@@ -223,7 +235,7 @@ internal class QuickRadio(
                     id, name, workspace, events)
                 runSession(incoming) { receive(pin) }
             } else if (session != null && session.endpoint == id && session.alias == name &&
-                session.expectedHost?.contentEquals(info.endpointInfo) != false) {
+                session.expectedTarget?.let { LinkRoles.accepts(it, info.endpointInfo) } == true) {
                 session.invited.complete(pin)
             } else {
                 client.rejectConnection(id)
@@ -287,17 +299,21 @@ internal class QuickRadio(
         }
     }
 
-    fun send(token: Long, endpoint: String, alias: String, directory: String, name: String) {
+    fun send(token: Long, endpoint: String, alias: String, target: String, directory: String, name: String) {
         if (active != null) {
             notify { failed(token, QuickFailure.BUSY.ordinal) }
             return
         }
         val outgoing = ShareSession(context, client, token, endpoint, alias, workspace, events)
+        outgoing.expectedTarget = target
         runSession(outgoing) {
             // As in Google's sender, prefer high bandwidth for files over 1 MB.
             val size = withContext(Dispatchers.IO) { java.io.File(workspace.quickDirectory(directory), "encoded.png").length() }
             val mode = if (size > 1_000_000) ConnectionType.DISRUPTIVE else ConnectionType.BALANCED
-            clients[endpoint]?.let { tryCallback(it, size) }
+            clients[endpoint]?.let {
+                if (!LinkRoles.accepts(target, it)) throw PeerChanged()
+                tryCallback(it, size)
+            }
             if (!invited.isCompleted) withTimeout(60_000) { request(local, endpoint, mode) }
             send(directory, name)
         }

@@ -85,6 +85,10 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                             Hint(access.message)
                                             TextButton(access.open) { Text(access.label) }
                                         }
+                                    } else if (!convert && (empty || discovery.route == Route.QUICK_SHARE) &&
+                                        !quick.ready && quick.warning != null &&
+                                        androidx.activity.compose.LocalActivity.current?.isInMultiWindowMode == true) {
+                                        Hint("Quick Shareの受信画面を閉じてください")
                                     } else if (!convert && !empty && discovery.warning != null) {
                                         Hint(discovery.warning)
                                     }
@@ -350,12 +354,27 @@ private fun Destinations(app: YajuDrop, state: Discovery, tap: Boolean, search: 
         }
         if (tap) Hint("端末をかざしても送信できます")
         state.peers.forEach { peer ->
-            ListItem(content = { Text(peer.alias) }, leadingContent = { Glyph(Symbol.PHONE) },
-                supportingContent = { Text(if (peer.route == Route.LAN) "${peer.address} ・ ${peer.fingerprint.take(12)}" else peer.route.title) },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                modifier = Modifier.clip(MaterialTheme.shapes.medium).clickable {
-                    if (peer.route == Route.LAN) target = peer else app.begin(Action.SEND, peer)
-                })
+            key(peer.key, peer.quickTarget) {
+                val yaju = peer.quickTarget.isNotEmpty()
+                ListItem(
+                    content = { Text(peer.alias) },
+                    leadingContent = {
+                        if (yaju) Glyph(Symbol.YAJUDROP, tint = MaterialTheme.colorScheme.primary)
+                        else Glyph(Symbol.PHONE)
+                    },
+                    supportingContent = {
+                        Text(when {
+                            yaju -> "YajuDrop"
+                            peer.route == Route.LAN -> "${peer.address} ・ ${peer.fingerprint.take(12)}"
+                            else -> peer.route.title
+                        })
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    modifier = Modifier.clip(MaterialTheme.shapes.medium).clickable {
+                        if (peer.route == Route.LAN) target = peer else app.begin(Action.SEND, peer)
+                    }
+                )
+            }
         }
         if (state.local != null) TextButton({ manual = true }) { Text("IPアドレスで接続") }
     }

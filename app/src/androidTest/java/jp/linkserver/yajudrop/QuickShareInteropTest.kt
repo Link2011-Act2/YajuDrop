@@ -493,6 +493,11 @@ class QuickShareInteropTest {
                 status("discovered")
                 val peer = selected.value.peers.single { it.alias == partner }
                 assertEquals(route, peer.route)
+                args.getString("expectYaju")?.let {
+                    assertEquals(it.toBooleanStrict(), peer.quickTarget.isNotEmpty())
+                    rule.onNode(hasText(peer.alias) and hasText(if (it == "true") "YajuDrop" else "Quick Share"))
+                        .performScrollTo().assertIsDisplayed()
+                }
                 rule.onNodeWithText(peer.alias).performScrollTo().performClick()
                 if (route == Route.LAN) {
                     status("compare ID " + peer.fingerprint.take(12))

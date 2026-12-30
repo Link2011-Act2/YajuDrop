@@ -33,7 +33,7 @@ internal class ShareSession(
     var endpoint = endpoint
         private set
 
-    var expectedHost: ByteArray? = null
+    var expectedTarget: String? = null
     private var callbackLink = false
 
     fun acceptCallback(id: String, pin: String) {

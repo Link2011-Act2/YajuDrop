@@ -22,6 +22,16 @@ internal object LinkRoles {
         return info.last().toInt()
     }
 
+    // Pin the selected public advertisement, including its random salt. This is
+    // a routing check only. Authentication still requires the session PIN.
+    fun target(info: ByteArray): String = when (role(info)) {
+        HOST, CLIENT -> java.util.Base64.getEncoder().encodeToString(info)
+        else -> ""
+    }
+
+    fun accepts(selected: String, actual: ByteArray): Boolean =
+        !isCallback(actual) && target(actual) == selected
+
     fun isClient(info: ByteArray) = role(info) == CLIENT
     fun isCallback(info: ByteArray) = role(info) == CALLBACK
     fun callback(info: ByteArray) = info.copyOf().apply { this[lastIndex] = CALLBACK.toByte() }

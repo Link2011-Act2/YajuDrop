@@ -1,5 +1,8 @@
 package jp.linkserver.yajudrop.transfer.quickshare
 
+import jp.linkserver.yajudrop.session.Discovery
+import jp.linkserver.yajudrop.transfer.Peer
+import jp.linkserver.yajudrop.transfer.Route
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -7,6 +10,30 @@ class LinkRolesTest {
     private val host = LinkRoles.advertise(Endpoint.encode("Sender"), legacy = false)
     private val client = LinkRoles.advertise(Endpoint.encode("受信者"), legacy = true)
     private val large = 8L * 1024 * 1024
+
+    @Test fun sameNameKeepsBothAppsWhileReannouncementReplacesOnlyTheOldEndpoint() {
+        val stock = Peer(Route.QUICK_SHARE, "Phone", "stock")
+        val app = stock.copy(address = "old", quickTarget = LinkRoles.target(host))
+        val fresh = app.copy(address = "new")
+        val found = Discovery(Route.QUICK_SHARE).withPeer(stock).withPeer(app)
+        assertEquals(listOf(app, stock), found.peers)
+        assertEquals(listOf(fresh, stock), found.withPeer(fresh).peers)
+        assertEquals(listOf(app.copy(address = "stock")), found.withPeer(app.copy(address = "stock")).peers)
+    }
+
+    @Test fun publicNameAloneCannotRedirectASelectedTransfer() {
+        val stock = Endpoint.encode("受信者")
+        val target = LinkRoles.target(client)
+        assertTrue(target.isNotEmpty())
+        assertTrue(LinkRoles.target(host).isNotEmpty())
+        assertTrue(LinkRoles.accepts(target, client.copyOf()))
+        assertFalse(LinkRoles.accepts(target, LinkRoles.advertise(stock, legacy = true)))
+        assertFalse(LinkRoles.accepts(target, stock))
+        assertFalse(LinkRoles.accepts("", client))
+        assertTrue(LinkRoles.accepts("", stock))
+        assertFalse(LinkRoles.accepts("", LinkRoles.callback(client)))
+        assertEquals("", LinkRoles.target(client.dropLast(1).toByteArray()))
+    }
 
     @Test fun onlyLargeDirectTransfersToAnOptedInClientUseTheHint() {
         val stock = Endpoint.encode("受信者")
