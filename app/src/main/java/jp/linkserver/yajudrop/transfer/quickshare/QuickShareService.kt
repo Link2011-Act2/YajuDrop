@@ -11,8 +11,7 @@ import java.net.SocketTimeoutException
 import java.util.UUID
 
 /**
- * Play services permits one advertising service ID per Connections client process. Keep this
- * binding separate from YajuDrop Nearby, and never start this service in the background.
+ * Bind for foreground discovery and keep the binding alive during an active transfer.
  * All radio operations, including updates from a replaced binding, are serialized on Main.
  */
 class QuickShareService : Service() {

@@ -9,7 +9,6 @@ Android APIから分離し、JVM上でもファイルとソケットを使って
 | `data` | 内蔵表紙、プレビュー、SAF、MediaStore、保存名 |
 | `session` | 処理段階、進捗、送信方式、並行受信、設定、履歴 |
 | `transfer/lan` | LocalSend v2の探索とHTTPS、Android Keystore |
-| `transfer/nearby` | Google Play開発者サービスの接続とペイロード照合 |
 | `transfer/quickshare` | 公開端末の検出、Quick Shareのフレーム、番号照合、転送管理 |
 | `transfer/tap` | Reader ModeとHCEのAPDU |
 | `ui` | Compose画面、プレビューの描画、移動とモザイク |
@@ -31,7 +30,7 @@ Android APIから分離し、JVM上でもファイルとソケットを使って
   新しく生成したPNGと、その先頭の元ファイルを使う。
 - 変換中は `MORPH_MS` と処理済みバイト数の両方でタイル進行を制限する。通信中は
   ビューの高さに転送割合を乗じる。最終成功通知までは100%にしない。
-  NearbyとQuick Shareでは[回線品質の通知](https://developers.google.com/android/reference/com/google/android/gms/nearby/connection/ConnectionLifecycleCallback)
+  Quick Shareでは[回線品質の通知](https://developers.google.com/android/reference/com/google/android/gms/nearby/connection/ConnectionLifecycleCallback)
   を利用する。1 MBを超える転送で低・中速の接続から高速化を試す間は、最初の60秒を上限に
   残り時間の表示を控える。高速化後は実測速度を取り直す。品質の通知から速度や転送量を推測しない。
   通知は状態、パーセント、キャンセル可否など画面に表示する値が変化したときだけ更新する。
@@ -56,12 +55,11 @@ OSによるプロセス終了後の自動再送は行わない。
 
 ## 受信待機
 
-Activityの再開時に方式ごとの権限を確認し、`NetworkHub` がLocalSendとNearbyの受信を並行して開始する。
-Quick Share互換がオンで利用できる場合は同じ承認画面にQuick Shareの要求も届ける。
+Activityの再開時に方式ごとの権限を確認し、`NetworkHub` がLocalSendとQuick Shareの受信を並行して開始する。
 送信方式を切り替えると探索と送信先一覧だけが変わる。画面移動やActivityの再生成でも待機を維持する。
 Wi-Fiの変更時はLAN側だけ、端末名の変更時は有効な全方式を更新する。古い接続の通知は方式別の世代番号で除外する。
 最初に届いた要求だけを共通の承認画面に出す。受信・保存・履歴には実際に要求が届いた方式を使う。
-Quick Shareは制御用の接続だけでもWi-Fiを切り替えることがあるため、LocalSendやNearbyの依頼が
+Quick Shareは制御用の接続だけでもWi-Fiを切り替えることがあるため、LocalSendの依頼が
 先に届いたら、確認中からQuick Shareの待機を一時停止する。拒否・取り消し・時間切れの場合は確認終了時に、
 承認した場合は転送終了時に、前面で引き続き有効なら待機を再開する。
 利用者が確認した受信要求と現在の要求が一致した場合だけ承認する。受信前のファイル選択は保持する。
@@ -99,23 +97,9 @@ Quick Shareで一時的に接続が変わっても別の回線へ探索や送信
 初回の探索自体は認証されないため、同名の相手がいる場合は端末IDを照合する。
 PINを求める相手には入力されたPINをHTTPSで送る。履歴には記録しない。
 
-## Nearby
-
-[接続時の認証](https://developers.google.com/nearby/connections/android/manage-connections) と
-[ペイロードの配送順](https://developers.google.com/nearby/connections/android/exchange-data)
-に従い、1接続1転送、サービスID `jp.linkserver.yajudrop.v1`、P2P_POINT_TO_POINTを使う。
-アプリが前面にある間は受信用の広告を出す。転送タブでファイルを選び、送信方式がNearbyの間だけ
-[送信先の探索](https://developers.google.com/nearby/connections/android/discover-devices)を併用する。
-転送を開始すると探索を止め、転送が終わると受信用の広告を再開する。
-両者が番号を照合した後、BYTESで版・UUID・FILE ID（10進文字列）・長さ・表紙IDを送る。
-受信側はBYTES、FILE開始、FILE成功の全件が同一のIDと長さでそろうまで読み出さない。
-受信成功後にURIから作業領域へコピーし、表紙IDも照合してから `ok:<UUID>` を送る。
-Nearbyによる保存先と作業領域の両方に本体が存在する間の空き容量を考慮し、
-申告サイズや実際の転送量が上限を超えた時点で中止する。
-
 ## Quick Share
 
-実験的なファイル共有機能。Google Play開発者サービスの公開
+Google Play開発者サービスの公開
 [Connections API](https://developers.google.com/nearby/connections/overview) を使い、
 その上で[共有プロトコル](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/sharing/proto/wire_format.proto)
 のファイル送受信に必要な範囲を実装している。標準アプリを開く共有インテントや非公開APIには依存しない。
@@ -123,11 +107,9 @@ Googleがサードパーティー向けに互換性を保証している機能�
 
 ### 待機と通信経路
 
-- 初期状態はオフ。`QuickShareTransport` はオンの間だけ、非公開のバインドサービスを
-  `:quickshare` プロセスに起動する。同じConnectionsクライアントに2つの広告を登録できないため、
-  アプリ内Nearbyと別のクライアントで `NearbySharing` を扱う。AIDLで渡すのは識別子、
+- `QuickShareTransport` は前面で非公開のバインドサービスを `:quickshare` プロセスに起動し、
+  専用のクライアントで `NearbySharing` を扱う。AIDLで渡すのは識別子、
   ファイル情報、ユーザーの判断、進捗に限る。作業ディレクトリはアプリが発行したUUIDから解決する。
-- 並行待機中はNearbyの広告を省電力モードにしてBluetooth Classicの競合を抑える。
   送信先の探索は選択中の1方式に限定する。Quick Shareでは公開名のある端末を対象にする。
   端末名は相手が指定した表示情報として扱い、接続の承認には毎回番号の照合を必要とする。
 - 前面ではAndroidのBLEスキャンを[Fast Initiation](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/sharing/internal/api/fast_init_ble_beacon.h)
@@ -138,10 +120,10 @@ Googleがサードパーティー向けに互換性を保証している機能�
   の非接続型BLE広告を最長8秒送る。広告には毎回異なる乱数を使い、ユーザー名、ファイル名、
   認証情報を含めない。広告枠に空きがない場合もConnectionsの探索は続く。検出がないまま
   10秒経過したときに限り、接続開始前の探索を1回だけやり直す。
-  送信方式の変更時は探索と送信用の広告を止め、設定をオフにすると受信広告、スキャン、
+  送信方式の変更時は探索と送信用の広告を止め、待機終了時に受信広告、スキャン、
   サービスのバインドも終了する。標準サービスの無効化や設定変更は行わない。
 - 前面で待機している間に専用プロセスとの接続が失われた場合は、その方式だけを再起動する。
-  自動復帰は1分に1回まで。設定をオフにした場合やバックグラウンドに移った場合は中止する。
+  自動復帰は1分に1回まで。権限が失われた場合やバックグラウンドに移った場合は中止する。
   転送中に切れた場合は失敗として処理し、ファイルを自動で再送しない。
 - Bluetooth、BLE、同一LAN、Wi-Fi Directや一時アクセスポイントへの切り替えは
   Google Play開発者サービスが相手と交渉する。受信と大きなファイルの送信では

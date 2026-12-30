@@ -14,10 +14,10 @@ import java.net.SocketTimeoutException
 import java.util.UUID
 
 enum class Route(val title: String) {
-    LAN("LocalSend"), NEARBY("Nearby"), QUICK_SHARE("Quick Share");
+    LAN("LocalSend"), QUICK_SHARE("Quick Share");
 
     // A Connections endpoint ID can change when the advertiser restarts.
-    val needsRediscovery get() = this == NEARBY || this == QUICK_SHARE
+    val needsRediscovery get() = this == QUICK_SHARE
 }
 
 private val generatedPng = Regex("YajuDrop-[a-f0-9]{8}\\.png")
@@ -33,15 +33,8 @@ data class Peer(
     val key get() = "$route/$address/$port"
 }
 
-sealed interface WireFile {
-    /** YajuDrop Nearby always requires a valid container, even if its header is damaged. */
-    data class Container(val file: File) : WireFile
-    /** LocalSend and Quick Share may carry an original file or a container. */
-    data class Staged(val part: Part) : WireFile
-}
-
 data class Outgoing(
-    val file: File, val preset: String, val name: String, val id: String = UUID.randomUUID().toString(),
+    val file: File, val name: String, val id: String = UUID.randomUUID().toString(),
 )
 
 class Rejected : IOException()
@@ -91,7 +84,7 @@ interface Incoming {
     val size: Long?
     val digits: String? get() = null
     fun reject()
-    suspend fun receive(dir: File, events: TransferEvents): List<WireFile>
+    suspend fun receive(dir: File, events: TransferEvents): List<Part>
 }
 
 interface Transport : AutoCloseable {

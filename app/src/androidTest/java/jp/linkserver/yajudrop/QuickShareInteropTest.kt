@@ -74,7 +74,7 @@ class QuickShareInteropTest {
                 rule.onNode(hasText(Route.LAN.title) and isSelectable()).performClick()
                 rule.waitUntil(5_000) { !radio.scanning && hub.quickState.value.peers.isEmpty() }
                 assertSame(radio, hub.connection(Route.QUICK_SHARE))
-                assertTrue(hub.nearbyState.value.ready)
+                assertTrue(hub.quickState.value.ready)
             }
             assertTrue("Discovery missed attempts $misses", misses.isEmpty())
         }
@@ -86,20 +86,17 @@ class QuickShareInteropTest {
         val hub = app.hub
         val original = app.prefs.options.value
         try {
-            rule.runOnUiThread { app.prefs.update(original.copy(quickShare = false)) }
             rule.waitUntil(15_000) { hub.lanState.value.ready }
             val lan = checkNotNull(hub.connection(Route.LAN))
-            rule.onNodeWithText("Nearbyには正確な位置情報の許可が必要です").assertIsDisplayed()
+            rule.onNodeWithText("Quick Shareには正確な位置情報の許可が必要です").assertIsDisplayed()
             rule.onNodeWithContentDescription("設定").performClick()
-            rule.onNodeWithText("Quick Share互換").performScrollTo().performClick()
             rule.onNodeWithText("Quick Shareには正確な位置情報の許可が必要です")
                 .performScrollTo().assertIsDisplayed()
             rule.onNodeWithText("設定を開く").assertHasClickAction()
             rule.onNodeWithContentDescription("戻る").performClick()
-            rule.onNodeWithText("NearbyとQuick Shareには正確な位置情報の許可が必要です").assertIsDisplayed()
+            rule.onNodeWithText("Quick Shareには正確な位置情報の許可が必要です").assertIsDisplayed()
             rule.onNodeWithText("LocalSendで受信待機中").assertIsDisplayed()
             assertSame(lan, hub.connection(Route.LAN))
-            assertNull(hub.connection(Route.NEARBY))
             assertNull(hub.connection(Route.QUICK_SHARE))
         } finally {
             rule.runOnUiThread { app.prefs.update(original) }
@@ -107,41 +104,29 @@ class QuickShareInteropTest {
     }
 
     /** Start with Bluetooth off and Wi-Fi connected. Only the operator may enable Bluetooth. */
-    @Test fun disabledBluetoothKeepsOtherReceivers() {
+    @Test fun disabledBluetoothKeepsLocalSend() {
         Assume.assumeTrue(args.getString("bluetoothOff") == "true")
         val hub = app.hub
         val original = app.prefs.options.value
         try {
-            rule.runOnUiThread { app.prefs.update(original.copy(quickShare = false)) }
-            // Some Play services builds cannot start Nearby without Bluetooth. If an
-            // existing listener is available, enabling Quick Share must not replace it.
-            rule.waitUntil(20_000) { hub.lanState.value.ready && !hub.nearbyState.value.starting }
+            rule.waitUntil(20_000) { hub.lanState.value.ready }
             val lan = checkNotNull(hub.connection(Route.LAN))
-            val nearby = hub.connection(Route.NEARBY)
-            status("Nearby ready before opt-in ${nearby != null}")
             rule.onNodeWithContentDescription("設定").performClick()
-            rule.onNodeWithText("Quick Share互換").performScrollTo().performClick()
             rule.onNodeWithText("Bluetoothをオンにする").performScrollTo().assertHasClickAction()
             rule.onNodeWithContentDescription("戻る").performClick()
-            rule.waitUntil(20_000) { !hub.nearbyState.value.starting }
-            val available = hub.nearbyState.value.ready
-            val subject = if (available) "Quick Share" else "NearbyとQuick Share"
-            rule.onNodeWithText("${subject}にはBluetoothが必要です").assertIsDisplayed()
+            rule.onNodeWithText("Quick ShareにはBluetoothが必要です").assertIsDisplayed()
             rule.onNodeWithContentDescription("端末情報").performClick()
             rule.onNodeWithText("Quick Share　Bluetoothがオフです").assertIsDisplayed()
-            if (!available) rule.onNodeWithText("Nearby　Bluetoothがオフです").assertIsDisplayed()
             rule.onNodeWithText("再接続").assertDoesNotExist()
             rule.onNodeWithText("閉じる").performClick()
             assertSame(lan, hub.connection(Route.LAN))
-            if (nearby != null) assertSame(nearby, hub.connection(Route.NEARBY))
             assertNull(hub.connection(Route.QUICK_SHARE))
-            status("Nearby ready after opt-in ${hub.nearbyState.value.ready}")
             status("Bluetooth suspended")
             if (args.getString("restoreBluetooth") == "true") {
                 rule.onNodeWithText("Bluetoothをオンにする").performClick()
                 status("Bluetooth dialog")
                 rule.waitUntil(45_000) {
-                    hub.quickState.value.ready && hub.nearbyState.value.ready && hub.lanState.value.ready
+                    hub.quickState.value.ready && hub.lanState.value.ready
                 }
                 rule.onNodeWithText("Bluetoothをオンにする").assertDoesNotExist()
                 status("Bluetooth restored")
@@ -172,7 +157,6 @@ class QuickShareInteropTest {
             assertEquals(network, manager.activeNetwork)
             assertNull(hub.connection(Route.LAN))
             assertNull(hub.lanState.value.local)
-            assertTrue(hub.nearbyState.value.ready)
             assertTrue(hub.quickState.value.ready)
             rule.onNodeWithText("Wi-Fiに接続してください").assertDoesNotExist()
             rule.onNodeWithContentDescription("端末を再検索").performScrollTo().assertIsDisplayed()
@@ -183,15 +167,13 @@ class QuickShareInteropTest {
     @Test fun wifiHandoverRetainsRadioListeners() {
         Assume.assumeTrue(args.getString("switchWifi") == "true")
         withSelectedFile { hub, radio ->
-            val nearby = checkNotNull(hub.connection(Route.NEARBY))
             rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
             rule.waitUntil(20_000) { radio.scanning && hub.lanState.value.ready }
             val lan = checkNotNull(hub.connection(Route.LAN))
             fun verifyRadios() {
-                assertSame(nearby, hub.connection(Route.NEARBY))
                 assertSame(radio, hub.connection(Route.QUICK_SHARE))
                 assertTrue(radio.scanning)
-                assertTrue(hub.nearbyState.value.ready && hub.quickState.value.ready)
+                assertTrue(hub.quickState.value.ready)
             }
             status("disconnect Wi-Fi")
             rule.waitUntil(45_000) { hub.lanState.value.warning != null && !hub.lanState.value.ready }
@@ -237,32 +219,17 @@ class QuickShareInteropTest {
         Assume.assumeTrue(args.getString("restartQuick") == "true")
         withSelectedFile { hub, radio ->
             val lan = hub.connection(Route.LAN)
-            val nearby = hub.connection(Route.NEARBY)
             rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
             rule.waitUntil(8_000) { radio.scanning }
             stopTestRadio()
             rule.waitUntil(8_000) { hub.connection(Route.QUICK_SHARE) !== radio }
             assertFalse(radio.scanning)
             assertNull(hub.incoming.value)
-            if (args.getString("disableDuringRecovery") == "true") {
-                rule.runOnUiThread { app.prefs.update(app.prefs.options.value.copy(quickShare = false)) }
-                rule.waitUntil(10_000) {
-                    hub.nearbyState.value.ready && !hub.quickState.value.starting &&
-                        hub.connection(Route.QUICK_SHARE) == null
-                }
-                android.os.SystemClock.sleep(1_500)
-                assertNull(hub.connection(Route.QUICK_SHARE))
-                assertSame(lan, hub.connection(Route.LAN))
-                assertFalse(app.prefs.options.value.quickShare)
-                rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).assertDoesNotExist()
-                return@withSelectedFile
-            }
             rule.waitUntil(25_000) {
                 hub.quickState.value.ready &&
                     (hub.connection(Route.QUICK_SHARE) as? RadioTransport)?.scanning == true
             }
             assertSame(lan, hub.connection(Route.LAN))
-            assertSame(nearby, hub.connection(Route.NEARBY))
             assertNull(app.frame.value)
             if (args.getString("repeatFailure") == "true") {
                 stopTestRadio()
@@ -270,7 +237,6 @@ class QuickShareInteropTest {
                 assertNull(hub.connection(Route.QUICK_SHARE))
                 rule.onNodeWithContentDescription("端末を再検索").performScrollTo().performClick()
                 rule.waitUntil(25_000) { hub.quickState.value.ready }
-                assertSame(nearby, hub.connection(Route.NEARBY))
                 assertSame(lan, hub.connection(Route.LAN))
             }
         }
@@ -286,11 +252,11 @@ class QuickShareInteropTest {
             val file = Storage(app).save(listOf(Output(input, input.name, "text/plain", false)), { _, _ -> }, {}).single()
             fixture = file
             rule.runOnUiThread {
-                app.prefs.update(options.copy(alias = "YajuDrop-QA", route = Route.LAN, quickShare = true))
+                app.prefs.update(options.copy(alias = "YajuDrop-QA", route = Route.LAN))
                 app.select(listOf(file.uri))
             }
             rule.waitUntil(30_000) { app.files.value.preview != null &&
-                hub.nearbyState.value.ready && hub.quickState.value.ready }
+                hub.quickState.value.ready }
             check(hub, hub.connection(Route.QUICK_SHARE) as RadioTransport)
         } finally {
             rule.runOnUiThread {
@@ -420,13 +386,10 @@ class QuickShareInteropTest {
         val partner = targetName()
         Assume.assumeTrue(!partner.isNullOrBlank())
         val route = Route.valueOf(args.getString("transport", "QUICK_SHARE"))
-        val enabled = args.getString("quickEnabled", "true").toBooleanStrict()
-        require(enabled || route != Route.QUICK_SHARE)
         val alias = args.getString("localAlias", "YajuDrop-QA")
         val hub = app.hub
         val selected = when (route) {
             Route.QUICK_SHARE -> hub.quickState
-            Route.NEARBY -> hub.nearbyState
             Route.LAN -> hub.lanState
         }
         val options = app.prefs.options.value
@@ -478,16 +441,15 @@ class QuickShareInteropTest {
         }
         try {
             rule.runOnUiThread {
-                app.prefs.update(options.copy(alias = alias, route = Route.LAN, quickShare = enabled,
+                app.prefs.update(options.copy(alias = alias, route = Route.LAN,
                     preset = args.getString("preset")?.let(Preset::valueOf) ?: Preset.MUR,
                     history = false, retainPng = false))
             }
             rule.waitForIdle()
             rule.waitUntil(30_000) {
-                selected.value.ready && hub.quickState.value.ready == enabled && hub.nearbyState.value.ready &&
+                selected.value.ready && hub.quickState.value.ready &&
                     (route != Route.LAN || hub.lanState.value.local?.alias == alias)
             }
-            if (!enabled) assertNull(hub.connection(Route.QUICK_SHARE))
             val originalLan = if (args.getString("checkLanRecovery") == "true") {
                 rule.waitUntil(15_000) { hub.lanState.value.ready && hub.lanState.value.local?.alias == alias }
                 checkNotNull(hub.lanState.value.local)
@@ -521,7 +483,7 @@ class QuickShareInteropTest {
                 inputs.forEach { it.file.delete() }
                 if (prepareInBackground) {
                     status("inputs ready")
-                    rule.waitUntil(60_000) { app.visible && selected.value.ready && hub.nearbyState.value.ready }
+                    rule.waitUntil(60_000) { app.visible && selected.value.ready }
                 }
                 rule.runOnUiThread { app.select(saved.map { it.uri }) }
                 rule.waitUntil(12000) { app.files.value.preview != null }
@@ -582,7 +544,7 @@ class QuickShareInteropTest {
                         offer.names.distinct().size < offer.names.size)
                 }
                 verifiedOffer = true
-                if (route != Route.QUICK_SHARE && enabled) {
+                if (route != Route.QUICK_SHARE) {
                     rule.waitUntil(5_000) { hub.connection(Route.QUICK_SHARE) == null && !hub.quickState.value.starting }
                     assertTrue(selected.value.ready)
                     status("other offer protected")
@@ -601,7 +563,7 @@ class QuickShareInteropTest {
                     if (expected == "timeout") {
                         assertTrue(android.os.SystemClock.elapsedRealtime() - offeredAt >= 45_000L)
                     }
-                    if (route != Route.QUICK_SHARE && enabled) {
+                    if (route != Route.QUICK_SHARE) {
                         rule.waitUntil(20_000) { hub.quickState.value.ready }
                     }
                     return
@@ -680,7 +642,6 @@ class QuickShareInteropTest {
                     rule.waitUntil(25_000) {
                         hub.connection(route) !== radioBeforeFailure && hub.quickState.value.ready
                     }
-                    assertTrue(hub.nearbyState.value.ready)
                     assertNull(app.confirm.value)
                     assertNull(app.hub.incoming.value)
                     status("ready after interruption")
@@ -743,7 +704,7 @@ class QuickShareInteropTest {
                         manager.getNetworkCapabilities(current)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
                         manager.getLinkProperties(current)?.linkAddresses?.any {
                             it.address.hostAddress == originalLan.address
-                        } == true && hub.quickState.value.ready && hub.nearbyState.value.ready
+                        } == true && hub.quickState.value.ready
                 }
                 val local = checkNotNull(hub.lanState.value.local)
                 val client = LocalClient(local, androidIdentity(), checkNotNull(manager.activeNetwork).socketFactory)
@@ -751,8 +712,8 @@ class QuickShareInteropTest {
                 assertEquals(local.alias, peer.alias)
                 status("original LAN registration verified")
             }
-            if (route != Route.QUICK_SHARE && enabled && app.visible) {
-                rule.waitUntil(25_000) { hub.quickState.value.ready && hub.nearbyState.value.ready }
+            if (route != Route.QUICK_SHARE && app.visible) {
+                rule.waitUntil(25_000) { hub.quickState.value.ready }
                 status("both radios restored")
             }
             status("done")

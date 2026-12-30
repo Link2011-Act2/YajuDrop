@@ -186,7 +186,7 @@ internal class QuickShareTransport(
             run(events) { call { answer(owner, id, true, dir.name) } }
             val staged = entries.map { it ?: throw TransferStopped() }
             if (staged.sumOf { it.size } != size) throw TransferStopped()
-            staged.mapIndexed { i, entry -> WireFile.Staged(Part(dir.quickFile(i), entry)) }
+            staged.mapIndexed { i, entry -> Part(dir.quickFile(i), entry) }
         }
     }
 

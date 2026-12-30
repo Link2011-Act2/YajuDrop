@@ -10,7 +10,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
-/** Owns only the NearbySharing namespace, never YajuDrop's separate Nearby endpoints. */
 internal class QuickRadio(
     private val context: Context,
     alias: String,

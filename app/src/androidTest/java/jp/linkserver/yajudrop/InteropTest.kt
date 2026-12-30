@@ -66,7 +66,6 @@ class InteropTest {
     @Test fun exchangeWithOfficialClient() {
         val args = InstrumentationRegistry.getArguments()
         val host = args.getString("receiverIP")
-        val quick = args.getString("quickEnabled")?.toBooleanStrict()
         val port = args.getString("receiverPort")?.toInt() ?: PORT
         require(port in 1..65535)
         Assume.assumeNotNull(host)
@@ -80,14 +79,13 @@ class InteropTest {
             val senderAlias = args.getString("localAlias") ?: options.alias
             rule.runOnUiThread {
                 app.prefs.update(options.copy(alias = senderAlias, route = Route.LAN, history = false,
-                    retainPng = false, quickShare = quick ?: options.quickShare))
+                    retainPng = false))
             }
             fun waitForListeners() {
                 rule.waitUntil(20_000) {
                     app.hub.lanState.value.local?.alias == senderAlias &&
-                        (quick == null || app.hub.quickState.value.ready == quick)
+                        app.hub.quickState.value.ready
                 }
-                if (quick == false) assertNull(app.hub.connection(Route.QUICK_SHARE))
             }
             val row = Storage(app).save(listOf(Output(src, src.name, "text/plain", false)), { _, _ -> }, {}).single()
             rows += row
@@ -121,11 +119,10 @@ class InteropTest {
             if (args.getString("dual") == "true") {
                 rule.runOnUiThread { app.select(listOf(row.uri)) }
                 rule.waitUntil(10000) { app.files.value.preview != null }
-                mode(Route.NEARBY).performClick()
-                rule.waitUntil(18000) { app.hub.nearbyState.value.ready }
-                mode(Route.NEARBY).assertIsSelected()
+                mode(Route.QUICK_SHARE).performClick()
+                rule.waitUntil(18000) { app.hub.quickState.value.ready }
+                mode(Route.QUICK_SHARE).assertIsSelected()
                 assertTrue(app.hub.lanState.value.ready)
-                if (quick == true) assertTrue(app.hub.quickState.value.ready)
             }
             rule.waitUntil(130000) { app.hub.incoming.value != null }
             val request = app.hub.incoming.value!!

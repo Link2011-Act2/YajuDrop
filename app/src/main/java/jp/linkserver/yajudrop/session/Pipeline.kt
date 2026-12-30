@@ -120,7 +120,7 @@ internal class Pipeline(
         if (request.action == Action.ENCODE) return listOf(png)
         val peer = checkNotNull(request.peer)
         meter.phase(if (peer.route == Route.LAN) Phase.APPROVAL else Phase.CONNECT)
-        checkNotNull(transport).send(peer, Outgoing(png.file, request.preset.id, png.name), this)
+        checkNotNull(transport).send(peer, Outgoing(png.file, png.name), this)
         commit()
         settle(0)
         if (options.retainPng) retained += png
@@ -159,16 +159,10 @@ internal class Pipeline(
         }
         val pngs = mutableListOf<File>()
         val ordinary = mutableListOf<Part>()
-        for (wire in files) {
+        for (part in files) {
             job.ensureActive()
-            when (wire) {
-                is WireFile.Container -> pngs += wire.file
-                is WireFile.Staged -> {
-                    val part = wire.part
-                    if (part.file.inputStream().buffered().use(OpenYjtp::marked)) pngs += part.file
-                    else ordinary += part
-                }
-            }
+            if (part.file.inputStream().buffered().use(OpenYjtp::marked)) pngs += part.file
+            else ordinary += part
         }
         if (ordinary.isNotEmpty()) {
             originalOnWire = true

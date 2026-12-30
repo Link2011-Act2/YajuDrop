@@ -32,7 +32,7 @@ internal fun FileTypePreview(name: String, modifier: Modifier = Modifier) {
     }
 }
 
-enum class Symbol { DROP, CONVERT, HISTORY, DOWNLOAD, PLUS, WIFI, NEARBY, PHONE, FILE, SHARE }
+enum class Symbol { DROP, CONVERT, HISTORY, DOWNLOAD, PLUS, WIFI, QUICK_SHARE, PHONE, FILE, SHARE }
 
 @Composable
 fun Glyph(symbol: Symbol, modifier: Modifier = Modifier, tint: Color = androidx.compose.material3.LocalContentColor.current) {
@@ -74,7 +74,7 @@ fun Glyph(symbol: Symbol, modifier: Modifier = Modifier, tint: Color = androidx.
                     }
                     drawCircle(tint, 1.8f, Offset(12f, 19f))
                 }
-                Symbol.NEARBY -> {
+                Symbol.QUICK_SHARE -> {
                     repeat(3) { i -> rotate(120f * i, Offset(12f, 12f)) {
                         drawArc(tint, 20f, 80f, false, Offset(3f,3f), Size(18f,18f), style = line)
                     } }

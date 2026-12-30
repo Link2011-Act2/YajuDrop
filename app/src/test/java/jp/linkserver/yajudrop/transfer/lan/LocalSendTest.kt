@@ -39,7 +39,7 @@ class LocalSendTest {
             val peer = client.register("127.0.0.1", server.me.port)
             assertEquals(server.me, peer)
             val file = temp.newFile().apply { writeBytes(Random.nextBytes(3 * 1024 * 1024)) }
-            val send = async { client.send(peer, Outgoing(file, "mur", "テスト.png"), events) }
+            val send = async { client.send(peer, Outgoing(file, "テスト.png"), events) }
             val request = offer.await()
             assertEquals(sender.fingerprint, request.peer.fingerprint)
             var selectedLocalCover = false
@@ -49,7 +49,7 @@ class LocalSendTest {
             }).single()
             send.await()
             assertTrue(selectedLocalCover)
-            val part = (incoming as WireFile.Staged).part
+            val part = incoming
             assertEquals("テスト.png", part.entry.name)
             val bytes = file.readBytes()
             assertArrayEquals(bytes, part.file.readBytes())
@@ -61,14 +61,14 @@ class LocalSendTest {
     @Test fun stoppingAnnouncementsPreservesTheCurrentUpload() = runBlocking {
         withTimeout(15000) {
             val file = temp.newFile().apply { writeText("active") }
-            val send = async { client.send(server.me, Outgoing(file, "mur", "transfer.png"), events) }
+            val send = async { client.send(server.me, Outgoing(file, "transfer.png"), events) }
             val request = offer.await()
             server.stopAdvertising()
             val registration = runCatching { client.register("127.0.0.1", server.me.port) }
             assertTrue(registration.exceptionOrNull() is Busy)
             val incoming = request.receive(temp.newFolder(), events).single()
             send.await()
-            assertEquals("active", (incoming as WireFile.Staged).part.file.readText())
+            assertEquals("active", incoming.file.readText())
         }
     }
 
@@ -78,7 +78,7 @@ class LocalSendTest {
             runBlocking {
                 withTimeout(10000) {
                     launch { offer.await().reject() }
-                    client.send(server.me, Outgoing(temp.newFile(), "a", "b.png"), events)
+                    client.send(server.me, Outgoing(temp.newFile(), "b.png"), events)
                 }
             }
         }
@@ -104,7 +104,7 @@ class LocalSendTest {
 
     @Test fun senderLeavingBeforeApprovalWithdrawsTheOffer() = runBlocking {
         withTimeout(15_000) {
-            val sending = async { client.send(server.me, Outgoing(temp.newFile(), "mur", "test.png"), events) }
+            val sending = async { client.send(server.me, Outgoing(temp.newFile(), "test.png"), events) }
             val pending = offer.await() as Upload
             assertFalse(pending.approval.isCompleted)
             sending.cancelAndJoin()
@@ -119,7 +119,7 @@ class LocalSendTest {
             val send = async {
                 runCatching {
                     val file = temp.newFile().apply { writeBytes(Random.nextBytes(2000000)) }
-                    client.send(server.me, Outgoing(file, "mur", "test.png"), events)
+                    client.send(server.me, Outgoing(file, "test.png"), events)
                 }
             }
             val request = offer.await()
@@ -140,7 +140,7 @@ class LocalSendTest {
         fixture.use { socket ->
             socket.soTimeout = 12000
             val peer = server.me.copy(port = socket.localPort)
-            val input = Outgoing(temp.newFile().apply { writeText("payload") }, "mur", "p.png")
+            val input = Outgoing(temp.newFile().apply { writeText("payload") }, "p.png")
             val handler = async(Dispatchers.IO) {
                 repeat(3) { attempt ->
                     (socket.accept() as SSLSocket).use { connection ->

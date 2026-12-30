@@ -18,9 +18,9 @@ internal class Upload(
     override val names = files.map { it.name }
     override val size = files.sumOf { it.length }
     val approval = CompletableDeferred<Boolean>()
-    private val complete = CompletableDeferred<List<WireFile>>()
+    private val complete = CompletableDeferred<List<Part>>()
     private val active = ConcurrentHashMap<String, Socket>()
-    private val saved = ConcurrentHashMap<String, WireFile>()
+    private val saved = ConcurrentHashMap<String, Part>()
     private val transferred = AtomicLong()
     private var lastByte = AtomicLong(System.nanoTime())
     private lateinit var events: TransferEvents
@@ -43,7 +43,7 @@ internal class Upload(
         release(this)
     }
 
-    override suspend fun receive(dir: File, events: TransferEvents): List<WireFile> = coroutineScope {
+    override suspend fun receive(dir: File, events: TransferEvents): List<Part> = coroutineScope {
         folder = dir
         this@Upload.events = events
         lastByte.set(System.nanoTime())
@@ -100,7 +100,7 @@ internal class Upload(
             requireHttp(part.entry.size == f.length, 422)
             requireHttp(f.sha256 == null || part.entry.sha256.hex().equals(f.sha256, true), 422)
             socket.getOutputStream().reply(200)
-            saved[f.id] = WireFile.Staged(part)
+            saved[f.id] = part
             if (saved.size == files.size) complete.complete(files.map { saved.getValue(it.id) })
         } catch (e: Exception) {
             if (e !is HttpError || e.status != 409) {

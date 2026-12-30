@@ -26,7 +26,7 @@ class MeterTest {
     @Test fun progressDetailIdentifiesOnlyTheTransportAndRealPercentage() {
         val item = frame.copy(title = "private.pdf", peer = "personal phone", total = 1000, bytes = 798)
         assertEquals("Quick Share · 79%", TransferNotice(item).detail)
-        assertEquals("Nearby · 99%", TransferNotice(item.copy(route = Route.NEARBY, bytes = 1000)).detail)
+        assertEquals("Quick Share · 99%", TransferNotice(item.copy(route = Route.QUICK_SHARE, bytes = 1000)).detail)
         assertEquals("LocalSend · 100%", TransferNotice(item.copy(route = Route.LAN, finished = true)).detail)
         assertEquals("79%", TransferNotice(item.copy(phase = Phase.VERIFY)).detail)
         assertNull(TransferNotice(frame.copy(phase = Phase.CONNECT), comparing = true).detail)
@@ -57,7 +57,7 @@ class MeterTest {
         meter.progress(1500, 100_000)
         assertEquals(1500, frame.bytes)
         assertEquals(1, frame.percent)
-        meter.phase(Phase.TRANSFER) { it.copy(route = Route.NEARBY) }
+        meter.phase(Phase.TRANSFER) { it.copy(route = Route.LAN) }
         meter.progress(0, 100_000)
         now++
         meter.progress(1, 100_000)
@@ -211,7 +211,7 @@ class MeterTest {
         now += 30_000
         meter.progress(120_000, 1_200_000)
         assertEquals(270L, frame.remainingSeconds)
-        assertEquals(270L, frame.copy(route = Route.NEARBY).remainingSeconds)
+        assertEquals(270L, frame.copy(route = Route.QUICK_SHARE).remainingSeconds)
         assertEquals(270L, frame.copy(route = Route.LAN, started = now - 2_000).remainingSeconds)
         assertNull(frame.copy(started = now - 800).remainingSeconds)
         assertNull(frame.copy(total = 140_000).remainingSeconds)

@@ -46,21 +46,18 @@ class QuickShareBeaconTest {
     /** BLE service membership is a probabilistic hint. It cannot authenticate a peer. */
     @Test fun connectionsAdvertisement() {
         val expected = InstrumentationRegistry.getArguments().getString("connectionsBeacon")
-        Assume.assumeTrue(expected in listOf("sharing", "nearby", "both"))
-        var sharing = false
-        var nearby = false
+        Assume.assumeTrue(expected == "sharing")
         fun serviceId(name: String) = MessageDigest.getInstance("SHA-256")
             .digest(name.toByteArray()).copyOf(3)
         val quickId = serviceId("NearbySharing")
-        val localId = serviceId("jp.linkserver.yajudrop.v1")
-        val result = observe("fef3", byteArrayOf(), { "timeout sharing=$sharing nearby=$nearby" }) { data ->
+        val result = observe("fef3", byteArrayOf(), { "timeout sharing=false" }) { data ->
             val header = when (data.size) {
                 15, 17 -> data
                 in 20..24 -> runCatching { Base64.decode(data, Base64.URL_SAFE or Base64.NO_WRAP) }.getOrNull()
                 else -> data.takeIf { it.size > 24 }
             } ?: return@observe null
             if (header.size < 15 || (header[0].toInt() and 0xe0) != 0x40) return@observe null
-            // Google Nearby BLE V2, bloom_filter.cc. For these two public service IDs
+            // Google Nearby BLE V2, bloom_filter.cc. For the sharing service ID
             // the five bit positions are fixed (Murmur3 x64 128, seed 0, 80 bits).
             fun present(vararg bits: Int) = bits.all {
                 (header[1 + it / 8].toInt() and (1 shl (it % 8))) != 0
@@ -68,20 +65,14 @@ class QuickShareBeaconTest {
             // Extended (non-fast) advertisements can carry one service directly.
             val extended = header.size > 24
             val currentQuick: Boolean
-            val currentLocal: Boolean
             if (extended) {
                 if (header[0].toInt() and 2 != 0) return@observe null
                 val id = header.copyOfRange(1, 4)
                 currentQuick = id.contentEquals(quickId)
-                currentLocal = id.contentEquals(localId)
             } else {
                 currentQuick = present(5, 28, 33, 56, 57)
-                currentLocal = present(7, 44, 57, 66, 79)
             }
-            sharing = sharing || currentQuick
-            nearby = nearby || currentLocal
-            if (expected != "nearby" && !sharing || expected != "sharing" && !nearby) return@observe null
-            "sharing=$sharing nearby=$nearby together=${currentQuick && currentLocal} extended=$extended"
+            if (currentQuick) "sharing=true extended=$extended" else null
         }
         assertTrue(result, result.startsWith("sharing="))
     }

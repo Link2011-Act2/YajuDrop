@@ -5,7 +5,6 @@ import android.net.ConnectivityManager
 import android.os.SystemClock
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
-import jp.linkserver.yajudrop.transfer.nearby.NearbyTransport
 import jp.linkserver.yajudrop.transfer.quickshare.QuickShareTransport
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -28,10 +27,8 @@ class NetworkHub(
     val incoming = pendingOffer.asStateFlow()
     private val receivers = Route.entries.associateWith { Receiver(it) }
     private val lan = receivers.getValue(Route.LAN)
-    private val nearby = receivers.getValue(Route.NEARBY)
     private val quick = receivers.getValue(Route.QUICK_SHARE)
     val lanState = lan.state.asStateFlow()
-    val nearbyState = nearby.state.asStateFlow()
     val quickState = quick.state.asStateFlow()
     private var searching: Route? = null
     private var lanLink: LanLink? = null
@@ -74,10 +71,8 @@ class NetworkHub(
     fun listen(allowed: Set<Route>, searchRoute: Route?, refresh: Route? = null) {
         if (!visible() || busy()) return
         searching = searchRoute
-        // Resolve eligibility before starting either radio. A remembered opt-in on a device
-        // that can no longer use Quick Share must not put Nearby into low-power mode.
         for ((route, receiver) in receivers) {
-            receiver.enabled = route in allowed && (route != Route.QUICK_SHARE || prefs.options.value.quickShare)
+            receiver.enabled = route in allowed
             if (!receiver.enabled) receiver.stop()
         }
         for ((route, receiver) in receivers) {
@@ -134,7 +129,6 @@ class NetworkHub(
 
     fun stopSearch() {
         searching = null
-        nearby.stopScan()
         quick.stopScan()
     }
 
@@ -146,7 +140,6 @@ class NetworkHub(
     }
 
     private fun syncDiscovery() {
-        nearby.syncScan()
         quick.syncScan()
     }
 
@@ -162,7 +155,6 @@ class NetworkHub(
         private var startingRadio: RadioTransport? = null
         private var search: Job? = null
         private var alias: String? = null
-        private var shareRadio = false
         private var lastRadioRestart: Long? = null
 
         fun stopScan() {
@@ -191,7 +183,6 @@ class NetworkHub(
         }
 
         fun needsStart() = alias != prefs.options.value.alias || restartRequired ||
-            route == Route.NEARBY && shareRadio != quick.enabled ||
             (connection == null && !state.value.starting)
 
         fun stop(next: Discovery = Discovery(route)) {
@@ -238,7 +229,6 @@ class NetworkHub(
             val token = generation.get()
             val name = prefs.options.value.alias
             alias = name
-            shareRadio = quick.enabled
             state.value = Discovery(route, starting = true)
 
             fun found(peer: Peer) {
@@ -285,12 +275,10 @@ class NetworkHub(
                                 else it.copy(peers = it.peers.filterNot { p -> p.address == id })
                             }
                         }
-                        val listener = if (route == Route.QUICK_SHARE) {
-                            QuickShareTransport(context, name, ::found, ::lost, ::pending,
-                                onWithdraw = { claim(it) },
-                                onSearchFailure = { warn("周辺の端末を検索できません") },
-                                onStop = { if (token == generation.get()) quickShareStopped() })
-                        } else NearbyTransport(context, name, ::found, ::lost, ::pending, ::claim, shareRadio)
+                        val listener = QuickShareTransport(context, name, ::found, ::lost, ::pending,
+                            onWithdraw = { claim(it) },
+                            onSearchFailure = { warn("周辺の端末を検索できません") },
+                            onStop = { if (token == generation.get()) quickShareStopped() })
                         transport = listener
                         startingRadio = listener
                         listener.start()
@@ -303,7 +291,6 @@ class NetworkHub(
                     state.update { it.copy(local = local, starting = false, ready = true) }
                     if (route != Route.LAN) syncScan()
                 } catch (e: Exception) {
-                    // A stale Nearby stop would tear down the new app-wide advertisement too.
                     if (transport !is RadioTransport || token == generation.get()) {
                         transport?.close()
                         if (transport === startingRadio) startingRadio = null

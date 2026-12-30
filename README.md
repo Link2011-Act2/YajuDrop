@@ -7,8 +7,7 @@ YajuDropで受け取ると元のファイルに戻ります。複数選択にも
 
 ## 使い方
 
-- **受信**　YajuDropを開くと、LocalSendとNearbyで同時に受信を待ちます。
-  設定でQuick Share互換をオンにすると、Quick Shareからも受信できます。
+- **受信**　YajuDropを開くと、LocalSendとQuick Shareで同時に受信を待ちます。
   変換・履歴・設定を見ているときも、送信元を確認して「受信」または「拒否」を選べます。
   端末名の下の表示をタップすると、方式ごとの待機状態が分かります。
 - **送信**　「転送」でファイルを選ぶと、送信方式を切り替えられます。
@@ -34,31 +33,25 @@ YajuDropで受け取ると元のファイルに戻ります。複数選択にも
 標準クライアントにはPNGが届きます。標準クライアントから受け取った通常ファイルも
 一度PNGに格納・抽出して保存します。有効なYajuDrop PNGは直接復元します。
 
-**Nearby** はGoogle Play開発者サービスの
-[Nearby Connections](https://developers.google.com/nearby/connections/overview)
-を使います。表示された番号が両端末で同じことを確認してください。転送は1対1です。
-
-**Quick Share互換（実験的）** は、YajuDropを入れていないAndroid端末の
-[Quick Share](https://support.google.com/android/answer/15728591?hl=ja)とファイルをやり取りする機能です。
-「設定」→「実験的な機能」からオンにします。初期状態はオフです。
+**Quick Share** はYajuDrop同士でも、Android標準の
+[Quick Share](https://support.google.com/android/answer/15728591?hl=ja)との間でも使えます。
+Google Play開発者サービスが必要です。
 
 1. 両端末でBluetoothとWi-Fiをオンにします。同じWi-Fiに接続する必要はありません。
-2. 送信する場合は、相手の端末でQuick Shareの「受信」を開きます。
+2. 送信する場合は、相手の端末でYajuDropまたはQuick Shareの「受信」を開きます。
    YajuDropでファイルと表紙を選び、「Quick Share」から相手を選択します。
-   相手にはファイルを格納したPNGが1枚届きます。
+   相手がYajuDropなら元のファイルが、標準Quick ShareならPNGが1枚届きます。
 3. 受信する場合はYajuDropを前面に置き、相手の共有画面でYajuDropの端末名を選びます。
    格納済みのPNGは直接復元し、通常ファイルは選択中の表紙に一度格納してから復元します。
    複数ファイルの受信確認では、ファイル名の一覧を展開できます。
 4. どちらの向きでも、両端末の4桁の番号が一致することを確認して承認します。
    心当たりのない要求や番号が異なる要求は拒否してください。
 
-オンにすると、アプリを開いている間は付近の人にも端末名が表示されます。
+アプリを開いている間は付近の人にも端末名が表示されます。
 通信経路はGoogle Play開発者サービスと相手の端末が選びます。転送時にWi-Fiが一時的に
 切り替わったり、Bluetoothのまま転送が続いたりする場合があります。
 同じ端末で標準Quick Shareの受信画面も開くと、接続先が競合することがあります。
 番号が表示されないときは、標準の受信画面を閉じてYajuDropを開き、送信側で再検索してください。
-Nearbyで相手が見つかっても番号が出ない場合は、受信側のYajuDropで「Quick Share互換」を
-一時的にオフにして、送信側で端末を選び直してください。
 標準の送信画面では空のファイルが除外される場合があります。送信前に選択件数を確認してください。
 ファイルの送受信が対象です。連絡先限定の検出、同一アカウントの自動承認、QRコード、
 テキストやWi-Fi設定の共有には対応していません。[仕組みと制約](docs/Architecture.md#quick-share)
@@ -70,15 +63,15 @@ NFCをオンにしてください。受信側にはHCE対応が必要です。�
 ## 権限
 
 ファイルはAndroidのファイル選択画面から読み、MediaStoreへ保存します。
-全ファイルへのアクセス権限は使いません。Quick Share互換はNearbyと同じ権限を使います。
+全ファイルへのアクセス権限は使いません。
 一部の方式が利用できないときも、利用可能な方式では待機を続けます。
 権限を許可しなくても、ファイルとPNGの相互変換は利用できます。
 
 | 対象 | 用途 |
 |---|---|
-| Android 10〜12L | Nearbyの探索に位置情報、[ファイル転送にストレージの読み取り](https://developers.google.com/nearby/connections/android/get-started) |
-| Android 12以降 | NearbyのBluetoothスキャン・接続・広告 |
-| Android 13以降 | NearbyのWi-Fiデバイス、転送状況の通知 |
+| Android 10〜12L | Quick Shareの探索に位置情報、[ファイル転送にストレージの読み取り](https://developers.google.com/nearby/connections/android/get-started) |
+| Android 12以降 | Quick ShareのBluetoothスキャン・接続・広告 |
+| Android 13以降 | Quick ShareのWi-Fiデバイス、転送状況の通知 |
 | Android 17以降 | ローカルネットワークへのアクセス（「付近のデバイス」） |
 | 全対応バージョン | LAN通信、Wi-Fi状態・マルチキャスト、フォアグラウンド処理と処理中のスリープ抑制 |
 | NFC対応端末 | タッチでの端末識別 |
@@ -100,7 +93,7 @@ Windows PowerShellでは `./gradlew` を `.\gradlew.bat` に置き換えます�
 `:app:assembleRelease` は未署名APKを作ります。配布用署名鍵は含みません。
 
 Gradle 9.6.0、AGP 9.4.1、Compose Compiler 2.2.10、Compose 1.12.0、
-Material 3 1.5.0、Nearby 19.3.0、Protobuf Java Lite 4.37.1、Coroutines 1.10.2、OkHttp 4.12.0を使用します。
+Material 3 1.5.0、play-services-nearby 19.3.0、Protobuf Java Lite 4.37.1、Coroutines 1.10.2、OkHttp 4.12.0を使用します。
 バージョンと依存先の固定SHAは [Version Catalog](gradle/libs.versions.toml) にあります。
 
 - [Project Pyrite](https://github.com/Link2011-Act2/Pyrite) のExpressiveテーマ、設定、About、バージョン詳細、予測型戻る遷移を利用します。

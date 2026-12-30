@@ -24,10 +24,7 @@ data class Options(
     val route: Route = Route.LAN,
     val history: Boolean = true,
     val retainPng: Boolean = false,
-    val quickShare: Boolean = false,
-) {
-    val routes get() = Route.entries.filter { it != Route.QUICK_SHARE || quickShare }
-}
+)
 
 data class Record(
     val time: Long, val action: Action, val title: String, val count: Int, val peer: String?,
@@ -42,13 +39,12 @@ class Preferences(context: Context) {
         dynamic = prefs.getBoolean("dynamic", true),
         reduced = prefs.getBoolean("reduced", false),
         alias = (prefs.getString("alias", null) ?: Build.MODEL).aliasInput().displayName(),
-        route = Route.entries.firstOrNull { route ->
-            route.name == prefs.getString("route", null) &&
-                (route != Route.QUICK_SHARE || prefs.getBoolean("quickShare", false))
-        } ?: Route.LAN,
+        route = when (prefs.getString("route", null)) {
+            null, Route.LAN.name -> Route.LAN
+            else -> Route.QUICK_SHARE
+        },
         history = prefs.getBoolean("history", true),
         retainPng = prefs.getBoolean("retain", false),
-        quickShare = prefs.getBoolean("quickShare", false),
     ))
     val records = MutableStateFlow(runCatching {
         val data = JSONArray(prefs.getString("records", "[]"))
@@ -65,8 +61,7 @@ class Preferences(context: Context) {
         }
     }.getOrDefault(emptyList()))
 
-    fun update(requested: Options) {
-        val value = if (requested.route in requested.routes) requested else requested.copy(route = Route.LAN)
+    fun update(value: Options) {
         options.value = value
         prefs.edit {
             putString("preset", value.preset.id)
@@ -77,7 +72,7 @@ class Preferences(context: Context) {
             putString("route", value.route.name)
             putBoolean("history", value.history)
             putBoolean("retain", value.retainPng)
-            putBoolean("quickShare", value.quickShare)
+            remove("quickShare")
         }
     }
 

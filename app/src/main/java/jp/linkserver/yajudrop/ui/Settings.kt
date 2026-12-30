@@ -44,19 +44,10 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             }
             item("dir") { SettingsInfoItem("受信ファイルの保存先", summary = "Download/YajuDrop/Received") }
             item("history") { SettingsSwitchItem("履歴を残す", options.history, { update(options.copy(history = it)) }) }
-        }
-        SettingsGroup(title = "実験的な機能") {
-            item("quick") {
-                SettingsSwitchItem("Quick Share互換", options.quickShare, { update(options.copy(quickShare = it)) },
-                    summary = quickIssue ?: "Quick Share互換モードを有効にします",
-                    enabled = options.quickShare || quickIssue == null)
-            }
-            if (quickIssue == null && options.quickShare) {
-                if (access != null) item("permission") {
-                    SettingsActionItem(access.label, access.open, summary = access.message)
-                } else item("visibility") {
-                    SettingsInfoItem("アプリを開いている間は、付近の人に端末名が表示されます。転送時はWi-Fiが一時的に切り替わることがあります。")
-                }
+            if (access != null) item("permission") {
+                SettingsActionItem(access.label, access.open, summary = access.message)
+            } else item("visibility") {
+                SettingsInfoItem("Quick Share", summary = quickIssue ?: "アプリを開いている間は、付近の人に端末名が表示されます")
             }
         }
         SettingsGroup(title = "外観") {

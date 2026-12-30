@@ -127,23 +127,23 @@ class MotionScreenTest {
         rule.setContent {
             PyriteTheme(dynamicColor = false) {
                 var selected by remember { mutableIntStateOf(0) }
-                PairButtons(listOf("LocalSend", "Nearby"), selected, reduced, network = true) { selected = it }
+                PairButtons(listOf("LocalSend", "Quick Share"), selected, reduced, network = true) { selected = it }
             }
         }
         val local = rule.onNodeWithText("LocalSend")
-        val nearby = rule.onNodeWithText("Nearby")
-        fun width() = nearby.fetchSemanticsNode().boundsInRoot.width
+        val quick = rule.onNodeWithText("Quick Share")
+        fun width() = quick.fetchSemanticsNode().boundsInRoot.width
         val small = width()
         val large = local.fetchSemanticsNode().boundsInRoot.width
         assertTrue(small < large)
         rule.mainClock.autoAdvance = false
         try {
-            nearby.performClick()
+            quick.performClick()
             rule.mainClock.advanceTimeBy(80)
             val intermediate = width()
             assertTrue("Width $small → $intermediate → $large", intermediate > small && intermediate < large)
             rule.mainClock.advanceTimeBy(1000)
-            nearby.assertIsSelected()
+            quick.assertIsSelected()
             assertEquals(large, width(), 1f)
             rule.runOnUiThread { reduced = true }
             rule.mainClock.advanceTimeByFrame()
@@ -163,7 +163,7 @@ class MotionScreenTest {
         assertTrue(color.red > .95f && color.blue < .05f)
     }
 
-    @Test fun threeRoutesAnimateAndRemainSelectableWithLargeText() {
+    @Test fun bothRoutesAnimateAndRemainSelectableWithLargeText() {
         val labels = Route.entries.map { it.title }
         var large by mutableStateOf(false)
         rule.setContent {
@@ -182,7 +182,6 @@ class MotionScreenTest {
         val small = bounds(Route.QUICK_SHARE).width
         val big = bounds(Route.LAN).width
         assertTrue(small < big)
-        rule.onNodeWithText("実験的").assertIsDisplayed()
         rule.mainClock.autoAdvance = false
         try {
             mode(Route.QUICK_SHARE).performClick()
@@ -196,9 +195,7 @@ class MotionScreenTest {
             rule.mainClock.autoAdvance = true
         }
         rule.runOnUiThread { large = true }
-        rule.onNodeWithText("実験的").assertIsDisplayed()
-        assertTrue(bounds(Route.LAN).bottom <= bounds(Route.NEARBY).top)
-        assertTrue(bounds(Route.NEARBY).bottom <= bounds(Route.QUICK_SHARE).top)
+        assertTrue(bounds(Route.LAN).bottom <= bounds(Route.QUICK_SHARE).top)
         Route.entries.forEach { mode(it).assertIsDisplayed().performClick().assertIsSelected() }
     }
 
