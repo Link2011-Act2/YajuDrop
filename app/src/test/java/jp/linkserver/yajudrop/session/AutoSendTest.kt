@@ -18,7 +18,7 @@ class AutoSendTest {
         afterLan: () -> Unit = {}, beforeQuick: () -> Unit = {}, afterQuick: () -> Unit = {},
         compare: Boolean = true,
     ) = runBlocking {
-        autoSend(compare, {}, { lan() }, { started ->
+        autoSend(compare, { lan() }, { started ->
             beforeLan()
             started()
             lanOffers++
@@ -80,7 +80,7 @@ class AutoSendTest {
     @Test fun preflightIdentityMismatchIsNotAConnectionFailure() {
         assertThrows(PeerChanged::class.java) {
             runBlocking {
-                autoSend(true, {}, { 12 }, { fail() }, { throw PeerChanged() }) { _, _, _ -> fail() }
+                autoSend(true, { 12 }, { fail() }, { throw PeerChanged() }) { _, _, _ -> fail() }
             }
         }
     }
@@ -105,7 +105,7 @@ class AutoSendTest {
 
     @Test fun stalledMeasurementDoesNotHoldTheUpload() = runBlocking {
         withTimeout(2000) {
-            autoSend(true, {}, { 100 }, { it() }, { awaitCancellation() }) { route, _, _ ->
+            autoSend(true, { 100 }, { it() }, { awaitCancellation() }) { route, _, _ ->
                 assertEquals(Route.LAN, route)
             }
         }

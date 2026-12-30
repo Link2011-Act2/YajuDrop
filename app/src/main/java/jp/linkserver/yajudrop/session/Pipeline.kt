@@ -58,7 +58,7 @@ internal class Pipeline(
 
     override suspend fun confirm(alias: String, digits: String): Boolean {
         val approved = confirmation(alias, digits)
-        if (approved && job.isActive && frame.value?.phase == Phase.CONNECT) meter.phase(Phase.APPROVAL)
+        if (approved && job.isActive && frame.value?.phase == Phase.APPROVAL) meter.phase(Phase.CONNECT)
         return approved
     }
     override suspend fun pin(alias: String, incorrect: Boolean) = requestPin(alias, incorrect)
@@ -118,43 +118,36 @@ internal class Pipeline(
 
     private suspend fun outgoing(): List<Output> {
         val parts = storage.stage(request.sources, dir, progress)
-        val png = encode(parts, request.preview ?: previews.part(parts.first()), deferAnimation = true)
-        if (request.action == Action.ENCODE) {
-            showPng(png.file)
-            return listOf(png)
-        }
+        val preview = request.preview ?: previews.part(parts.first())
+        if (request.action == Action.ENCODE) return listOf(encode(parts, preview))
         val peer = checkNotNull(request.peer)
-        val payload = Outgoing(png.file, png.name)
+        val png = Output(File(dir, "encoded.png"), pngName(), "image/png", true)
+        var prepared = false
+        meter.phase(Phase.CONNECT) { it.copy(original = preview) }
+        val payload = Outgoing(png.file, png.name, sourceSize = parts.sumOf { it.entry.size }) {
+            // Only the selected, connected transport invokes this. A pre-offer
+            // fallback reuses the file even after the staged sources were deleted.
+            if (!prepared) {
+                jp.linkserver.yajudrop.transfer.quickshare.linkTrace { "encoding start" }
+                encode(parts, preview, png)
+                prepared = true
+                jp.linkserver.yajudrop.transfer.quickshare.linkTrace { "encoding ready" }
+            }
+            meter.phase(Phase.APPROVAL)
+        }
         val transport = hub.connection(peer.route)
         val other = request.alternative
         val radio = hub.connection(Route.NEARBY) as? OpenYjtnpTransport
         fun route(value: Route, lan: Long?, quick: Long?) {
-            meter.phase(if (value == Route.LAN) Phase.APPROVAL else Phase.CONNECT) {
+            meter.phase(Phase.CONNECT) {
                 it.copy(route = value, lanSampleNanos = lan, quickSampleNanos = quick)
             }
         }
         if (other != null && transport is LanTransport && radio != null) {
-            autoSend(peer.canCompare, { showPng(png.file) }, { transport.sample(peer) },
+            autoSend(peer.canCompare, { transport.sample(peer) },
                 { started -> transport.sendGuarded(peer, payload, this, started) },
                 { trial -> radio.send(other, payload, this, trial) }, ::route)
-        } else if (peer.direct && transport is OpenYjtnpTransport) {
-            // Start the radio only after the container is complete. Overlap the
-            // remaining visual transition, but gate approval on the real PNG.
-            coroutineScope {
-                val ready = async {
-                    showPng(png.file)
-                    route(peer.route, null, null)
-                }
-                val listener = object : TransferEvents by this@Pipeline {
-                    override suspend fun confirm(alias: String, digits: String): Boolean {
-                        ready.await()
-                        return this@Pipeline.confirm(alias, digits)
-                    }
-                }
-                transport.send(peer, payload, listener)
-            }
         } else {
-            showPng(png.file)
             val destination = if (transport == null && other != null) other else peer
             route(destination.route, null, null)
             (hub.connection(destination.route) ?: throw TransferStopped()).send(destination, payload, this)
@@ -165,9 +158,10 @@ internal class Pipeline(
         return emptyList()
     }
 
-    private suspend fun encode(parts: List<Part>, preview: FilePreview, deferAnimation: Boolean = false): Output {
+    private suspend fun encode(parts: List<Part>, preview: FilePreview,
+        output: Output = Output(File(dir, "encoded.png"), pngName(), "image/png", true)): Output {
         val preset = request.preset
-        val file = File(dir, "encoded.png")
+        val file = output.file
         storage.checkSpace(parts.sumOf { it.entry.size })
         val base = preset.image(context)
         meter.phase(Phase.ENCODE) {
@@ -177,8 +171,8 @@ internal class Pipeline(
             preset.png(context).use { OpenYjtp.encode(it, preset.id, parts, out, progress) }
         }
         parts.forEach { it.file.delete() }
-        if (!deferAnimation) showPng(file)
-        return Output(file, pngName(), "image/png", true)
+        showPng(file)
+        return output
     }
 
     private suspend fun showPng(file: File) {

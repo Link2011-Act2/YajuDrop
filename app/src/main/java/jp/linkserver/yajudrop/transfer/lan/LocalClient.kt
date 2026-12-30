@@ -107,6 +107,13 @@ class LocalClient(private val me: Peer, private val identity: Identity,
             .eventListener(object : EventListener() {
                 override fun requestHeadersStart(call: Call) { onRequest() }
             }).build()
+        payload.prepare?.let { prepare ->
+            // A pinned registration establishes reachability without a file offer.
+            val reply = request(pinned.newBuilder().readTimeout(6, TimeUnit.SECONDS).build(),
+                peer.address, peer.port, "register", me.json())
+            reply.peer(peer.address, peer.fingerprint, peer.port)
+            prepare()
+        }
         val file = payload.file
         val size = file.length()
         val descriptor = JSONObject().put("fileName", payload.name).put("id", payload.id)

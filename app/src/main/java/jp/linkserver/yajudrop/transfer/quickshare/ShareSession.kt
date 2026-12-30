@@ -114,6 +114,9 @@ internal class ShareSession(
             }
             events.measured(token, (System.nanoTime() - start).coerceAtLeast(1))
             withTimeout(8_000) { selected.await() }
+        } else {
+            events.connected(token)
+            withTimeout(120_000) { selected.await() }
         }
         require(name.isTransferPngName())
         val file = withContext(Dispatchers.IO) {

@@ -17,7 +17,6 @@ private fun Exception.linkFailure() = this is SocketException || this is SocketT
 /** Only the selected path may announce a file. Both samples use the same number of bytes. */
 internal suspend fun autoSend(
     compare: Boolean,
-    animate: suspend () -> Unit,
     sampleLan: suspend () -> Long,
     sendLan: suspend (started: () -> Unit) -> Unit,
     sendQuick: suspend (QuickTrial?) -> Unit,
@@ -29,7 +28,6 @@ internal suspend fun autoSend(
         try { sendQuick(trial) } finally { trial.elapsed.complete(null) }
     } else null
     try {
-        animate()
         if (compare) withTimeoutOrNull(EXTRA_WAIT_MS) {
             lan?.join()
             trial.elapsed.join()

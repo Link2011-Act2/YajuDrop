@@ -8,6 +8,7 @@ oneway interface IQuickEvents {
     void discoveryFailed();
     void offer(long session, String endpoint, String alias, String digits,
                in String[] names, in String[] types, long size);
+    void connected(long session);
     void measured(long session, long nanos);
     void confirm(long session, String digits);
     void cover(long session, @nullable String preset);

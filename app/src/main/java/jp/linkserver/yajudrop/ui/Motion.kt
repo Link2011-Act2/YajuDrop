@@ -145,6 +145,7 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
     }
     val before = when (frame.phase) {
         Phase.PREPARE -> original
+        Phase.CONNECT -> cover ?: original
         Phase.TRANSFER -> flightPreview
         Phase.SAVE, Phase.COMMIT, Phase.DONE -> if (frame.action == Action.ENCODE) cover else original
         Phase.FAILED, Phase.CANCELLED -> if (frame.interruptedTransfer) flightPreview else original ?: cover

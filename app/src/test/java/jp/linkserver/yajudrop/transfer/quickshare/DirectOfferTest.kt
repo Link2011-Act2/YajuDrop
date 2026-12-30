@@ -23,6 +23,13 @@ class DirectOfferTest {
         assertFalse(LinkRoles.supportsBulk(LinkRoles.bulkAdvertisement(LinkRoles.callback(base))))
     }
 
+    @Test fun widenOnlySlowFiveGhzJoins() {
+        assertFalse(DirectOffer.scanAll(5240, 250))
+        assertTrue(DirectOffer.scanAll(5240, 1340))
+        assertFalse(DirectOffer.scanAll(2412, 1340))
+        assertFalse(DirectOffer.scanAll(0, 2000))
+    }
+
     @Test fun oneHostIsSelectedInEitherDirection() {
         for (local in listOf(true, false)) for (remote in listOf(true, false)) {
             val senderHosts = DirectOffer.host(true, local, remote)

@@ -47,6 +47,8 @@ data class Peer(
 
 data class Outgoing(
     val file: File, val name: String, val id: String = UUID.randomUUID().toString(),
+    val sourceSize: Long = file.length(),
+    val prepare: (suspend () -> Unit)? = null,
 )
 
 class Rejected : IOException()

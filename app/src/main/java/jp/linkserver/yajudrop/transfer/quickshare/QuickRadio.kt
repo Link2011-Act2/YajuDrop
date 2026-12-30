@@ -359,7 +359,7 @@ internal class QuickRadio(
         }
     }
 
-    fun send(token: Long, endpoint: String, alias: String, target: String, directory: String, name: String, trial: Boolean) {
+    fun send(token: Long, endpoint: String, alias: String, target: String, directory: String, name: String, size: Long, trial: Boolean) {
         if (active != null) {
             notify { failed(token, QuickFailure.BUSY.ordinal) }
             return
@@ -374,7 +374,6 @@ internal class QuickRadio(
                 return@runSession
             }
             // As in Google's sender, prefer high bandwidth for files over 1 MB.
-            val size = withContext(Dispatchers.IO) { java.io.File(workspace.quickDirectory(directory), "encoded.png").length() }
             // Let Play services manage the normal FILE route for stock, older or
             // unconfirmed peers. Otherwise reserve Wi-Fi for post-PIN group setup.
             val controlOnly = direct && size >= DirectLink.MIN_SIZE && bulkTargets[endpoint] == target &&

@@ -57,9 +57,21 @@ class LocalSendTest {
         withTimeout(20000) {
             val peer = client.register("127.0.0.1", server.me.port)
             assertEquals(server.me, peer)
-            val file = temp.newFile().apply { writeBytes(Random.nextBytes(3 * 1024 * 1024)) }
-            val send = async { client.send(peer, Outgoing(file, "テスト.png"), events) }
+            val file = temp.newFile()
+            var preparations = 0
+            val payload = Outgoing(file, "テスト.png") {
+                assertFalse(offer.isCompleted)
+                preparations++
+                file.writeBytes(Random.nextBytes(3 * 1024 * 1024))
+            }
+            try {
+                client.send(peer.copy(fingerprint = sender.fingerprint), payload, events)
+                fail("Wrong certificate accepted")
+            } catch (_: SSLException) {}
+            assertEquals(0, preparations)
+            val send = async { client.send(peer, payload, events) }
             val request = offer.await()
+            assertEquals(1, preparations)
             assertEquals(sender.fingerprint, request.peer.fingerprint)
             var selectedLocalCover = false
             val incoming = request.receive(temp.newFolder(), object : TransferEvents by events {

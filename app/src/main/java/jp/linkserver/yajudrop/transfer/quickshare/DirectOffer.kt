@@ -37,6 +37,10 @@ internal object DirectOffer {
     fun secret(): String = Base64.getUrlEncoder().withoutPadding()
         .encodeToString(ByteArray(24).also(SecureRandom()::nextBytes))
 
+    // A long group setup can include a channel switch which is not
+    // reflected in the initial WifiP2pGroup snapshot.
+    fun scanAll(frequency: Int, waitedMs: Long) = frequency in 5000..5895 && waitedMs >= 1000
+
     fun host(sender: Boolean, local: Boolean, remote: Boolean) =
         if (local != remote) local else !sender
 }

@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal class BleSession(private val context: Context, private val alias: String, private val id: String) {
     private lateinit var abort: () -> Unit
     private lateinit var tls: BleTls
+    private var radio: AutoCloseable? = null
     private val deadline = AtomicLong()
     private fun budget(ms: Long) = deadline.set(SystemClock.elapsedRealtime() + ms)
     private val capability = DirectLink.capability(context)
@@ -57,6 +58,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
                     throw e
                 } finally {
                     guard.cancel()
+                    radio?.close()
                 }
             }
         }
@@ -113,12 +115,29 @@ internal class BleSession(private val context: Context, private val alias: Strin
             trial.elapsed.complete((System.nanoTime() - start).coerceAtLeast(1))
             withTimeout(8000) { trial.selected.await() }
         }
+        payload.prepare?.let { prepare ->
+            coroutineScope {
+                val pulse = launch {
+                    while (isActive) {
+                        delay(2000)
+                        write(byteArrayOf(2))
+                        budget(10000)
+                    }
+                }
+                try {
+                    prepare()
+                } finally {
+                    pulse.cancelAndJoin()
+                }
+            }
+        }
         val size = payload.file.length()
         write("$size ${payload.name} ${hello()}".encodeToByteArray())
         budget(70000)
         linkTrace { "confirmation sender" }
         coroutineScope {
             val accepted = async(Dispatchers.IO) { requireYes() }
+            warm(size, this)
             val allow = events.confirm(target.alias, pin)
             answer(allow)
             if (!allow) {
@@ -138,6 +157,11 @@ internal class BleSession(private val context: Context, private val alias: Strin
         if (LinkSample.isRequest(packet)) {
             write(LinkSample.ack(LinkSample.id(packet)))
             budget(10000)
+            packet = read()
+        }
+        // Long encodes keep the control stream alive without making an offer.
+        while (packet.contentEquals(byteArrayOf(2))) {
+            budget(6000)
             packet = read()
         }
         if (packet.size > 512) throw PeerChanged()
@@ -168,6 +192,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
             if (!withContext(Dispatchers.Main.immediate) { offer(incoming) }) throw Busy()
             val destination = coroutineScope {
                 val accepted = async(Dispatchers.IO) { requireYes() }
+                warm(length, this)
                 val dest = decision.await()
                 answer(dest != null)
                 if (dest == null) {
@@ -198,6 +223,10 @@ internal class BleSession(private val context: Context, private val alias: Strin
         } finally {
             withContext(NonCancellable + Dispatchers.Main.immediate) { withdraw(incoming) }
         }
+    }
+
+    private fun warm(size: Long, scope: CoroutineScope) {
+        if (size >= 256 * 1024 && capability != null && remote != null) radio = context.prepareRadio(scope)
     }
 
     private suspend fun transfer(file: File, name: String, size: Long, events: TransferEvents, sending: Boolean): Part? {

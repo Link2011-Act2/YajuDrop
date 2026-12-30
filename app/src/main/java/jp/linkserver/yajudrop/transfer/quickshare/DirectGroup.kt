@@ -2,6 +2,7 @@ package jp.linkserver.yajudrop.transfer.quickshare
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.NetworkInfo
 import android.net.wifi.p2p.*
 import android.os.Looper
 import kotlinx.coroutines.*
@@ -34,11 +35,47 @@ internal class DirectGroup(val owner: Inet4Address, val local: Inet4Address, val
     }
 }
 
+/** Wake a cold P2P interface during the PIN prompt. No group, connection
+ * request or credentials until both users have accepted. */
+@SuppressLint("MissingPermission")
+internal fun Context.prepareRadio(scope: CoroutineScope): AutoCloseable? {
+    val manager = getSystemService(WifiP2pManager::class.java) ?: return null
+    val channel = runCatching { manager.initialize(applicationContext, Looper.getMainLooper(), null) }
+        .getOrNull() ?: return null
+    val warm = scope.launch {
+        try {
+            withTimeoutOrNull(2000) {
+                val idle = CompletableDeferred<Boolean>()
+                manager.requestGroupInfo(channel) { idle.complete(it == null) }
+                if (!idle.await()) return@withTimeoutOrNull
+                val started = CompletableDeferred<Boolean>()
+                manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() { started.complete(true) }
+                    override fun onFailure(reason: Int) { started.complete(false) }
+                })
+                if (started.await()) {
+                    manager.stopPeerDiscovery(channel, null)
+                    linkTrace { "p2p radio ready" }
+                }
+            }
+        } catch (e: RuntimeException) {
+            currentCoroutineContext().ensureActive()
+            linkTrace { "p2p warmup skipped type=${e.javaClass.simpleName}" }
+        }
+    }
+    // Closing the last channel can tear the interface down again.
+    return AutoCloseable {
+        warm.cancel()
+        channel.close()
+    }
+}
+
 /** A non-persistent, session-specific group. Never evict somebody else's group. */
+@Suppress("DEPRECATION") // Wi-Fi Direct reports negotiation failure through NetworkInfo.
 @SuppressLint("MissingPermission") // Same Wi-Fi runtime permissions as Quick Share.
 internal suspend fun <T> Context.withDirectGroup(
     name: String, password: String, host: Boolean, frequency: Int = 0,
-    fallback: Boolean = false,
+    fallback: Boolean = false, scanAll: Boolean = false,
     block: suspend (DirectGroup) -> T
 ): T {
     val manager = getSystemService(WifiP2pManager::class.java) ?: throw IOException("No P2P service")
@@ -51,10 +88,9 @@ internal suspend fun <T> Context.withDirectGroup(
     }
     // Wi-Fi Direct can be invisible to ConnectivityManager callbacks. Query
     // the P2P service instead of mistaking an existing AP or VPN for this link.
-    @Suppress("DEPRECATION")
-    suspend fun connected(): Boolean {
-        val result = CompletableDeferred<Boolean>()
-        manager.requestNetworkInfo(channel) { result.complete(it?.isConnected == true) }
+    suspend fun networkState(): NetworkInfo.DetailedState? {
+        val result = CompletableDeferred<NetworkInfo.DetailedState?>()
+        manager.requestNetworkInfo(channel) { result.complete(it?.detailedState) }
         return result.await()
     }
     suspend fun action(call: (WifiP2pManager.ActionListener) -> Unit) {
@@ -71,7 +107,8 @@ internal suspend fun <T> Context.withDirectGroup(
     var requested = false
     var formed = false
     try {
-        linkTrace { "group start host=$host frequency=$frequency fallback=$fallback" }
+        require(!scanAll || !host && !fallback)
+        linkTrace { "group start host=$host frequency=$frequency fallback=$fallback scanAll=$scanAll" }
         // Avoid spending the entire setup budget waiting for a 5 GHz
         // group that Android already removed. Allow DHCP time once formed.
         val link = withTimeout(3800) {
@@ -80,6 +117,7 @@ internal suspend fun <T> Context.withDirectGroup(
             fun config() = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password)
                 .enablePersistentMode(false).apply {
                     when {
+                        scanAll -> Unit // Use the negotiated SSID and passphrase on any supported channel.
                         requestedFrequency != 0 -> setGroupOperatingFrequency(requestedFrequency)
                         fallback -> setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ)
                         else -> setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
@@ -98,6 +136,7 @@ internal suspend fun <T> Context.withDirectGroup(
                             // the same band. Let Android select another 5 GHz channel.
                             linkTrace { "group retry automatic 5GHz" }
                             requestedFrequency = 0
+                            delay(150)
                             action { manager.createGroup(channel, config(), it) }
                         }
                     } else action { manager.connect(channel, config(), it) }
@@ -107,19 +146,39 @@ internal suspend fun <T> Context.withDirectGroup(
             val started = android.os.SystemClock.elapsedRealtime()
             var ready: DirectGroup? = null
             var connectedAddress: Inet4Address? = null
+            var joining = false
             while (ready == null) {
                 delay(100)
                 val current = group()
                 if (current == null) {
-                    if (formed || (!fallback && android.os.SystemClock.elapsedRealtime() - started >= 2400)) {
+                    // A failed negotiation can leave requestGroupInfo() null for
+                    // the entire timeout. Ignore stale FAILED from an older group.
+                    if (!host && !fallback && !formed) {
+                        when (networkState()) {
+                            NetworkInfo.DetailedState.CONNECTING -> joining = true
+                            NetworkInfo.DetailedState.FAILED -> if (joining) {
+                                linkTrace { "client formation failed" }
+                                requested = false // already terminated by Android
+                                throw IOException("P2P negotiation failed")
+                            }
+                            else -> Unit
+                        }
+                    }
+                    val limit = if (host) 2400L else 1800L
+                    if (formed || (!fallback && android.os.SystemClock.elapsedRealtime() - started >= limit)) {
+                        linkTrace { "group unavailable host=$host formed=$formed" }
                         throw IOException("P2P group unavailable")
                     }
                     continue
                 }
                 if (current.networkName != name || current.isGroupOwner != host) throw IOException("Unexpected group")
-                val band = if (fallback) 2412..2484 else 5000..5895
                 if (current.frequency == 0) continue
-                if (current.frequency !in band || requestedFrequency != 0 && current.frequency != requestedFrequency) {
+                val bandMatches = when {
+                    scanAll -> current.frequency in 2412..2484 || current.frequency in 5000..5895
+                    fallback -> current.frequency in 2412..2484
+                    else -> current.frequency in 5000..5895
+                }
+                if (!bandMatches || !scanAll && requestedFrequency != 0 && current.frequency != requestedFrequency) {
                     throw IOException("Unexpected P2P frequency")
                 }
                 if (!formed) linkTrace { "group formed frequency=${current.frequency}, waiting for IP" }
@@ -133,7 +192,7 @@ internal suspend fun <T> Context.withDirectGroup(
                 if (!host) {
                     // Android can destroy early TCP sockets when installing the route.
                     // Require CONNECTED and the same group/address on the next poll.
-                    if (!connected()) {
+                    if (networkState() != NetworkInfo.DetailedState.CONNECTED) {
                         connectedAddress = null
                         continue
                     }

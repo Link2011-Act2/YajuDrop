@@ -81,6 +81,7 @@ internal class DirectLink(
     }
 
     private suspend fun attempt(host: Boolean, fallback: Boolean, preferred: Int, transfer: StreamTransfer): Boolean {
+        val waitingSince = SystemClock.elapsedRealtime()
         val offer = if (host) null else {
             val message = message()
             if (message == DirectOffer.SKIP) return false
@@ -100,7 +101,8 @@ internal class DirectLink(
                 else -> context.applicationContext.getSystemService(WifiManager::class.java)
                     .connectionInfo.frequency.takeIf { it in 5000..5895 } ?: 0
             }
-            return context.withDirectGroup(name, password, host, frequency, fallback) { link ->
+            val scanAll = !host && DirectOffer.scanAll(frequency, SystemClock.elapsedRealtime() - waitingSince)
+            return context.withDirectGroup(name, password, host, frequency, fallback, scanAll) { link ->
                 if (offer == null) {
                     val identity = withContext(Dispatchers.IO) { androidIdentity() }
                     val tls = identity.context(PeerTrust())
