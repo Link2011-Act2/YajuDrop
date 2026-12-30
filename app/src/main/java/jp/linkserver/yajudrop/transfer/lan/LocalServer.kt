@@ -3,6 +3,8 @@ package jp.linkserver.yajudrop.transfer.lan
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
 import org.json.JSONException
+import org.json.JSONObject
+import java.io.DataInputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -36,7 +38,7 @@ class LocalServer(
         }
     }
     val me = Peer(Route.LAN, alias.displayName(), bind.hostAddress!!, server.localPort, identity.fingerprint,
-        yajuModel = true, discoveryId = discoveryId)
+        yajuModel = true, discoveryId = discoveryId, canCompare = discoveryId.isNotEmpty())
 
     fun start() {
         scope.launch {
@@ -85,6 +87,13 @@ class LocalServer(
             requireHttp(req.method == "POST" || (req.method == "GET" && req.path == "info"), 405)
             when (req.path) {
                 "info" -> out.reply(200, me.json())
+                "yaju-probe" -> {
+                    requireHttp(me.canCompare && cert != null && req.length == LinkSample.SIZE.toLong())
+                    val packet = ByteArray(LinkSample.SIZE)
+                    DataInputStream(req.body).readFully(packet)
+                    requireHttp(LinkSample.isRequest(packet))
+                    out.reply(200, JSONObject().put("ack", LinkSample.id(packet)).put("session", me.discoveryId))
+                }
                 "register" -> {
                     val peer = req.json().peer(ip, cert)
                     if (peer.fingerprint != me.fingerprint) found(peer)

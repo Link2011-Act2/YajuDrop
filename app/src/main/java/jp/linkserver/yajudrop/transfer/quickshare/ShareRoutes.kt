@@ -67,8 +67,12 @@ internal class ShareRoutes(
     }
 
     override suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) {
-        val radio = live[peer.direct] ?: throw PeerChanged()
-        radio.send(peer, payload, events)
+        send(peer, payload, events, null)
+    }
+
+    suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents, trial: QuickTrial?) {
+        val radio = withContext(Dispatchers.Main.immediate) { live[peer.direct] } ?: throw TransferStopped()
+        radio.send(peer, payload, events, trial)
     }
 
     override fun close() {

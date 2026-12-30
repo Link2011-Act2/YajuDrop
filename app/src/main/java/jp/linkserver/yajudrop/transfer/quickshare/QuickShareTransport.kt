@@ -113,13 +113,16 @@ internal class QuickShareTransport(
     }
 
     override suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) =
+        send(peer, payload, events, null)
+
+    suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents, trial: QuickTrial?) =
         withContext(Dispatchers.Main.immediate) {
             if (active != null) throw Busy()
-            val exchange = Exchange(UUID.randomUUID().leastSignificantBits, peer)
+            val exchange = Exchange(UUID.randomUUID().leastSignificantBits, peer, trial = trial)
             active = exchange
             exchange.run(events) {
                 val directory = payload.file.parentFile?.name ?: throw TransferStopped()
-                call { send(owner, exchange.id, peer.address, peer.alias, peer.quickTarget, directory, payload.name) }
+                call { send(owner, exchange.id, peer.address, peer.alias, peer.quickTarget, directory, payload.name, trial != null) }
             }
         }
 
@@ -130,6 +133,7 @@ internal class QuickShareTransport(
         override val names: List<String> = emptyList(),
         val types: List<String> = emptyList(),
         override val size: Long? = null,
+        val trial: QuickTrial? = null,
     ) : Incoming {
         private val done = CompletableDeferred<Unit>()
         private val entries = arrayOfNulls<Entry>(names.size)
@@ -221,6 +225,16 @@ internal class QuickShareTransport(
                 names.toList(), types.toList(), size)
             active = item
             if (!onOffer(item)) item.reject()
+        }
+
+        override fun measured(session: Long, nanos: Long) = dispatch {
+            val exchange = active?.takeIf { it.id == session } ?: return@dispatch
+            val trial = exchange.trial ?: return@dispatch
+            if (!trial.elapsed.complete(nanos)) return@dispatch
+            exchange.confirmation = scope.launch {
+                trial.selected.await()
+                if (active === exchange) runCatching { call { proceed(owner, session) } }
+            }
         }
 
         override fun confirm(session: Long, digits: String) = dispatch {

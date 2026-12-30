@@ -29,10 +29,13 @@ internal class ShareSession(
     val alias: String,
     private val workspace: File,
     private val events: IQuickEvents,
+    private val direct: Boolean = false,
 ) {
     var endpoint = endpoint
         private set
 
+    var offerStarted = false
+        private set
     var expectedTarget: String? = null
     private var callbackLink = false
 
@@ -43,6 +46,7 @@ internal class ShareSession(
         invited.complete(pin)
     }
 
+    val selected = CompletableDeferred<Unit>()
     val invited = CompletableDeferred<String>()
     val connected = CompletableDeferred<Unit>()
     val decision = CompletableDeferred<String?>()
@@ -87,9 +91,20 @@ internal class ShareSession(
         }
     }
 
-    suspend fun send(directory: String, name: String) {
-        val pin = withTimeout(60_000) { invited.await() }
+    suspend fun send(directory: String, name: String, trial: Boolean = false) {
+        val pin = withTimeout(if (trial) 6_000L else 60_000L) { invited.await() }
         pair()
+        if (trial) {
+            val packet = LinkSample.packet()
+            val ack = ShareFrame.Sample(LinkSample.id(packet), true)
+            val start = System.nanoTime()
+            withTimeout(2_000) {
+                write(packet)
+                if (read() != ack) throw PeerChanged()
+            }
+            events.measured(token, (System.nanoTime() - start).coerceAtLeast(1))
+            withTimeout(8_000) { selected.await() }
+        }
         require(name.isTransferPngName())
         val file = withContext(Dispatchers.IO) {
             File(workspace.quickDirectory(directory), "encoded.png").also { require(it.isFile) }
@@ -99,6 +114,7 @@ internal class ShareSession(
         val meta = ShareFile(payload.id, name, file.length(), "image/png")
         // The receiver needs the generated PNG's descriptor to display the same PIN.
         // No file, thumbnail or original filename is sent until BOTH people consent.
+        offerStarted = true
         write(ShareProtocol.introduction(meta))
         events.confirm(token, pin)
         withTimeout(60_000) {
@@ -155,7 +171,18 @@ internal class ShareSession(
     suspend fun receive(pin: String) {
         pair()
         val intro = try {
-            withTimeout(15_000) { ShareProtocol.readIntroduction(::read) }
+            withTimeout(15_000) {
+                var first = true
+                ShareProtocol.readIntroduction {
+                    val frame = read()
+                    val allowProbe = first
+                    first = false
+                    if (allowProbe && frame is ShareFrame.Sample && !frame.ack) {
+                        write(LinkSample.ack(frame.id))
+                        read()
+                    } else frame
+                }
+            }
         } catch (e: UnsupportedShare) {
             terminal(ShareProtocol.response(ShareProtocol.UNSUPPORTED))
             throw e
@@ -344,7 +371,12 @@ internal class ShareSession(
                 when (payload.type) {
                     Payload.Type.BYTES -> {
                         val bytes = payload.asBytes() ?: throw TransferStopped()
-                        when (val frame = ShareProtocol.decode(bytes)) {
+                        val decoded = when {
+                            direct && LinkSample.isRequest(bytes) -> ShareFrame.Sample(LinkSample.id(bytes), false)
+                            direct && LinkSample.isAck(bytes) -> ShareFrame.Sample(LinkSample.ackId(bytes), true)
+                            else -> ShareProtocol.decode(bytes)
+                        }
+                        when (val frame = decoded) {
                             ShareFrame.Cancel -> abort(TransferStopped())
                             ShareFrame.Other -> Unit
                             else -> {

@@ -115,6 +115,10 @@ class LanTransport(
     suspend fun register(host: String, port: Int, pin: String? = null) =
         client.register(host, port, pin).also { require(it.fingerprint != me?.fingerprint); found(it) }
 
+    internal suspend fun sample(peer: Peer) = client.sample(peer)
+    internal suspend fun sendGuarded(peer: Peer, payload: Outgoing, events: TransferEvents, onRequest: () -> Unit) =
+        client.send(peer, payload, events, onRequest)
+
     override suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) =
         client.send(peer, payload, events)
 

@@ -34,6 +34,7 @@ data class Peer(
     val yajuModel: Boolean = false,
     val discoveryId: String = "",
     val lastSeen: Long = 0,
+    val canCompare: Boolean = false,
 ) {
     val yaju get() = yajuModel || direct || quickTarget.isNotEmpty()
     val key get() = "$route/$address/$port"
@@ -48,6 +49,7 @@ class Busy : IOException()
 class PeerChanged : IOException()
 class PinRequired : IOException()
 class TransferStopped : IOException()
+internal class LinkUnavailable : IOException()
 class NoSpace : IOException()
 
 /** Only the explicit rejection status says anything about the other person's decision. */

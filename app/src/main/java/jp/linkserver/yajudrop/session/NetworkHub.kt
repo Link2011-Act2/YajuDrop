@@ -60,6 +60,14 @@ class NetworkHub(
         if (!routes.stockReady) quick.start()
     }
 
+    internal fun alternative(peer: Peer?): Peer? {
+        if (!prefs.options.value.automatic || peer == null || peer.route != Route.LAN ||
+            !peer.yaju || peer.discoveryId.isEmpty()) return null
+        return quick.state.value.peers.singleOrNull {
+            it.direct && it.discoveryId == peer.discoveryId && it.alias == peer.alias
+        }
+    }
+
     fun connection(route: Route) = receivers.getValue(route).connection
 
     init {

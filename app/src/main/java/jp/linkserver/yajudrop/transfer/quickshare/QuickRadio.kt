@@ -232,7 +232,7 @@ internal class QuickRadio(
                     return
                 }
                 val incoming = ShareSession(context, client, UUID.randomUUID().leastSignificantBits,
-                    id, name, workspace, events)
+                    id, name, workspace, events, direct)
                 runSession(incoming) { receive(pin) }
             } else if (session != null && session.endpoint == id && session.alias == name &&
                 session.expectedTarget?.let { LinkRoles.accepts(it, info.endpointInfo) } == true) {
@@ -259,7 +259,7 @@ internal class QuickRadio(
         }
     }
 
-    private fun runSession(session: ShareSession, operation: suspend ShareSession.() -> Unit) {
+    private fun runSession(session: ShareSession, trial: Boolean = false, operation: suspend ShareSession.() -> Unit) {
         lookup?.cancel()
         active = session
         scope.launch {
@@ -272,8 +272,13 @@ internal class QuickRadio(
                 session.release()
                 if (active === session) active = null
             }
-            if (error != null) notify { failed(session.token, QuickFailure.from(error).ordinal) }
-            else notify { completed(session.token) }
+            if (error == null) notify { completed(session.token) }
+            else {
+                val cause = QuickFailure.from(error)
+                val reason = if (trial && !session.offerStarted &&
+                    (cause == QuickFailure.STOPPED || cause == QuickFailure.TIMEOUT)) QuickFailure.UNAVAILABLE else cause
+                notify { failed(session.token, reason.ordinal) }
+            }
         }
     }
 
@@ -299,14 +304,20 @@ internal class QuickRadio(
         }
     }
 
-    fun send(token: Long, endpoint: String, alias: String, target: String, directory: String, name: String) {
+    fun send(token: Long, endpoint: String, alias: String, target: String, directory: String, name: String, trial: Boolean) {
         if (active != null) {
             notify { failed(token, QuickFailure.BUSY.ordinal) }
             return
         }
-        val outgoing = ShareSession(context, client, token, endpoint, alias, workspace, events)
+        val outgoing = ShareSession(context, client, token, endpoint, alias, workspace, events, direct)
         outgoing.expectedTarget = target
-        runSession(outgoing) {
+        runSession(outgoing, trial) {
+            if (trial) {
+                check(direct && target.isNotEmpty())
+                withTimeout(6_000) { request(local, endpoint, ConnectionType.NON_DISRUPTIVE) }
+                send(directory, name, trial = true)
+                return@runSession
+            }
             // As in Google's sender, prefer high bandwidth for files over 1 MB.
             val size = withContext(Dispatchers.IO) { java.io.File(workspace.quickDirectory(directory), "encoded.png").length() }
             val mode = if (size > 1_000_000) ConnectionType.DISRUPTIVE else ConnectionType.BALANCED
@@ -317,6 +328,10 @@ internal class QuickRadio(
             if (!invited.isCompleted) withTimeout(60_000) { request(local, endpoint, mode) }
             send(directory, name)
         }
+    }
+
+    fun proceed(token: Long) {
+        active?.takeIf { it.token == token }?.selected?.complete(Unit)
     }
 
     fun answer(token: Long, allow: Boolean, directory: String) {

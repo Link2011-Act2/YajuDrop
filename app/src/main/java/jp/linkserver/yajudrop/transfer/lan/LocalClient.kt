@@ -82,9 +82,31 @@ class LocalClient(private val me: Peer, private val identity: Identity,
         return result.peer(host, fp ?: throw PeerChanged(), port)
     }
 
-    suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) {
+    internal suspend fun sample(peer: Peer): Long {
+        val packet = LinkSample.packet()
+        val expected = LinkSample.id(packet)
+        var started = 0L
+        val probe = object : RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = packet.size.toLong()
+            override fun writeTo(sink: BufferedSink) {
+                started = System.nanoTime()
+                sink.write(packet)
+            }
+        }
+        val reply = request(client(peer.fingerprint), peer.address, peer.port, "yaju-probe", body = probe)
+        if (reply.optString("ack") != expected || reply.optString("session") != peer.discoveryId) throw PeerChanged()
+        return (System.nanoTime() - started).coerceAtLeast(1)
+    }
+
+    suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents, onRequest: (() -> Unit)? = null) {
         require(peer.fingerprint.length == 64)
-        val client = client(peer.fingerprint)
+        val pinned = client(peer.fingerprint)
+        val client = if (onRequest == null) pinned else pinned.newBuilder()
+            .connectTimeout(1500, TimeUnit.MILLISECONDS)
+            .eventListener(object : EventListener() {
+                override fun requestHeadersStart(call: Call) { onRequest() }
+            }).build()
         val file = payload.file
         val size = file.length()
         val descriptor = JSONObject().put("fileName", payload.name).put("id", payload.id)

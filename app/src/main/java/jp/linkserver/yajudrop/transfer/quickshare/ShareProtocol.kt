@@ -21,6 +21,7 @@ internal data class ShareFile(val payloadId: Long, val name: String, val size: L
 internal class UnsupportedShare : IOException()
 
 internal sealed interface ShareFrame {
+    data class Sample(val id: String, val ack: Boolean) : ShareFrame
     data object Key : ShareFrame
     data object Unpaired : ShareFrame
     // This is a well-formed offer of a kind we cannot receive. Keep it in order

@@ -30,6 +30,7 @@ data class Request(
     val peer: Peer? = null,
     val incoming: Incoming? = null,
     val preview: FilePreview? = null,
+    val alternative: Peer? = null,
 )
 
 data class Frame(
@@ -53,6 +54,8 @@ data class Frame(
     val error: String? = null,
     val route: Route? = null,
     val outgoingCover: Preset? = null,
+    val lanSampleNanos: Long? = null,
+    val quickSampleNanos: Long? = null,
 ) {
     val coverRatio get() = cover?.let { it.width.toFloat() / it.height } ?: outgoingCover?.aspectRatio
     val fraction get() = when {

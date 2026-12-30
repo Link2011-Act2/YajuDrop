@@ -6,6 +6,8 @@ import android.os.SystemClock
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.transfer.*
+import jp.linkserver.yajudrop.transfer.lan.LanTransport
+import jp.linkserver.yajudrop.transfer.quickshare.ShareRoutes
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -18,7 +20,7 @@ internal class Pipeline(
     private val prefs: Preferences,
     private val frame: MutableStateFlow<Frame?>,
     private val request: Request,
-    private val transport: Transport?,
+    private val hub: NetworkHub,
     private val confirmation: suspend (String, String) -> Boolean,
     private val requestPin: suspend (String, Boolean) -> String,
     private val commit: () -> Unit,
@@ -107,7 +109,7 @@ internal class Pipeline(
             }
             val current = frame.value!!
             if (options.history) prefs.record(Record(System.currentTimeMillis(), request.action,
-                current.title, current.count, current.peer, request.peer?.route, visible, originalOnWire))
+                current.title, current.count, current.peer, current.route, visible, originalOnWire))
             meter.phase(Phase.DONE) { it.copy(saved = visible) }
         } finally {
             dir.deleteRecursively()
@@ -116,18 +118,38 @@ internal class Pipeline(
 
     private suspend fun outgoing(): List<Output> {
         val parts = storage.stage(request.sources, dir, progress)
-        val png = encode(parts, request.preview ?: previews.part(parts.first()))
-        if (request.action == Action.ENCODE) return listOf(png)
+        val png = encode(parts, request.preview ?: previews.part(parts.first()), deferAnimation = true)
+        if (request.action == Action.ENCODE) {
+            showPng(png.file)
+            return listOf(png)
+        }
         val peer = checkNotNull(request.peer)
-        meter.phase(if (peer.route == Route.LAN) Phase.APPROVAL else Phase.CONNECT)
-        checkNotNull(transport).send(peer, Outgoing(png.file, png.name), this)
+        val payload = Outgoing(png.file, png.name)
+        val transport = hub.connection(peer.route)
+        val other = request.alternative
+        val radio = hub.connection(Route.QUICK_SHARE) as? ShareRoutes
+        fun route(value: Route, lan: Long?, quick: Long?) {
+            meter.phase(if (value == Route.LAN) Phase.APPROVAL else Phase.CONNECT) {
+                it.copy(route = value, lanSampleNanos = lan, quickSampleNanos = quick)
+            }
+        }
+        if (other != null && transport is LanTransport && radio != null) {
+            autoSend(peer.canCompare, { showPng(png.file) }, { transport.sample(peer) },
+                { started -> transport.sendGuarded(peer, payload, this, started) },
+                { trial -> radio.send(other, payload, this, trial) }, ::route)
+        } else {
+            showPng(png.file)
+            val destination = if (transport == null && other != null) other else peer
+            route(destination.route, null, null)
+            (hub.connection(destination.route) ?: throw TransferStopped()).send(destination, payload, this)
+        }
         commit()
         settle(0)
         if (options.retainPng) retained += png
         return emptyList()
     }
 
-    private suspend fun encode(parts: List<Part>, preview: FilePreview): Output {
+    private suspend fun encode(parts: List<Part>, preview: FilePreview, deferAnimation: Boolean = false): Output {
         val preset = request.preset
         val file = File(dir, "encoded.png")
         storage.checkSpace(parts.sumOf { it.entry.size })
@@ -139,11 +161,15 @@ internal class Pipeline(
             preset.png(context).use { OpenYjtp.encode(it, preset.id, parts, out, progress) }
         }
         parts.forEach { it.file.delete() }
+        if (!deferAnimation) showPng(file)
+        return Output(file, pngName(), "image/png", true)
+    }
+
+    private suspend fun showPng(file: File) {
         settle(MORPH_MS)
         val actual = previews.actual(file)
         meter.phase(Phase.READY) { it.copy(cover = actual) }
         if (motion) delay(260)
-        return Output(file, pngName(), "image/png", true)
     }
 
     private fun pngName() = "YajuDrop-${UUID.randomUUID().toString().take(8)}.png"

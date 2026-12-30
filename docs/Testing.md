@@ -245,8 +245,14 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 2台の `QuickShareInteropTest` では `-e automatic true` を指定すると、送信側は方式ボタンを操作しない。
 `-e transport` は実際に選ばれるべき方式を指定する。省略時は `QUICK_SHARE`。
 
-- 共通LANありでは両側に `-e transport LAN`、送信側に `-e expectBoth true -e expectYaju true`。
-  両方式で同一相手の検出を待ち、一覧の1件への統合、YajuDrop表示、IPとポート、LAN経由の転送を確認する。
+- 共通LANありでは両側に `-e transport LAN -e race true`、送信側に `-e expectBoth true -e expectYaju true`。
+  両方式で同一相手の検出を待ち、一覧の1件への統合、YajuDrop表示、IPとポートを確認する。
+  端末IDを照合して送信する。Quick Shareが選ばれた場合は両端末で番号も照合する。
+  `quick=chosen` のLANとQSは24 KiBに対する応答時間（ns）。未測定はnull。
+  `-e reportPhases true` でREADYからCONNECTまたはAPPROVALまでの時間を確認できる。
+- 接続失敗を試す場合、受信側だけ `-e dropBeforeOffer LAN` または `-e dropBeforeOffer QUICK_SHARE` を追加する。
+  送信側の端末ID確認画面で受信側に対し `adb shell run-as jp.linkserver.yajudrop touch cache/drop-before-offer`
+  を実行する。`quick=disabled` の表示後に送信を承認し、残った経路で復元まで完了することを確認する。
 - 共通LANなしでは次の専用経路試験に `-e automatic true` を追加する。
 - 純正LocalSendと純正Quick Shareでは各方式の表示を確認する。同名の別端末が消えていないことも確認する。
 

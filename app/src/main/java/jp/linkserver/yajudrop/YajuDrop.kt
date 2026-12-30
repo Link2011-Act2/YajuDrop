@@ -38,7 +38,7 @@ class YajuDrop : Application() {
     private var running: Job? = null
     private var last: Request? = null
     @Volatile private var committed = false
-    val retryable get() = last != null
+    val retryable get() = last != null && frame.value?.route?.needsRediscovery != true
 
     override fun onCreate() {
         super.onCreate()
@@ -102,7 +102,8 @@ class YajuDrop : Application() {
         val items = files.value
         if (action == Action.RECEIVE || items.sources.isEmpty()) return
         begin(Request(action, prefs.options.value.preset, items.sources,
-            peer, null, if (action == Action.SEND || action == Action.ENCODE) items.preview else null))
+            peer, null, if (action == Action.SEND || action == Action.ENCODE) items.preview else null,
+            if (action == Action.SEND) hub.alternative(peer) else null))
     }
 
     private fun begin(req: Request) {
@@ -123,7 +124,7 @@ class YajuDrop : Application() {
         hub.dismiss()
         // A radio failure restarts discovery. Keep the user's selected files, but
         // never re-encode and reconnect to an expired ID or guess by display name.
-        last = req.takeIf { it.incoming == null && it.peer?.route?.needsRediscovery != true }
+        last = req.copy(alternative = null).takeIf { it.incoming == null && it.peer?.route?.needsRediscovery != true }
         if (req.action != Action.RECEIVE) selectionJob?.cancel()
         committed = false
         pending = req
@@ -141,12 +142,12 @@ class YajuDrop : Application() {
     fun runPending(finish: () -> Unit) {
         val request = pending ?: return
         pending = null
-        hub.protectTransfer(request.peer?.route)
+        if (request.alternative == null) hub.protectTransfer(request.peer?.route)
         val task = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 recovery.join()
                 journal.edit(commit = true) { putString("active", request.action.name) }
-                Pipeline(this@YajuDrop, storage, prefs, frame, request, request.peer?.route?.let(hub::connection), { alias, digits ->
+                Pipeline(this@YajuDrop, storage, prefs, frame, request, hub, { alias, digits ->
                     val prompt = Confirmation(alias, digits, CompletableDeferred())
                     confirm.value = prompt
                     try { prompt.result.await() } finally { confirm.value = null }
@@ -176,7 +177,7 @@ class YajuDrop : Application() {
                 running = null
                 if (active) frame.update { it?.copy(phase = Phase.CANCELLED) }
                 if (!visible) hub.stop()
-                else hub.refreshIfNeeded(request.peer?.route)
+                else hub.refreshIfNeeded(if (request.alternative != null) Route.QUICK_SHARE else request.peer?.route)
                 finish()
             }
         }
@@ -193,7 +194,7 @@ class YajuDrop : Application() {
         running?.cancel()
     }
 
-    fun retry() { last?.let { begin(it) } }
+    fun retry() { if (retryable) last?.let { begin(it) } }
     fun dismiss() {
         if (active) return
         if (frame.value?.let { it.phase == Phase.DONE && it.action != Action.RECEIVE } == true) clearSelection()

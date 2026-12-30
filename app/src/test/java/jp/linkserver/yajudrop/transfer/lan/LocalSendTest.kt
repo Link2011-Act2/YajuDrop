@@ -34,6 +34,25 @@ class LocalSendTest {
 
     @After fun close() = server.close()
 
+    @Test fun sampleUsesPinnedTlsAndCreatesNoOffer() = runBlocking {
+        LocalServer(receiver, "Sample", InetAddress.getByName("127.0.0.1"), 0, {},
+            { offer.complete(it) }, { throw it }, discoveryId = "a".repeat(22)).use { target ->
+            target.start()
+            val peer = client.register("127.0.0.1", target.me.port)
+            assertTrue(peer.canCompare)
+            assertTrue(client.sample(peer) > 0L)
+            try {
+                client.sample(peer.copy(discoveryId = "b".repeat(22)))
+                fail("Stale session accepted")
+            } catch (_: PeerChanged) {}
+            try {
+                client.sample(peer.copy(fingerprint = sender.fingerprint))
+                fail("Wrong certificate accepted")
+            } catch (_: SSLException) {}
+            assertFalse(offer.isCompleted)
+        }
+    }
+
     @Test fun registrationAndUploadOverTls() = runBlocking {
         withTimeout(20000) {
             val peer = client.register("127.0.0.1", server.me.port)

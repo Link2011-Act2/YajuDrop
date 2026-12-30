@@ -386,7 +386,8 @@ class QuickShareInteropTest {
         val partner = targetName()
         Assume.assumeTrue(!partner.isNullOrBlank())
         val automatic = args.getString("automatic") == "true"
-        val route = Route.valueOf(args.getString("transport", "QUICK_SHARE"))
+        val racing = automatic && args.getString("race") == "true"
+        var route = Route.valueOf(args.getString("transport", "QUICK_SHARE"))
         val alias = args.getString("localAlias", "YajuDrop-QA")
         val hub = app.hub
         val selected = when (route) {
@@ -416,7 +417,7 @@ class QuickShareInteropTest {
             var high: Boolean? = null
             var lastDecile = -1
             app.frame.collect { frame ->
-                if (frame?.route == route) {
+                if (frame != null && (frame.route == route || racing)) {
                     samples.see(frame)
                     if (frame.phase == cancelDuring && cancelledDuring == null &&
                         frame.bytes > 0 && frame.bytes < frame.total && !frame.finished) {
@@ -530,6 +531,16 @@ class QuickShareInteropTest {
                 rule.onNodeWithText(peer.alias).performScrollTo().performClick()
                 if (route == Route.LAN) {
                     status("compare ID " + peer.fingerprint.take(12))
+                    if (racing) {
+                        rule.waitUntil(timeout) {
+                            app.confirm.value != null || app.frame.value?.phase?.ended == true ||
+                                app.frame.value?.phase == Phase.TRANSFER
+                        }
+                        val result = checkNotNull(app.frame.value)
+                        route = checkNotNull(result.route)
+                        status("chosen $route LAN=${result.lanSampleNanos} QS=${result.quickSampleNanos}")
+                        if (route == Route.QUICK_SHARE && app.confirm.value != null) status("compare PIN")
+                    }
                 } else {
                     // Creating a multi-GiB PNG on a slower phone can take longer than
                     // the connection timeout. Wait for the radio phase independently.
@@ -565,8 +576,27 @@ class QuickShareInteropTest {
                     status("compare PIN")
                 }
             } else {
+                val disabled = args.getString("dropBeforeOffer")?.let(Route::valueOf)
+                if (disabled != null) {
+                    require(racing)
+                    // The test driver signals after both paths are visible, before tapping Send.
+                    val signal = File(app.cacheDir, "drop-before-offer")
+                    try {
+                        rule.waitUntil(55_000) { signal.exists() }
+                        rule.runOnUiThread { hub.listen(Route.entries.toSet() - disabled, emptySet()) }
+                        assertNull(hub.connection(disabled))
+                        status("disabled $disabled")
+                    } finally {
+                        signal.delete()
+                    }
+                }
                 rule.waitUntil(args.getString("offerTimeoutMs")?.toLong() ?: 115_000) { app.hub.incoming.value != null }
                 val offer = checkNotNull(app.hub.incoming.value)
+                if (racing) route = offer.peer.route
+                if (disabled != null) {
+                    assertNotEquals(disabled, route)
+                    rule.runOnUiThread { hub.listen(Route.entries.toSet(), emptySet()) }
+                }
                 assertEquals(route, offer.peer.route)
                 args.getString("expectDirect")?.let {
                     assertEquals(it.toBooleanStrict(), offer.peer.direct)
@@ -591,7 +621,7 @@ class QuickShareInteropTest {
                     status("compare ID " + offer.peer.fingerprint.take(12))
                 } else {
                     assertTrue(offer.digits?.matches(Regex("[0-9]{4}")) == true)
-                    checkPromptAfterRecreation { app.hub.incoming.value }
+                    if (!racing) checkPromptAfterRecreation { app.hub.incoming.value }
                     status("compare PIN")
                 }
                 val offeredAt = android.os.SystemClock.elapsedRealtime()
@@ -654,6 +684,10 @@ class QuickShareInteropTest {
                 }
             }
             assertEquals(route, result.route)
+            if (send && racing && result.lanSampleNanos != null && result.quickSampleNanos != null) {
+                assertEquals(if (result.lanSampleNanos <= result.quickSampleNanos) Route.LAN else Route.QUICK_SHARE,
+                    result.route)
+            }
             val phase = when (expected) {
                 "cancel" -> Phase.CANCELLED
                 "reject", "disconnect", "timeout", "damaged" -> Phase.FAILED
