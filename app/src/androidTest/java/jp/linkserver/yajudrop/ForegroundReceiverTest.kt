@@ -73,6 +73,9 @@ class ForegroundReceiverTest {
     @Test fun tabsConfigurationAndBackground() {
         rule.onNodeWithText("受信待機中").assertIsDisplayed()
         rule.onNodeWithContentDescription("端末情報").performClick()
+        for (route in listOf(Route.LAN, Route.QUICK_SHARE)) {
+            rule.onNode(hasText(route.title) and hasContentDescription("受信待機中")).assertIsDisplayed()
+        }
         val local = app.hub.lanState.value.local!!
         rule.onNodeWithText("${local.address}:${local.port}", substring = true).assertIsDisplayed()
         rule.onNodeWithText("閉じる").performClick()

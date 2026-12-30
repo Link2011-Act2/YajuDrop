@@ -227,14 +227,24 @@ private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     states.forEach { state ->
-                        val label = when {
-                            state.ready -> "受信待機中"
-                            state.starting -> "準備中"
-                            state.warning == null -> "権限が必要です"
-                            !state.retryable -> state.warning
-                            else -> "未接続"
+                        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(state.route.title, style = MaterialTheme.typography.titleMedium)
+                            if (state.ready) {
+                                Spacer(Modifier.weight(1f))
+                                Icon(Icons.Default.Check, "受信待機中", tint = colors.primary)
+                            } else {
+                                val label = when {
+                                    state.starting -> "準備中"
+                                    state.warning == null -> "権限が必要です"
+                                    !state.retryable -> state.warning
+                                    else -> "未接続"
+                                }
+                                Text(label, style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurfaceVariant)
+                            }
                         }
-                        Text("${state.route.title}　$label", style = MaterialTheme.typography.titleMedium)
                         state.local?.let { peer ->
                             Text("${peer.address}:${peer.port}\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}")
                         }
