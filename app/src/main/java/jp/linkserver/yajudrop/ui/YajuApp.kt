@@ -324,7 +324,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                     Route.LAN -> offer.peer.address
                     Route.NEARBY, Route.QUICK_SHARE -> offer.peer.label
                 },
-                { app.accept(offer) }, { app.hub.dismiss(offer) })
+                { app.accept(offer) }, { app.hub.dismiss(offer) }, clipboard = offer.clipboard)
         }
         auth?.let { confirmation ->
             Approval(confirmation.device, confirmation.digits, emptyList(), null, null,
@@ -354,7 +354,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
 
 @Composable
 internal fun Approval(alias: String, digits: String?, names: List<String>, size: Long?, address: String?,
-    yes: () -> Unit, no: () -> Unit, sending: Boolean = false) {
+    yes: () -> Unit, no: () -> Unit, sending: Boolean = false, clipboard: Boolean = false) {
     AlertDialog(onDismissRequest = no, title = { Text(if (sending) "相手を確認" else "受信しますか？") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -374,7 +374,14 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
                     } else Modifier
                     Text(digits, modifier = trace, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp)
                 }
-                if (names.isNotEmpty()) {
+                if (clipboard) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Glyph(Symbol.PASTE)
+                        Text("クリップボード", Modifier.weight(1f))
+                        size?.let { Text(amount(it)) }
+                    }
+                } else if (names.isNotEmpty()) {
                     val files = remember(names) { names.filterNot(String::isTransferPngName).map { it.displayFileName() } }
                     var expanded by remember(names) { mutableStateOf(false) }
                     Text("${names.size}個のファイル ・ ${amount(size ?: 0)}")

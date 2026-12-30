@@ -148,6 +148,7 @@ internal class QuickShareTransport(
         override val size: Long? = null,
         val trial: QuickTrial? = null,
     ) : Incoming {
+        override val clipboard = types.singleOrNull() == CLIP_MIME
         val approved = CompletableDeferred<Unit>()
         private val done = CompletableDeferred<Unit>()
         private val entries = arrayOfNulls<Entry>(names.size)

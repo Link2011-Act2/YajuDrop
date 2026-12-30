@@ -85,6 +85,21 @@ class MotionScreenTest {
         }
     }
 
+    @Test fun clipboardOfferHidesTransportNameButKeepsPinAndNormalFiles() {
+        var clipboard by mutableStateOf(true)
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                Approval("A", "0321", listOf("メッセージ.txt"), 22, "Quick Share", {}, {}, clipboard = clipboard)
+            }
+        }
+        rule.onNodeWithText("クリップボード").assertIsDisplayed()
+        rule.onNodeWithText("0321").assertIsDisplayed()
+        rule.onNodeWithText("メッセージ.txt").assertDoesNotExist()
+        rule.runOnIdle { clipboard = false }
+        rule.onNodeWithText("メッセージ.txt").assertIsDisplayed()
+        rule.onNodeWithText("クリップボード").assertDoesNotExist()
+    }
+
     @Test fun receiverCanReviewEveryAttachmentBeforeDeciding() {
         val title = "手続き".repeat(45) + ".pdf\u202egnp.apk"
         val files = listOf("a.xlsx", "b.pdf", "c.txt", title, "final.zip")

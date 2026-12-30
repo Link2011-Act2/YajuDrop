@@ -114,6 +114,7 @@ interface TransferEvents {
 interface Incoming {
     val peer: Peer
     val names: List<String>
+    val clipboard: Boolean get() = false
     val size: Long?
     val digits: String? get() = null
     fun reject()

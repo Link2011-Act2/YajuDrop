@@ -15,6 +15,7 @@ internal class Upload(
     private val release: (Upload) -> Unit,
 ) : Incoming {
     val id = UUID.randomUUID().toString()
+    override val clipboard = files.singleOrNull()?.preview != null
     override val names = files.map { it.name }
     override val size = files.sumOf { it.length }
     val approval = CompletableDeferred<Boolean>()
