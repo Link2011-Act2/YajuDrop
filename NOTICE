@@ -34,5 +34,5 @@ LocalSend compatibility is implemented from the public protocol.
 https://github.com/localsend/protocol
 The official LocalSend client is not bundled with YajuDrop.
 
-The seven user-supplied JPEG assets are listed in docs/Presets.md.
-Their redistribution terms have not been verified.
+Bundled images, including presets and launcher artwork, are excluded from
+the MIT license for YajuDrop. See LICENCE.md.
