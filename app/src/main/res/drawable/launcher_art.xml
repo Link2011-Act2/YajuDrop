@@ -1,13 +1,12 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android" android:paddingMode="stack">
-    <!-- Fit the figure and ball inside the adaptive icon's circular safe zone. -->
+    <!-- Center the torso and ball, letting the trailing leg extend past the mask. -->
     <item>
-        <inset android:inset="14%">
+        <inset android:insetLeft="-10%" android:insetRight="14%" android:insetBottom="4%">
             <bitmap android:src="@drawable/launcher_photo" android:gravity="fill" android:filter="true" />
         </inset>
     </item>
     <!-- Keep the fine guide lines in the source margins out of the launcher. -->
-    <item><inset android:drawable="@color/launcher" android:insetBottom="74%" /></item>
-    <item><inset android:drawable="@color/launcher" android:insetTop="74%" /></item>
-    <item><inset android:drawable="@color/launcher" android:insetRight="81%" /></item>
-    <item><inset android:drawable="@color/launcher" android:insetLeft="81%" /></item>
+    <item><inset android:drawable="@color/launcher" android:insetBottom="84%" /></item>
+    <item><inset android:drawable="@color/launcher" android:insetTop="80%" /></item>
+    <item><inset android:drawable="@color/launcher" android:insetLeft="79%" /></item>
 </layer-list>

@@ -1,9 +1,9 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="2000" android:viewportHeight="2000">
-    <!-- Match the 14% safe-zone inset in launcher_art. -->
-    <group android:scaleX="0.72" android:scaleY="0.72"
-        android:translateX="280" android:translateY="280">
+    <!-- Match the scale and offset of launcher_art. -->
+    <group android:scaleX="0.96" android:scaleY="0.96"
+        android:translateX="-200" android:translateY="0">
         <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
             android:pathData="M362,1460 Q372,1445 493,1410 L653,1321 Q690,1295 827,1298
                 L867,1190 Q835,1119 895,993 Q914,853 1005,784
