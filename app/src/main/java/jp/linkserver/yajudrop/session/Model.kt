@@ -144,7 +144,7 @@ internal class Meter(
         // The first high-bandwidth FILE packet can follow several seconds of
         // negotiation, even if the quality callback arrived before that packet.
         val newLink = hint == true && (firstBytes || current.highBandwidth != true)
-        val sampled = current.phase == Phase.TRANSFER && current.route == Route.QUICK_SHARE
+        val sampled = current.phase == Phase.TRANSFER && current.route?.needsRediscovery == true
         if (!firstBytes && !sampled && !newLink && now - last < 65 && done != total) return
         if (newLink) {
             // Do not mix the old medium's elapsed time with bytes on the new link.

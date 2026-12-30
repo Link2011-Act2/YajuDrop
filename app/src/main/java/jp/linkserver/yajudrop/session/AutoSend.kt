@@ -57,7 +57,7 @@ internal suspend fun autoSend(
         val radioTime = if (trial.elapsed.isCompleted && quick?.isCompleted != true) trial.elapsed.await() else null
         val viaRadio = unreachable || (radioTime != null && (localTime == null || radioTime < localTime))
         suspend fun useQuick() {
-            select(Route.QUICK_SHARE, localTime, radioTime)
+            select(Route.NEARBY, localTime, radioTime)
             if (quick == null) sendQuick(null)
             else {
                 trial.selected.complete(Unit)

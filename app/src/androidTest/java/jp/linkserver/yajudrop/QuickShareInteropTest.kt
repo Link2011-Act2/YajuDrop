@@ -392,6 +392,7 @@ class QuickShareInteropTest {
         val hub = app.hub
         val selected = when (route) {
             Route.QUICK_SHARE -> hub.quickState
+            Route.NEARBY -> hub.nearbyState
             Route.LAN -> hub.lanState
         }
         val options = app.prefs.options.value
@@ -516,7 +517,7 @@ class QuickShareInteropTest {
                 }
                 if (automatic && args.getString("expectBoth") == "true") {
                     rule.waitUntil(30_000) {
-                        hub.quickState.value.peers.any { it.alias == partner && it.direct } &&
+                        hub.nearbyState.value.peers.any { it.alias == partner && it.direct } &&
                             hub.lanState.value.peers.any { it.alias == partner && it.yaju }
                     }
                     rule.onAllNodesWithText(partner!!).assertCountEquals(1)
@@ -535,7 +536,7 @@ class QuickShareInteropTest {
                 }
                 args.getString("expectYaju")?.let {
                     assertEquals(it.toBooleanStrict(), peer.yaju)
-                    rule.onNode(hasText(peer.alias) and hasText(if (it == "true") "YajuDrop" else route.title))
+                    rule.onNode(hasText(peer.alias) and hasText(peer.label))
                         .performScrollTo().assertIsDisplayed()
                 }
                 if (route == Route.LAN) {
@@ -553,7 +554,7 @@ class QuickShareInteropTest {
                         val result = checkNotNull(app.frame.value)
                         route = checkNotNull(result.route)
                         status("chosen $route LAN=${result.lanSampleNanos} QS=${result.quickSampleNanos}")
-                        if (route == Route.QUICK_SHARE && app.confirm.value != null) status("compare PIN")
+                        if (route == Route.NEARBY && app.confirm.value != null) status("compare PIN")
                     }
                 } else {
                     // Creating a multi-GiB PNG on a slower phone can take longer than
@@ -626,7 +627,7 @@ class QuickShareInteropTest {
                         offer.names.distinct().size < offer.names.size)
                 }
                 verifiedOffer = true
-                if (route != Route.QUICK_SHARE) {
+                if (route == Route.LAN) {
                     rule.waitUntil(5_000) { hub.connection(Route.QUICK_SHARE) == null && !hub.quickState.value.starting }
                     assertTrue(selected.value.ready)
                     status("other offer protected")
@@ -645,7 +646,7 @@ class QuickShareInteropTest {
                     if (expected == "timeout") {
                         assertTrue(android.os.SystemClock.elapsedRealtime() - offeredAt >= 45_000L)
                     }
-                    if (route != Route.QUICK_SHARE) {
+                    if (route == Route.LAN) {
                         rule.waitUntil(20_000) { hub.quickState.value.ready }
                     }
                     return
@@ -699,7 +700,7 @@ class QuickShareInteropTest {
             }
             assertEquals(route, result.route)
             if (send && racing && result.lanSampleNanos != null && result.quickSampleNanos != null) {
-                assertEquals(if (result.lanSampleNanos <= result.quickSampleNanos) Route.LAN else Route.QUICK_SHARE,
+                assertEquals(if (result.lanSampleNanos <= result.quickSampleNanos) Route.LAN else Route.NEARBY,
                     result.route)
             }
             val phase = when (expected) {
@@ -798,7 +799,7 @@ class QuickShareInteropTest {
                 assertEquals(local.alias, peer.alias)
                 status("original LAN registration verified")
             }
-            if (route != Route.QUICK_SHARE && app.visible) {
+            if (route == Route.LAN && app.visible) {
                 rule.waitUntil(25_000) { hub.quickState.value.ready }
                 status("both radios restored")
             }

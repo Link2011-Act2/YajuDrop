@@ -42,6 +42,7 @@ class Preferences(context: Context) {
         alias = (prefs.getString("alias", null) ?: Build.MODEL).aliasInput().displayName(),
         route = when (prefs.getString("route", null)) {
             null, Route.LAN.name -> Route.LAN
+            Route.NEARBY.name -> Route.NEARBY
             else -> Route.QUICK_SHARE
         },
         automatic = prefs.getBoolean("automatic", true),

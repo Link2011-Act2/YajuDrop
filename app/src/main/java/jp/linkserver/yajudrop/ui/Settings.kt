@@ -38,7 +38,7 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             item("alias") { SettingsActionItem("端末名", { editing = true }, summary = options.alias) }
             item("automatic") {
                 SettingsSwitchItem("送信方法を自動で選ぶ", options.automatic, { update(options.copy(automatic = it)) },
-                    summary = if (options.automatic) "LocalSendとQuick Shareの両方で検索" else "送信画面で選択")
+                    summary = if (options.automatic) "LocalSend、Nearby、Quick Shareで検索" else "送信画面で選択")
             }
             item("cover") {
                 SettingsNavigationItem("表紙", { go(Page.PRESETS) }, summary = options.preset.title,
@@ -53,7 +53,7 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             if (access != null) item("permission") {
                 SettingsActionItem(access.label, access.open, summary = access.message)
             } else item("visibility") {
-                SettingsInfoItem("Quick Share", summary = quickIssue ?: "アプリを開いている間は、付近の人に端末名が表示されます")
+                SettingsInfoItem("Nearby・Quick Share", summary = quickIssue ?: "アプリを開いている間は、付近の人に端末名が表示されます")
             }
         }
         SettingsGroup(title = "外観") {

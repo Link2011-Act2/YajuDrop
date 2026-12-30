@@ -23,7 +23,6 @@ internal class QuickShareTransport(
     private val onWithdraw: (Incoming) -> Unit,
     private val onSearchFailure: () -> Unit,
     private val onStop: () -> Unit,
-    private val direct: Boolean = false,
     private val local: ByteArray = LinkRoles.advertise(Endpoint.encode(alias), android.os.Build.VERSION.SDK_INT <= 30),
 ) : RadioTransport {
     private val owner = UUID.randomUUID().mostSignificantBits
@@ -69,7 +68,7 @@ internal class QuickShareTransport(
     }
 
     override suspend fun start() {
-        val intent = Intent(context, if (direct) DirectShareService::class.java else QuickShareService::class.java)
+        val intent = Intent(context, QuickShareService::class.java)
         bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
         if (!bound) {
             // bindService can register the connection even when the service is unavailable.
@@ -204,7 +203,7 @@ internal class QuickShareTransport(
         override fun started() = dispatch { ready.complete(Unit) }
         override fun unavailable() = dispatch { disconnected() }
         override fun found(endpoint: String, alias: String, target: String) = dispatch {
-            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint, quickTarget = target, direct = direct,
+            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint, quickTarget = target,
                 discoveryId = LinkRoles.discoveryId(target)))
         }
         override fun lost(endpoint: String) = dispatch { if (scanning) onLost(endpoint) }
@@ -221,7 +220,7 @@ internal class QuickShareTransport(
                 runCatching { call { answer(owner, session, false, "") } }
                 return@dispatch
             }
-            val item = Exchange(session, Peer(Route.QUICK_SHARE, alias, endpoint, direct = direct), digits,
+            val item = Exchange(session, Peer(Route.QUICK_SHARE, alias, endpoint), digits,
                 names.toList(), types.toList(), size)
             active = item
             if (!onOffer(item)) item.reject()

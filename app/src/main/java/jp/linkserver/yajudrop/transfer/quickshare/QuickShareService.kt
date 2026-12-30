@@ -14,7 +14,7 @@ import java.util.UUID
  * Bind for foreground discovery and keep the binding alive during an active transfer.
  * All radio operations, including updates from a replaced binding, are serialized on Main.
  */
-open class QuickShareService : Service() {
+class QuickShareService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var binding: Binding? = null
 
@@ -48,7 +48,7 @@ open class QuickShareService : Service() {
         override fun open(owner: Long, local: ByteArray, callback: IQuickEvents) {
             scope.launch {
                 release()
-                val radio = QuickRadio(this@QuickShareService, local, callback, this@QuickShareService is DirectShareService)
+                val radio = QuickRadio(this@QuickShareService, local, callback, direct = false)
                 val client = Binding(owner, callback, radio)
                 binding = client
                 try {
@@ -83,8 +83,6 @@ open class QuickShareService : Service() {
         super.onDestroy()
     }
 }
-
-class DirectShareService : QuickShareService()
 
 // Only an opaque directory ID crosses Binder. The peer never supplies a local filesystem path.
 internal fun File.quickDirectory(id: String) = File(this, UUID.fromString(id).toString()).also {

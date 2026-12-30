@@ -36,8 +36,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
-import com.google.android.gms.common.ConnectionResult
-import com.google.android.gms.common.GoogleApiAvailabilityLight
 import jp.linkserver.pyrite.screen.*
 import jp.linkserver.pyrite.theme.*
 import jp.linkserver.yajudrop.*
@@ -66,7 +64,7 @@ private fun accessMessage(missing: List<String>, sendRoute: Route?): String? {
     if (missing.isEmpty() || sendRoute != null && permissions(sendRoute).none { it in missing }) return null
     val subject = sendRoute?.title ?: when {
         permissions(Route.LAN).any { it in missing } -> "送受信"
-        else -> "Quick Share"
+        else -> "付近の端末との通信"
     }
     return when {
         ACCESS_FINE_LOCATION in missing -> "${subject}には正確な位置情報の許可が必要です"
@@ -89,12 +87,7 @@ private fun quickShareIssue(activity: MainActivity): String? {
     val manager = activity.packageManager
     if (!manager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH) &&
         !manager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return "Bluetoothが必要です"
-    return when (GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(activity)) {
-        ConnectionResult.SUCCESS -> null
-        ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED -> "Google Play開発者サービスを更新してください"
-        ConnectionResult.SERVICE_DISABLED -> "Google Play開発者サービスを有効にしてください"
-        else -> "Google Play開発者サービスが必要です"
-    }
+    return null
 }
 
 @Composable
@@ -102,6 +95,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val options by app.prefs.options.collectAsStateWithLifecycle()
     val frame by app.frame.collectAsStateWithLifecycle()
     val lan by app.hub.lanState.collectAsStateWithLifecycle()
+    val nearby by app.hub.nearbyState.collectAsStateWithLifecycle()
     val quick by app.hub.quickState.collectAsStateWithLifecycle()
     val incoming by app.hub.incoming.collectAsStateWithLifecycle()
     val auth by app.confirm.collectAsStateWithLifecycle()
@@ -147,7 +141,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         blocked = missing.any { !activity.shouldShowRequestPermissionRationale(it) }
         needsBluetooth = issue == null && bluetoothOff(activity)
         val allowed = requirements.filter { (route, required) ->
-            required.none { it in missing } && (route != Route.QUICK_SHARE || issue == null && !needsBluetooth)
+            required.none { it in missing } && (route == Route.LAN || issue == null && !needsBluetooth)
         }.keys
         app.hub.listen(allowed, searchRoutes, refresh)
     }
@@ -167,7 +161,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             else AccessPrompt(message, "アクセスを許可", ::requestAccess)
         }
         if (!needsBluetooth || route == Route.LAN) return null
-        return AccessPrompt("Quick ShareにはBluetoothが必要です", "Bluetoothをオンにする") {
+        return AccessPrompt("近くの端末との通信にはBluetoothが必要です", "Bluetoothをオンにする") {
             try {
                 enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
             } catch (_: ActivityNotFoundException) {
@@ -260,6 +254,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 when (screen) {
                     Page.HOME -> Home(app, options, tab, selection, lan,
                         if (issue == null && !needsBluetooth) quick else Discovery(Route.QUICK_SHARE,
+                            warning = issue ?: "Bluetoothがオフです", retryable = false),
+                        if (issue == null && !needsBluetooth) nearby else Discovery(Route.NEARBY,
                             warning = issue ?: "Bluetoothがオフです", retryable = false), extract, prompt(searchRoutes.singleOrNull()),
                         canRead && !tapError, reduced, openSettings = { page = Page.SETTINGS },
                         onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
@@ -279,7 +275,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             Approval(offer.peer.alias, offer.digits, offer.names, offer.size,
                 when (offer.peer.route) {
                     Route.LAN -> offer.peer.address
-                    Route.QUICK_SHARE -> "Quick Share"
+                    Route.NEARBY, Route.QUICK_SHARE -> offer.peer.label
                 },
                 { app.accept(offer) }, { app.hub.dismiss(offer) })
         }

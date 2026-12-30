@@ -15,6 +15,20 @@ class DestinationsTest {
     private val lan = Discovery(Route.LAN).withPeer(lanPeer)
     private val quick = Discovery(Route.QUICK_SHARE).withPeer(quickPeer)
 
+    @Test fun nearbyAndStockWithTheSameNameRemainIndependent() {
+        val stock = Discovery(Route.QUICK_SHARE).withPeer(Peer(Route.QUICK_SHARE, "Phone", "stock"))
+        val direct = quickPeer.copy(route = Route.NEARBY, direct = true)
+        val nearby = Discovery(Route.NEARBY).withPeer(direct)
+        assertEquals("YajuDrop Nearby", direct.label)
+        assertEquals("YajuDrop LocalSend", lanPeer.label)
+        assertEquals("LocalSend", lanPeer.copy(yajuModel = false).label)
+        assertEquals("Quick Share", stock.peers.single().label)
+        assertEquals(listOf(direct), destinations(lan, stock, Route.NEARBY, nearby))
+        assertEquals(stock.peers, destinations(lan, stock, Route.QUICK_SHARE, nearby))
+        assertEquals(listOf(lanPeer) + stock.peers, destinations(lan, stock, null, nearby))
+        assertEquals(listOf(direct) + stock.peers, destinations(Discovery(Route.LAN), stock, null, nearby))
+    }
+
     @Test fun matchingSessionPrefersLanOnlyInAutomaticMode() {
         assertEquals(lanPeer, lanPeer.json().peer(lanPeer.address))
         assertEquals(listOf(lanPeer), destinations(lan, quick, null))

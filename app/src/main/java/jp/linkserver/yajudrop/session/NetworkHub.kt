@@ -3,6 +3,7 @@ package jp.linkserver.yajudrop.session
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.SystemClock
+import jp.linkserver.yajudrop.data.utf8Prefix
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
 import jp.linkserver.yajudrop.transfer.quickshare.*
@@ -42,6 +43,8 @@ class NetworkHub(
     private val receivers = Route.entries.associateWith { Receiver(it) }
     private val lan = receivers.getValue(Route.LAN)
     private val quick = receivers.getValue(Route.QUICK_SHARE)
+    private val nearby = receivers.getValue(Route.NEARBY)
+    val nearbyState = nearby.state.asStateFlow()
     val lanState = lan.state.asStateFlow()
     val quickState = quick.state.asStateFlow()
     private var searching = emptySet<Route>()
@@ -56,15 +59,14 @@ class NetworkHub(
 
     fun restoreShareListener() {
         if (!visible() || busy() || !quick.enabled || incoming.value != null) return
-        val routes = quick.connection as? ShareRoutes ?: return
-        if (!routes.stockReady) quick.start()
+        if (quick.needsStart()) quick.start()
     }
 
     internal fun alternative(peer: Peer?): Peer? {
         if (!prefs.options.value.automatic || peer == null || peer.route != Route.LAN ||
             !peer.yaju || peer.discoveryId.isEmpty()) return null
-        return quick.state.value.peers.singleOrNull {
-            it.direct && it.discoveryId == peer.discoveryId && it.alias == peer.alias
+        return nearby.state.value.peers.singleOrNull {
+            it.direct && it.discoveryId == peer.discoveryId && it.alias == peer.alias.utf8Prefix(13).trim()
         }
     }
 
@@ -170,17 +172,19 @@ class NetworkHub(
 
     fun stopSearch() {
         searching = emptySet()
+        nearby.stopScan()
         quick.stopScan()
     }
 
     fun protectTransfer(route: Route?) {
-        if (route == null || route == Route.QUICK_SHARE || !quick.enabled) return
+        if (route != Route.LAN || !quick.enabled) return
         if (quick.connection == null && !quick.state.value.starting) return
         quick.stop()
         quick.restartRequired = true
     }
 
     private fun syncDiscovery() {
+        nearby.syncScan()
         quick.syncScan()
     }
 
@@ -248,7 +252,7 @@ class NetworkHub(
             when {
                 busy() -> restartRequired = true
                 !enabled || !visible() -> stop()
-                recent -> stop(Discovery(route, warning = "Quick Shareが停止しました"))
+                recent -> stop(Discovery(route, warning = "${route.title}が停止しました"))
                 else -> {
                     lastRadioRestart = now
                     start(recovering = true)
@@ -319,10 +323,18 @@ class NetworkHub(
                                 else it.copy(peers = it.peers.filterNot { p -> p.address == id })
                             }
                         }
-                        val listener = ShareRoutes(context, name, info, ::found, ::lost, ::pending,
-                            onWithdraw = { claim(it) },
-                            onSearchFailure = { warn("周辺の端末を検索できません") },
-                            onStop = { if (token == generation.get()) quickShareStopped() })
+                        val stopped = { if (token == generation.get()) quickShareStopped() }
+                        val listener: RadioTransport = if (route == Route.NEARBY) {
+                            OpenYjtnpTransport(context, name, info, ::found, ::lost, ::pending, { claim(it) }, stopped)
+                        } else {
+                            if (com.google.android.gms.common.GoogleApiAvailabilityLight.getInstance()
+                                    .isGooglePlayServicesAvailable(context) != com.google.android.gms.common.ConnectionResult.SUCCESS) {
+                                state.value = Discovery(route, warning = "Google Play開発者サービスが必要です", retryable = false)
+                                return@launch
+                            }
+                            QuickShareTransport(context, name, { if (!it.yaju) found(it) }, ::lost, ::pending,
+                                { claim(it) }, { warn("周辺の端末を検索できません") }, stopped, local = info)
+                        }
                         transport = listener
                         startingRadio = listener
                         listener.start()

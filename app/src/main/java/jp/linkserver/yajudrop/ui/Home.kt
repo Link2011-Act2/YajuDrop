@@ -38,13 +38,13 @@ import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
 @Composable
-fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: Discovery, quick: Discovery,
+fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: Discovery, quick: Discovery, nearby: Discovery,
     extract: Boolean, access: AccessPrompt?, tap: Boolean, reduced: Boolean,
     openSettings: () -> Unit, onTab: (Tab) -> Unit, onExtract: (Boolean) -> Unit,
     pick: () -> Unit, convertFiles: () -> Unit, search: () -> Unit, changeRoute: (Route) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val filter = options.route.takeUnless { options.automatic }
-    val states = listOf(lan, quick).filter { filter == null || it.route == filter }
+    val states = listOf(lan, nearby, quick).filter { filter == null || it.route == filter }
     val warning = states.firstOrNull { it.ready && it.warning != null }?.warning
         ?: states.takeIf { it.none { route -> route.ready || route.starting } }
             ?.mapNotNull { it.warning }?.joinToString("\n")?.ifEmpty { null }
@@ -83,7 +83,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                     verticalArrangement = Arrangement.spacedBy(if (empty) 28.dp else 16.dp,
                                         if (empty) Alignment.CenterVertically else Alignment.Top)) {
                                     if (!convert && empty) DeviceName(options.alias,
-                                        listOf(lan, quick), search)
+                                        listOf(lan, nearby, quick), search)
                                     if (!convert && access != null) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Hint(access.message)
@@ -125,7 +125,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                         if (extract && selection.sources.size != 1) Hint("復元するPNGを1枚選んでください")
                                     }
                                     if (!convert && !empty && (access == null || states.any { it.ready })) {
-                                        Destinations(app, filter, states, destinations(lan, quick, filter), tap, search)
+                                        Destinations(app, filter, states, destinations(lan, quick, filter, nearby), tap, search)
                                     }
                                 }
                             }
@@ -150,8 +150,8 @@ internal fun PairButtons(labels: List<String>, selected: Int, reduced: Boolean, 
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val scale = LocalDensity.current.fontScale
-        val icons = network && maxWidth.value >= 308 * scale
-        val stacked = network && maxWidth.value < 262 * scale
+        val icons = network && maxWidth.value >= (if (labels.size == 3) 420 else 308) * scale
+        val stacked = network && maxWidth.value < (if (labels.size == 3) 313 else 262) * scale
         FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = if (stacked) 1 else labels.size) {
             labels.forEachIndexed { i, label ->
@@ -175,7 +175,11 @@ internal fun PairButtons(labels: List<String>, selected: Int, reduced: Boolean, 
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         if (icons) {
-                            Glyph(if (i == 0) Symbol.WIFI else Symbol.QUICK_SHARE, Modifier.size(21.dp))
+                            Glyph(when (Route.entries[i]) {
+                                Route.LAN -> Symbol.WIFI
+                                Route.NEARBY -> Symbol.YAJUDROP
+                                Route.QUICK_SHARE -> Symbol.QUICK_SHARE
+                            }, Modifier.size(21.dp))
                             Spacer(Modifier.width(7.dp))
                         }
                         Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
@@ -358,7 +362,8 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
             Hint(when (states.filter { it.ready }.singleOrNull()?.route) {
                 null -> "相手の端末でYajuDrop、LocalSend、またはQuick Shareの受信画面を開いてください"
                 Route.LAN -> "同じWi-Fiで相手のアプリを開いてください"
-                Route.QUICK_SHARE -> "相手の端末でYajuDropかQuick Shareの受信画面を開いてください"
+                Route.NEARBY -> "相手の端末でYajuDropを開いてください"
+                Route.QUICK_SHARE -> "相手の端末でQuick Shareの受信画面を開いてください"
             })
         }
         if (tap) Hint("端末をかざしても送信できます")
@@ -383,11 +388,8 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
                     },
                     supportingContent = {
                         Column {
-                            Text(if (yaju) "YajuDrop" else peer.route.title)
-                            if (peer.route == Route.LAN) {
-                                val prefix = if (yaju) "LocalSend · " else ""
-                                Text("$prefix${peer.address}:${peer.port}")
-                            } else if (yaju) Text(peer.route.title)
+                            Text(peer.label)
+                            if (peer.route == Route.LAN) Text("${peer.address}:${peer.port}")
                         }
                     },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),

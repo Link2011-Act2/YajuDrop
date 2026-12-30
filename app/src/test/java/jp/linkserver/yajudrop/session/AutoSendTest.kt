@@ -37,21 +37,21 @@ class AutoSendTest {
     @Test fun smallerElapsedWinsWithoutDuplicateOffers() {
         run()
         run(quick = 5)
-        assertEquals(listOf(Route.LAN, Route.QUICK_SHARE), routes)
+        assertEquals(listOf(Route.LAN, Route.NEARBY), routes)
         assertEquals(1, lanOffers)
         assertEquals(1, quickOffers)
     }
 
     @Test fun preRequestFailureCanSwitchOnce() {
         run(beforeLan = { throw ConnectException() })
-        assertEquals(listOf(Route.LAN, Route.QUICK_SHARE), routes)
+        assertEquals(listOf(Route.LAN, Route.NEARBY), routes)
         assertEquals(0, lanOffers)
         assertEquals(1, quickOffers)
     }
 
     @Test fun lostRadioBeforeOfferUsesLan() {
         run(quick = 2, beforeQuick = { throw LinkUnavailable() })
-        assertEquals(listOf(Route.QUICK_SHARE, Route.LAN), routes)
+        assertEquals(listOf(Route.NEARBY, Route.LAN), routes)
         assertEquals(1, lanOffers)
         assertEquals(0, quickOffers)
     }
@@ -87,7 +87,7 @@ class AutoSendTest {
 
     @Test fun preflightTimeoutNeedsNoSecondOffer() {
         run(lan = { throw SocketTimeoutException() })
-        assertEquals(listOf(Route.QUICK_SHARE), routes)
+        assertEquals(listOf(Route.NEARBY), routes)
         assertEquals(0, lanOffers)
         assertEquals(1, quickOffers)
     }

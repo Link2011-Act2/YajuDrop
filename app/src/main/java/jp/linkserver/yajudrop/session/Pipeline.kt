@@ -7,7 +7,7 @@ import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.LanTransport
-import jp.linkserver.yajudrop.transfer.quickshare.ShareRoutes
+import jp.linkserver.yajudrop.transfer.quickshare.OpenYjtnpTransport
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -127,7 +127,7 @@ internal class Pipeline(
         val payload = Outgoing(png.file, png.name)
         val transport = hub.connection(peer.route)
         val other = request.alternative
-        val radio = hub.connection(Route.QUICK_SHARE) as? ShareRoutes
+        val radio = hub.connection(Route.NEARBY) as? OpenYjtnpTransport
         fun route(value: Route, lan: Long?, quick: Long?) {
             meter.phase(if (value == Route.LAN) Phase.APPROVAL else Phase.CONNECT) {
                 it.copy(route = value, lanSampleNanos = lan, quickSampleNanos = quick)
@@ -137,7 +137,7 @@ internal class Pipeline(
             autoSend(peer.canCompare, { showPng(png.file) }, { transport.sample(peer) },
                 { started -> transport.sendGuarded(peer, payload, this, started) },
                 { trial -> radio.send(other, payload, this, trial) }, ::route)
-        } else if (peer.direct && transport is ShareRoutes) {
+        } else if (peer.direct && transport is OpenYjtnpTransport) {
             // Start the radio only after the container is complete. Overlap the
             // remaining visual transition, but gate approval on the real PNG.
             coroutineScope {
