@@ -23,6 +23,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.drawWithContent
+import jp.linkserver.yajudrop.BuildConfig
+import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -316,7 +319,17 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
                 if (address != null) Text(address)
                 if (digits != null) {
                     Text("相手と同じ番号か確認してください")
-                    Text(digits, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp)
+                    val trace = if (BuildConfig.DEBUG) remember(digits, sending) {
+                        var first = true
+                        Modifier.drawWithContent {
+                            drawContent()
+                            if (first) {
+                                first = false
+                                linkTrace { "PIN drawn sending=$sending" }
+                            }
+                        }
+                    } else Modifier
+                    Text(digits, modifier = trace, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp)
                 }
                 if (names.isNotEmpty()) {
                     val files = remember(names) { names.filterNot(String::isTransferPngName).map { it.displayFileName() } }

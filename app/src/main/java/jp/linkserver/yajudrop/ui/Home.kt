@@ -12,6 +12,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.drawWithContent
+import jp.linkserver.yajudrop.BuildConfig
+import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
 import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -362,6 +365,16 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
         peers.forEach { peer ->
             key(peer.key, peer.quickTarget) {
                 val yaju = peer.yaju
+                val timing = if (BuildConfig.DEBUG && peer.direct) remember(peer.direct) {
+                    var first = true
+                    Modifier.drawWithContent {
+                        drawContent()
+                        if (first) {
+                            first = false
+                            linkTrace { "private peer drawn" }
+                        }
+                    }
+                } else Modifier
                 ListItem(
                     content = { Text(peer.alias) },
                     leadingContent = {
@@ -378,7 +391,8 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
                         }
                     },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                    modifier = Modifier.clip(MaterialTheme.shapes.medium).clickable {
+                    modifier = timing.clip(MaterialTheme.shapes.medium).clickable {
+                        if (peer.direct) linkTrace { "private peer tapped" }
                         if (peer.route == Route.LAN) target = peer else app.begin(Action.SEND, peer)
                     }
                 )
