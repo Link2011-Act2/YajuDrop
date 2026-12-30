@@ -142,6 +142,10 @@ class LocalClient(private val me: Peer, private val identity: Identity,
             val tokens = reply.getJSONObject("files")
             if (items.any { tokens.optString(it.id).isEmpty() }) throw Rejected()
             payload.afterApproval()
+            val uploadClient = client.newBuilder()
+                .writeTimeout(TRANSFER_IDLE_MS, TimeUnit.MILLISECONDS)
+                .readTimeout(TRANSFER_IDLE_MS, TimeUnit.MILLISECONDS)
+                .build()
             var sent = 0L
             events.bytes(0, payload.encodedSize)
             for (item in items) {
@@ -160,7 +164,7 @@ class LocalClient(private val me: Peer, private val identity: Identity,
                         }
                     }
                 }
-                request(client, peer.address, peer.port, "upload", query = params, body = upload)
+                request(uploadClient, peer.address, peer.port, "upload", query = params, body = upload)
                 sent += item.size
             }
         } catch (e: Exception) {

@@ -53,7 +53,7 @@ internal class Upload(
         val watchdog = launch {
             while (isActive) {
                 delay(5000)
-                if (System.nanoTime() - lastByte.get() > 70_000_000_000L) {
+                if (System.nanoTime() - lastByte.get() >= TRANSFER_IDLE_MS * 1_000_000L) {
                     stop(java.net.SocketTimeoutException())
                     break
                 }

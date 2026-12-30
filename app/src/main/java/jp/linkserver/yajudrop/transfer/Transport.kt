@@ -65,6 +65,10 @@ data class Outgoing(
     }
 }
 
+// Sliding idle limits, never a deadline on the total duration of a transfer.
+internal const val TRANSFER_IDLE_MS = 120_000L
+internal const val DIRECT_READ_MS = 90_000
+
 // Only the first byte can be delayed by local encoding. Keep normal idle
 // timeouts once data starts and bound the allowance for untrusted offers.
 internal fun encodingGraceMs(size: Long) = (size / 8192L).coerceIn(0L, 300_000L)

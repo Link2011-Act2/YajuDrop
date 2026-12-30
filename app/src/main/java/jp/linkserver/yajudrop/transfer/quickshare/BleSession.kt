@@ -219,7 +219,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
     private suspend fun transfer(file: File, name: String, size: Long, events: TransferEvents, sending: Boolean,
         ready: Deferred<Unit>? = null): Part? {
         val grace = encodingGraceMs(size)
-        budget(35000 + grace)
+        budget(TRANSFER_IDLE_MS + grace)
         var part: Part? = null
         val job = currentCoroutineContext().job
         var last = 0L
@@ -228,7 +228,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
             if (last == 0L) linkTrace { "first data sending=$sending" }
             val now = SystemClock.elapsedRealtime()
             if (now - last >= 60 || bytes == size) {
-                budget(35000)
+                budget(TRANSFER_IDLE_MS)
                 events.bytes(bytes, size, fast)
                 last = now
             }

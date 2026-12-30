@@ -493,7 +493,7 @@ internal class ShareSession(
         while (!delivered.isCompleted) {
             withTimeoutOrNull(1500) { delivered.join() }
             if (delivered.isCompleted) break
-            if (SystemClock.elapsedRealtime() - lastActivity > 90_000) throw SocketTimeoutException()
+            if (SystemClock.elapsedRealtime() - lastActivity >= TRANSFER_IDLE_MS) throw SocketTimeoutException()
             // A burst may stop just before the next UI sample during a Wi-Fi
             // handover. Flush only real bytes the previous report did not include.
             report()

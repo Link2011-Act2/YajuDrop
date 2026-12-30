@@ -63,6 +63,28 @@ class LocalSendTest {
         assertFalse(lan.copy(route = Route.NEARBY, direct = true).sendOriginals(true))
     }
 
+    // Opt in to a real socket stall longer than both previous receive limits.
+    @Test fun uploadContinuesAfterLongPause() = runBlocking {
+        Assume.assumeTrue(System.getenv("YAJUDROP_TEST_STALL") == "1")
+        withTimeout(140_000) {
+            val file = temp.newFile().apply { writeBytes(Random.nextBytes(2 * 1024 * 1024)) }
+            var paused = false
+            val senderEvents = object : TransferEvents by events {
+                override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {
+                    if (!paused && done >= 512 * 1024 && done < total) {
+                        paused = true
+                        Thread.sleep(95_000)
+                    }
+                }
+            }
+            val send = async { client.send(server.me, Outgoing(file, "pause.png"), senderEvents) }
+            val part = offer.await().receive(temp.newFolder(), events).single()
+            send.await()
+            assertTrue(paused)
+            assertArrayEquals(file.readBytes(), part.file.readBytes())
+        }
+    }
+
     @Test fun plainBatchRetainsNamesTypesAndContent() = runBlocking {
         withTimeout(15000) {
             val parts = listOf(

@@ -5,6 +5,8 @@ import android.net.wifi.WifiAvailableChannel
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
+import jp.linkserver.yajudrop.transfer.DIRECT_READ_MS
+import jp.linkserver.yajudrop.transfer.TRANSFER_IDLE_MS
 import jp.linkserver.yajudrop.transfer.PeerChanged
 import jp.linkserver.yajudrop.transfer.lan.PeerTrust
 import jp.linkserver.yajudrop.transfer.lan.androidIdentity
@@ -171,13 +173,13 @@ internal class DirectLink(
         transfer: StreamTransfer) = raw.use {
         coroutineScope {
             // Closing the raw descriptor interrupts blocked TLS reads and writes on cancellation.
-            val activity = AtomicLong(SystemClock.elapsedRealtime())
+            val deadline = AtomicLong(SystemClock.elapsedRealtime() + 30_000) // TLS setup only
             val closer = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
                 try {
                     // SO_TIMEOUT only protects reads. A blocked write must also terminate.
                     while (isActive) {
                         delay(5000)
-                        if (SystemClock.elapsedRealtime() - activity.get() >= 30000) throw SocketTimeoutException()
+                        if (SystemClock.elapsedRealtime() >= deadline.get()) throw SocketTimeoutException()
                     }
                 } finally {
                     runCatching { raw.close() }
@@ -210,16 +212,16 @@ internal class DirectLink(
                             socket.outputStream.write(ticket)
                             if (socket.inputStream.read() != 1) throw PeerChanged()
                         }
-                        socket.soTimeout = 15000 + encodingGrace.toInt()
-                        activity.set(SystemClock.elapsedRealtime() + encodingGrace)
+                        socket.soTimeout = DIRECT_READ_MS + encodingGrace.toInt()
+                        deadline.set(SystemClock.elapsedRealtime() + TRANSFER_IDLE_MS + encodingGrace)
                         linkTrace { "authenticated transfer start" }
                         var first = true
                         transfer(socket) {
                             if (first) {
                                 first = false
-                                socket.soTimeout = 15000
+                                socket.soTimeout = DIRECT_READ_MS
                             }
-                            activity.set(SystemClock.elapsedRealtime())
+                            deadline.set(SystemClock.elapsedRealtime() + TRANSFER_IDLE_MS)
                         }
                         linkTrace { "transfer complete" }
                     }

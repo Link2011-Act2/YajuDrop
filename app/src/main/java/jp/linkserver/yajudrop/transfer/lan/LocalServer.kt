@@ -142,7 +142,7 @@ class LocalServer(
                         upload.stop(TransferStopped())
                         out.reply(200)
                     } else {
-                        socket.soTimeout = 45000
+                        socket.soTimeout = TRANSFER_IDLE_MS.toInt()
                         upload.upload(socket, req)
                     }
                 }
