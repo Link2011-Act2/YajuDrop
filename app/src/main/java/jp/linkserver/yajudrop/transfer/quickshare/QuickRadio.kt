@@ -359,7 +359,8 @@ internal class QuickRadio(
         }
     }
 
-    fun send(token: Long, endpoint: String, alias: String, target: String, directory: String, name: String, size: Long, trial: Boolean) {
+    fun send(token: Long, endpoint: String, alias: String, target: String, directory: String, name: String, size: Long, trial: Boolean,
+        names: Array<String>, types: Array<String>, message: Boolean) {
         if (active != null) {
             notify { failed(token, QuickFailure.BUSY.ordinal) }
             return
@@ -406,7 +407,7 @@ internal class QuickRadio(
                 // request after submission, even if its callback is late.
                 if (recheck) invited.await()
             }
-            send(directory, name, size, allowDirect = controlOnly)
+            send(directory, name, size, allowDirect = controlOnly, names = names, types = types, message = message)
         }
     }
 

@@ -127,8 +127,12 @@ internal class QuickShareTransport(
             try {
                 exchange.run(events) {
                     val directory = payload.file.parentFile?.name ?: throw TransferStopped()
+                    val names = payload.originals.map { it.entry.name }.toTypedArray()
+                    val types = payload.originals.map { it.entry.mime }.toTypedArray()
+                    if (payload.originals.sumOf { it.entry.name.length + it.entry.mime.length } > 32768)
+                        throw UnsupportedShare()
                     call { send(owner, exchange.id, peer.address, peer.alias, peer.quickTarget,
-                        directory, payload.name, payload.encodedSize, trial != null) }
+                        directory, payload.name, payload.encodedSize, trial != null, names, types, payload.message) }
                 }
             } finally {
                 preparation.cancel()

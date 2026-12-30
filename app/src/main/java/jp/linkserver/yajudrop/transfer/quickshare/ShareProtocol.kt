@@ -29,7 +29,7 @@ internal sealed interface ShareFrame {
     // This is a well-formed offer of a kind we cannot receive. Keep it in order
     // with the pairing frames so the receiver can send UNSUPPORTED before closing.
     data object UnsupportedOffer : ShareFrame
-    data class Introduction(val files: List<ShareFile>) : ShareFrame {
+    data class Introduction(val files: List<ShareFile>, val text: Boolean = false) : ShareFrame {
         val size = files.sumOf { it.size }
 
         init {
@@ -70,20 +70,38 @@ internal object ShareProtocol {
         writeEnum(2, 1) // Android
     })
 
-    fun introduction(file: ShareFile): ByteArray = frame(1, proto {
-        writeByteArray(1, proto {
-            writeString(1, file.name)
-            writeEnum(2, 1) // IMAGE
-            writeInt64(3, file.payloadId)
-            writeInt64(4, file.size)
-            writeString(5, file.mime)
-            writeInt64(6, random.nextLong().ushr(1))
+    fun introduction(file: ShareFile) = introduction(listOf(file))
+
+    fun introduction(files: List<ShareFile>, text: Boolean = false): ByteArray {
+        require(files.isNotEmpty() && (!text || files.size == 1))
+        val result = frame(1, proto {
+            for (file in files) {
+                if (text) writeByteArray(2, proto {
+                    writeString(2, "メッセージ")
+                    writeEnum(3, 1) // TextMetadata.TEXT
+                    writeInt64(4, file.payloadId)
+                    writeInt64(5, file.size)
+                    writeInt64(6, random.nextLong().ushr(1))
+                }) else writeByteArray(1, proto {
+                    writeString(1, file.name)
+                    writeEnum(2, when (file.mime.substringBefore('/')) {
+                        "image" -> 1
+                        "video" -> 2
+                        "audio" -> 4
+                        else -> 5 // DOCUMENT
+                    })
+                    writeInt64(3, file.payloadId)
+                    writeInt64(4, file.size)
+                    writeString(5, file.mime)
+                    writeInt64(6, random.nextLong().ushr(1))
+                })
+            }
+            writeBool(6, true)
+            writeEnum(8, 1)
         })
-        // Ask the receiver to negotiate a faster link on acceptance. The FILE itself
-        // remains gated on both PIN decisions in ShareSession.
-        writeBool(6, true) // start_transfer
-        writeEnum(8, 1) // NEARBY_SHARE
-    })
+        if (result.size > MAX_FRAME) throw UnsupportedShare()
+        return result
+    }
 
     fun response(status: Int): ByteArray = frame(2, proto { writeEnum(1, status) })
     fun cancel(): ByteArray = frame(6)
@@ -191,13 +209,19 @@ internal object ShareProtocol {
 
     private fun parseIntroduction(bytes: ByteArray): ShareFrame {
         val files = mutableListOf<ShareFile>()
+        var text = false
         bytes.fields { tag ->
             when (tag) {
                 10 -> {
-                    if (files.size >= MAX_FILES) return ShareFrame.UnsupportedOffer
+                    if (text || files.size >= MAX_FILES) return ShareFrame.UnsupportedOffer
                     files += parseFile(readByteArray())
                 }
-                18, 34, 42, 58 -> return ShareFrame.UnsupportedOffer // text, Wi-Fi credentials, apps, streams
+                18 -> {
+                    if (files.isNotEmpty()) return ShareFrame.UnsupportedOffer
+                    files += parseText(readByteArray()) ?: return ShareFrame.UnsupportedOffer
+                    text = true
+                }
+                34, 42, 58 -> return ShareFrame.UnsupportedOffer // Wi-Fi credentials, apps, streams
                 26 -> if (readStringRequireUtf8().isNotEmpty()) return ShareFrame.UnsupportedOffer
                 64 -> if (readEnum() !in 0..1) return ShareFrame.UnsupportedOffer
                 88, 96 -> if (readBool()) return ShareFrame.UnsupportedOffer
@@ -205,7 +229,24 @@ internal object ShareProtocol {
             }
         }
         if (files.isEmpty()) return ShareFrame.UnsupportedOffer
-        return ShareFrame.Introduction(files)
+        return ShareFrame.Introduction(files, text)
+    }
+
+    private fun parseText(bytes: ByteArray): ShareFile? {
+        var type: Int? = null
+        var id: Long? = null
+        var size: Long? = null
+        bytes.fields { tag ->
+            when (tag) {
+                24 -> { require(type == null); type = readEnum() }
+                32 -> { require(id == null); id = readInt64() }
+                40 -> { require(size == null); size = readInt64() }
+                else -> skip(tag)
+            }
+        }
+        val length = size ?: return null
+        if (type !in 1..4 || length !in 1L..32768L) return null
+        return ShareFile(id ?: return null, "メッセージ.txt", length, jp.linkserver.yajudrop.transfer.CLIP_MIME)
     }
 
     private fun parseFile(bytes: ByteArray): ShareFile {

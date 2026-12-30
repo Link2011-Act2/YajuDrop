@@ -1,6 +1,7 @@
 package jp.linkserver.yajudrop.transfer.lan
 
 import jp.linkserver.yajudrop.transfer.*
+import jp.linkserver.yajudrop.container.stage
 import kotlinx.coroutines.*
 import okhttp3.tls.HeldCertificate
 import org.junit.*
@@ -50,6 +51,46 @@ class LocalSendTest {
                 fail("Wrong certificate accepted")
             } catch (_: SSLException) {}
             assertFalse(offer.isCompleted)
+        }
+    }
+
+    @Test fun onlyExternalTargetsBypassWhenEnabled() {
+        val lan = server.me.copy(yajuModel = false)
+        assertFalse(lan.sendOriginals(false))
+        assertTrue(lan.sendOriginals(true))
+        assertTrue(lan.copy(route = Route.QUICK_SHARE).sendOriginals(true))
+        assertFalse(server.me.sendOriginals(true))
+        assertFalse(lan.copy(route = Route.NEARBY, direct = true).sendOriginals(true))
+    }
+
+    @Test fun plainBatchRetainsNamesTypesAndContent() = runBlocking {
+        withTimeout(15000) {
+            val parts = listOf(
+                "plain".byteInputStream().stage(temp.newFile(), "通常.txt", "text/plain"),
+                byteArrayOf(0, -1).inputStream().stage(temp.newFile(), "data.bin", "application/octet-stream")
+            )
+            val payload = Outgoing(parts.first().file, "通常.txt", encodedSize = 7, originals = parts)
+            val send = async { client.send(server.me, payload, events) }
+            val got = offer.await().receive(temp.newFolder(), events)
+            send.await()
+            assertEquals(2, got.size)
+            for (part in parts) {
+                val item = got.single { it.entry.name == part.entry.name }
+                assertEquals(part.entry.mime, item.entry.mime)
+                assertArrayEquals(part.file.readBytes(), item.file.readBytes())
+            }
+        }
+    }
+
+    @Test fun messagePreviewSurvivesTls() = runBlocking {
+        withTimeout(15000) {
+            val part = "あいう".byteInputStream().stage(temp.newFile(), "message.txt", "text/plain")
+            val payload = Outgoing(part.file, part.entry.name, originals = listOf(part), message = true)
+            val send = async { client.send(server.me, payload, events) }
+            val got = offer.await().receive(temp.newFolder(), events).single()
+            send.await()
+            assertEquals(CLIP_MIME, got.entry.mime)
+            assertArrayEquals(part.file.readBytes(), got.file.readBytes())
         }
     }
 

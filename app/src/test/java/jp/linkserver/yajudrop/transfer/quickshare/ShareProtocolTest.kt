@@ -75,6 +75,16 @@ class ShareProtocolTest {
         assertThrows(UnsupportedShare::class.java) { offer(ShareFrame.Key, intro) }
     }
 
+    @Test fun textMetadataAndMultipleOriginalFiles() {
+        val text = ShareFile(-145L, "message.txt", 12, "text/plain")
+        val decoded = ShareProtocol.decode(ShareProtocol.introduction(listOf(text), true)) as ShareFrame.Introduction
+        assertTrue(decoded.text)
+        assertEquals(text.payloadId, decoded.files.single().payloadId)
+        assertEquals(12L, decoded.size)
+        val files = listOf(text, ShareFile(111, "写真.jpg", 7000, "image/jpeg"))
+        assertEquals(ShareFrame.Introduction(files), ShareProtocol.decode(ShareProtocol.introduction(files)))
+    }
+
     @Test fun unsupportedOffersCanBeDeclinedEvenAfterAnEarlySenderDecision() {
         val accept = ShareFrame.Response(ShareProtocol.ACCEPT)
         for (body in listOf("1200", "2200", "2a00", "3a00", "4002", "5801", "6001")) {

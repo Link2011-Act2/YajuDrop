@@ -45,14 +45,23 @@ data class Peer(
     val key get() = "$route/$address/$port"
 }
 
+internal const val CLIP_MIME = "application/vnd.yajudrop.clipboard+utf8"
+internal const val CLIP_LIMIT = 1024 * 1024
+
+internal fun Peer.sendOriginals(enabled: Boolean) = enabled && !yaju && route != Route.NEARBY
+
 data class Outgoing(
     val file: File, val name: String, val id: String = UUID.randomUUID().toString(),
     val encodedSize: Long = file.length(),
+    val originals: List<Part> = emptyList(),
+    val message: Boolean = false,
     private val prepare: (suspend () -> Unit)? = null,
 ) {
     suspend fun afterApproval() {
         prepare?.invoke()
-        if (!file.isFile || file.length() != encodedSize) throw TransferStopped()
+        if (originals.isEmpty()) {
+            if (!file.isFile || file.length() != encodedSize) throw TransferStopped()
+        } else if (originals.any { !it.file.isFile || it.file.length() != it.entry.size }) throw TransferStopped()
     }
 }
 

@@ -91,7 +91,8 @@ internal class Upload(
                 }
             }
             var previous = 0L
-            val part = stream.stage(file, f.name, f.mime, f.length) { written ->
+            val mime = if (f.preview != null) CLIP_MIME else f.mime
+            val part = stream.stage(file, f.name, mime, f.length) { written ->
                 if (complete.isCompleted) throw TransferStopped()
                 lastByte.set(System.nanoTime())
                 events.bytes(transferred.addAndGet(written - previous), size)
@@ -99,6 +100,7 @@ internal class Upload(
             }
             requireHttp(part.entry.size == f.length, 422)
             requireHttp(f.sha256 == null || part.entry.sha256.hex().equals(f.sha256, true), 422)
+            if (f.preview != null) requireHttp(file.readBytes().contentEquals(f.preview.encodeToByteArray()), 422)
             socket.getOutputStream().reply(200)
             saved[f.id] = part
             if (saved.size == files.size) complete.complete(files.map { saved.getValue(it.id) })

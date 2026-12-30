@@ -64,8 +64,9 @@ internal class ShareSession(
     private var operation: Job? = null
     private var cancelRequested = false
     private var receivedOffer = false
+    private var incomingText: ShareFile? = null
     private var ledger: FileLedger? = null
-    private var outgoing: Payload? = null
+    private val outgoing = java.util.concurrent.CopyOnWriteArrayList<Payload>()
     private val incoming = mutableMapOf<Long, Payload>()
     private var firstId: Long? = null
     private val headerUri = CompletableDeferred<Uri>()
@@ -100,7 +101,8 @@ internal class ShareSession(
         }
     }
 
-    suspend fun send(directory: String, name: String, size: Long, trial: Boolean = false, allowDirect: Boolean = false) {
+    suspend fun send(directory: String, name: String, size: Long, trial: Boolean = false, allowDirect: Boolean = false,
+        names: Array<String> = emptyArray(), types: Array<String> = emptyArray(), message: Boolean = false) {
         val pin = withTimeout(if (trial) 6_000L else 60_000L) { invited.await() }
         if (direct && !trial) withTimeout(4_000) { pair(sender = true, allowDirect = allowDirect) }
         else pair(sender = true, allowDirect = allowDirect)
@@ -115,22 +117,36 @@ internal class ShareSession(
             events.measured(token, (System.nanoTime() - start).coerceAtLeast(1))
             withTimeout(8_000) { selected.await() }
         }
-        require(name.isTransferPngName())
-        val file = withContext(Dispatchers.IO) {
-            File(workspace.quickDirectory(directory), "encoded.png").also {
-                // Reserve the FILE payload ID and size for INTRODUCTION. Keep the same
-                // inode when encoding, and never submit this payload before approval.
-                if (!trial) java.io.RandomAccessFile(it, "rw").use { handle -> handle.setLength(size) }
-                require(it.isFile && it.length() == size)
+        val original = names.isNotEmpty()
+        require(names.size == types.size && (!original || !direct && !trial))
+        val text = original && message && names.size == 1 && size in 1L..32_768L
+        // Local paths are derived only from the staging index, never from a display name.
+        val descriptors = withContext(Dispatchers.IO) {
+            val list = mutableListOf<ShareFile>()
+            val dir = workspace.quickDirectory(directory)
+            if (!original) {
+                require(name.isTransferPngName())
+                val file = File(dir, "encoded.png")
+                if (!trial) java.io.RandomAccessFile(file, "rw").use { it.setLength(size) }
+                require(file.isFile && file.length() == size)
+                val payload = Payload.fromFile(file)
+                outgoing += payload
+                list += ShareFile(payload.id, name, size, "image/png")
+            } else {
+                for (i in names.indices) {
+                    val file = File(dir, "source-$i")
+                    require(file.isFile && (!text || file.length() == size))
+                    val payload = if (text) Payload.fromBytes(file.readBytes()) else Payload.fromFile(file)
+                    outgoing += payload
+                    list += ShareFile(payload.id, names[i], file.length(), types[i])
+                }
             }
+            ShareFrame.Introduction(list).also { require(it.size == size) }
         }
-        val payload = Payload.fromFile(file)
-        outgoing = payload
-        val meta = ShareFile(payload.id, name, file.length(), "image/png")
-        // The receiver needs the generated PNG's descriptor to display the same PIN.
-        // No file, thumbnail or original filename is sent until BOTH people consent.
         offerStarted = true
-        withTimeout(if (direct) 3_000L else 15_000L) { write(ShareProtocol.introduction(meta)) }
+        withTimeout(if (direct) 3_000L else 15_000L) {
+            write(ShareProtocol.introduction(descriptors.files, text))
+        }
         linkTrace { "confirmation sender" }
         events.confirm(token, pin)
         withTimeout(60_000) {
@@ -160,18 +176,22 @@ internal class ShareSession(
             withTimeout(120_000 + encodingGraceMs(size)) { selected.await() }
             failure?.let { throw it }
         }
-        if (hostDirect != null && meta.size >= DirectLink.MIN_SIZE) {
+        if (!original && hostDirect != null && size >= DirectLink.MIN_SIZE) {
+            val meta = descriptors.files.single()
+            val file = File(workspace.quickDirectory(directory), "encoded.png")
             if (tryDirect(meta, file, sending = true)) return
             // Do not race a FILE against the receiver re-arming its ledger.
             if (withTimeout(8000) { read() } != ShareFrame.Response(ShareProtocol.ACCEPT)) throw TransferStopped()
         }
-        val files = FileLedger(ShareFrame.Introduction(listOf(meta)))
-        files.file(payload.id)
+        val files = FileLedger(descriptors)
+        outgoing.forEach { files.file(it.id) }
         ledger = files
         events.progress(token, 0, files.total, quality)
         linkTrace { "file transport" }
         write(ShareProtocol.startTransfer())
-        withTimeout(15_000) { client.sendPayload(endpoint, payload).await() }
+        for (payload in outgoing) {
+            withTimeout(15_000) { client.sendPayload(endpoint, payload).await() }
+        }
         watch()
         // Allow the remote device to close first, so its final packet is not lost.
         withTimeoutOrNull(5_000) { ended.await() }
@@ -241,6 +261,7 @@ internal class ShareSession(
         }
         val dir = withContext(Dispatchers.IO) { workspace.quickDirectory(directory) }
         val bulk = hostDirect != null && intro.files.size == 1 && intro.size >= DirectLink.MIN_SIZE
+        if (intro.text) incomingText = intro.files.single()
         firstId = intro.files.first().payloadId
         if (!bulk) ledger = FileLedger(intro)
         events.progress(token, 0, intro.size, quality)
@@ -271,9 +292,15 @@ internal class ShareSession(
             var reported = SystemClock.elapsedRealtime()
             intro.files.forEachIndexed { index, meta ->
                 ensureActive()
-                val source = files[index].asFile() ?: throw TransferStopped()
-                val input = source.asUri()?.let(context.contentResolver::openInputStream)
-                    ?: ParcelFileDescriptor.AutoCloseInputStream(source.asParcelFileDescriptor())
+                val input = if (intro.text) {
+                    val bytes = files[index].asBytes() ?: throw TransferStopped()
+                    bytes.decodeToString(throwOnInvalidSequence = true)
+                    bytes.inputStream()
+                } else {
+                    val source = files[index].asFile() ?: throw TransferStopped()
+                    source.asUri()?.let(context.contentResolver::openInputStream)
+                        ?: ParcelFileDescriptor.AutoCloseInputStream(source.asParcelFileDescriptor())
+                }
                 val part = input.buffered().use { stream ->
                     if (index == 0) {
                         // Small FILEs can jump straight to SUCCESS. Identify the first
@@ -496,6 +523,14 @@ internal class ShareSession(
                 when (payload.type) {
                     Payload.Type.BYTES -> {
                         val bytes = payload.asBytes() ?: throw TransferStopped()
+                        if (incomingText?.payloadId == payload.id) {
+                            val files = ledger ?: throw TransferStopped()
+                            if (bytes.size.toLong() != files.total) throw TransferStopped()
+                            files.file(payload.id)
+                            incoming[payload.id] = payload
+                            report()
+                            return
+                        }
                         val decoded = when {
                             direct && DirectOffer.matches(bytes) -> ShareFrame.DirectControl(bytes)
                             direct && LinkSample.isRequest(bytes) -> ShareFrame.Sample(LinkSample.id(bytes), false)
@@ -507,7 +542,7 @@ internal class ShareSession(
                             ShareFrame.Other -> Unit
                             else -> {
                                 if (frame is ShareFrame.Introduction || frame == ShareFrame.UnsupportedOffer) {
-                                    if (receivedOffer || outgoing != null) throw TransferStopped()
+                                    if (receivedOffer || outgoing.isNotEmpty()) throw TransferStopped()
                                     receivedOffer = true
                                 }
                                 if (!control.trySend(frame).isSuccess) throw TransferStopped()
@@ -516,7 +551,7 @@ internal class ShareSession(
                     }
                     Payload.Type.FILE -> {
                         val files = ledger ?: throw TransferStopped()
-                        if (outgoing != null) throw TransferStopped()
+                        if (incomingText != null || outgoing.isNotEmpty()) throw TransferStopped()
                         files.file(payload.id)
                         incoming[payload.id] = payload
                         report()
@@ -576,7 +611,7 @@ internal class ShareSession(
         if (closed) return
         closed = true
         control.close()
-        outgoing?.let {
+        outgoing.forEach {
             if (!bulkComplete && ledger?.complete != true) client.cancelPayload(it.id)
             runCatching { it.close() }
         }

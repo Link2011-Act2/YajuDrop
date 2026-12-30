@@ -75,9 +75,12 @@ internal fun JSONObject.peer(host: String, actual: String? = null, fallbackPort:
         canCompare = session != null && optInt("yajuProbe") == 1)
 }
 
+internal const val MAX_PREVIEW = 16 * 1024
+
 internal data class RemoteFile(
     val id: String, val name: String, val mime: String, val length: Long, val sha256: String?,
     val token: String = UUID.randomUUID().toString(),
+    val preview: String? = null,
 )
 
 internal fun JSONObject.remoteFiles(): List<RemoteFile> {
@@ -93,6 +96,10 @@ internal fun JSONObject.remoteFiles(): List<RemoteFile> {
         requireHttp(size in 0..MAX_CONTENT && name.isNotBlank() && name.toByteArray().size <= 4096 &&
             name !in listOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() } &&
             mime.isNotBlank() && mime.toByteArray().size <= 512 && mime.none(Char::isISOControl))
-        RemoteFile(id, name, mime, size, hash)
+        val preview = (item.opt("preview") as? String)?.takeIf {
+            length() == 1 && mime == "text/plain" && size in 1L..MAX_PREVIEW.toLong() &&
+                it.encodeToByteArray().size.toLong() == size
+        }
+        RemoteFile(id, name, mime, size, hash, preview = preview)
     }.toList().also { requireHttp(it.sumOf(RemoteFile::length) <= MAX_CONTENT) }
 }

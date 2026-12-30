@@ -62,8 +62,9 @@ class QuickShareService : Service() {
 
         override fun discover(owner: Long, enabled: Boolean, signal: Boolean) = command(owner) { discover(enabled, signal) }
         override fun stopAdvertising(owner: Long) = command(owner) { stopAdvertising() }
-        override fun send(owner: Long, session: Long, endpoint: String, alias: String, target: String, directory: String, name: String, encodedSize: Long, trial: Boolean) =
-            command(owner) { send(session, endpoint, alias, target, directory, name, encodedSize, trial) }
+        override fun send(owner: Long, session: Long, endpoint: String, alias: String, target: String, directory: String, name: String, encodedSize: Long, trial: Boolean,
+            names: Array<String>, types: Array<String>, message: Boolean) =
+            command(owner) { send(session, endpoint, alias, target, directory, name, encodedSize, trial, names, types, message) }
         override fun proceed(owner: Long, session: Long) = command(owner) { proceed(session) }
         override fun answer(owner: Long, session: Long, allow: Boolean, directory: String) =
             command(owner) { answer(session, allow, directory) }
