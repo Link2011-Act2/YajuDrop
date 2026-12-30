@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,21 +106,35 @@ fun PresetScreen(options: Options, update: (Options) -> Unit, back: () -> Unit) 
 fun About(back: () -> Unit) {
     val handler = LocalUriHandler.current
     var details by rememberSaveable { mutableStateOf(false) }
-    AboutScreen(info = AboutInfo("YajuDrop", BuildConfig.VERSION_NAME, "ファイルを1枚のPNGにまとめて、近くの端末へ。"),
+    val version = BuildConfig.VERSION_NAME
+    val channel = version.substringAfter('-', "Stable")
+    val label = when (channel) {
+        "IntDev" -> "内部検証版"
+        "Beta" -> "ベータ版"
+        "PreRelease" -> "プレリリース"
+        "Stable", "Release" -> "安定版"
+        else -> channel
+    }
+    AboutScreen(info = AboutInfo("YajuDrop", "$label  v$version (${BuildConfig.VERSION_CODE})"),
         title = "YajuDropについて", navigationIcon = { PyriteBackButton(back, "戻る") },
-        icon = { Glyph(Symbol.DROP, Modifier.size(54.dp)) },
+        icon = {
+            val context = LocalContext.current
+            val size = with(LocalDensity.current) { 92.dp.roundToPx() }
+            val icon = remember(context, size) {
+                context.applicationInfo.loadIcon(context.packageManager).toBitmap(size, size).asImageBitmap()
+            }
+            Image(icon, contentDescription = null, modifier = Modifier.fillMaxSize())
+        },
         overview = AboutOverviewContent(
-            channel = AboutDetail("コードネーム", TrickuildMetadata.CODE_NAME),
+            channel = AboutDetail("チャネル", channel),
             build = AboutDetail("ビルド", TrickuildMetadata.BUILD_NUMBER),
-            version = AboutDetail("バージョン", BuildConfig.VERSION_NAME)),
+            version = AboutDetail("バージョン", "v" + version.substringBefore('-'))),
         links = listOf(
             AboutLink("pyrite", "Project Pyrite", "https://github.com/Link2011-Act2/Pyrite"),
             AboutLink("trickuild", "Trickuild", "https://github.com/Link2011-Act2/Trickuild"),
             AboutLink("localsend", "LocalSend", "https://localsend.org")
         ), linksTitle = "関連プロジェクト",
-        onLinkClick = { runCatching { handler.openUri(it.url) } }, onVersionClick = { details = true }) {
-        Hint("PNGへの格納は暗号化ではありません。共有するときは画像を加工せず、ファイルのまま送ってください。")
-    }
+        onLinkClick = { runCatching { handler.openUri(it.url) } }, onVersionClick = { details = true })
     if (details) VersionDetailsDialog(BuildConfig.VERSION_NAME, TrickuildMetadata.CODE_NAME, BuildConfig.VERSION_CODE,
         TrickuildMetadata.BUILD_NUMBER, { details = false })
 }

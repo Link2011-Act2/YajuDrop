@@ -3,7 +3,7 @@
 ファイルを選んで表紙を決めると、そのファイルを内蔵画像のPNGに格納して送ります。
 YajuDropで受け取ると元のファイルに戻ります。複数選択にも対応します。
 
-**開発版 0.1.0-dev.1（MUR）** ・ Android 10〜17（API 29〜37）・ `jp.linkserver.yajudrop`
+**内部検証版 0.1.0-IntDev（MUR）** ・ Android 10〜17（API 29〜37）・ `jp.linkserver.yajudrop`
 
 ## 使い方
 
