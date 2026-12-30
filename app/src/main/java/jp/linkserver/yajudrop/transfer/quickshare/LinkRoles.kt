@@ -29,6 +29,13 @@ internal object LinkRoles {
         else -> ""
     }
 
+    // A short-lived join key for discovery only. Keep the full endpoint off the LAN.
+    fun discoveryId(target: String): String {
+        if (target.isEmpty()) return ""
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(target.encodeToByteArray())
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(hash.copyOf(16))
+    }
+
     fun accepts(selected: String, actual: ByteArray): Boolean =
         !isCallback(actual) && target(actual) == selected
 

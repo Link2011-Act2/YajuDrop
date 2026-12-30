@@ -5,7 +5,7 @@ import android.net.ConnectivityManager
 import android.os.SystemClock
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
-import jp.linkserver.yajudrop.transfer.quickshare.ShareRoutes
+import jp.linkserver.yajudrop.transfer.quickshare.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.concurrent.atomic.AtomicLong
@@ -44,7 +44,14 @@ class NetworkHub(
     private val quick = receivers.getValue(Route.QUICK_SHARE)
     val lanState = lan.state.asStateFlow()
     val quickState = quick.state.asStateFlow()
-    private var searching: Route? = null
+    private var searching = emptySet<Route>()
+    private var advertisement: Pair<String, ByteArray>? = null
+
+    private fun advertisement(name: String): ByteArray {
+        advertisement?.takeIf { it.first == name }?.let { return it.second }
+        return LinkRoles.advertise(Endpoint.encode(name), android.os.Build.VERSION.SDK_INT <= 30)
+            .also { advertisement = name to it }
+    }
     private var lanLink: LanLink? = null
 
     fun restoreShareListener() {
@@ -88,9 +95,10 @@ class NetworkHub(
     private fun wifiUnavailable() = Discovery(Route.LAN, retryable = false, warning = "Wi-Fiに接続してください")
 
     /** The send filter never owns a receiver. A missing permission disables only its route. */
-    fun listen(allowed: Set<Route>, searchRoute: Route?, refresh: Route? = null) {
+    fun listen(allowed: Set<Route>, routes: Set<Route>, refresh: Boolean = false) {
         if (!visible() || busy()) return
-        searching = searchRoute
+        val enteringLan = Route.LAN in routes && Route.LAN !in searching
+        searching = routes
         for ((route, receiver) in receivers) {
             receiver.enabled = route in allowed
             if (!receiver.enabled) receiver.stop()
@@ -99,7 +107,8 @@ class NetworkHub(
             if (!receiver.enabled) continue
             when {
                 receiver.needsStart() -> receiver.start()
-                route == refresh && receiver.state.value.ready && incoming.value == null -> {
+                enteringLan && !refresh -> (receiver.connection as? LanTransport)?.rediscover()
+                refresh && (routes.isEmpty() || route in routes) && receiver.state.value.ready && incoming.value == null -> {
                     if (route != Route.LAN) receiver.stopScan()
                     else {
                         receiver.state.update { it.copy(peers = emptyList(), warning = null) }
@@ -112,7 +121,8 @@ class NetworkHub(
     }
 
     fun stop() {
-        searching = null
+        advertisement = null
+        searching = emptySet()
         receivers.values.forEach {
             it.enabled = false
             it.stop()
@@ -120,7 +130,8 @@ class NetworkHub(
     }
 
     fun onBackground(activeRoute: Route?) {
-        searching = null
+        advertisement = null
+        searching = emptySet()
         for ((route, receiver) in receivers) {
             if (busy() && route == activeRoute) {
                 receiver.restartRequired = true
@@ -148,7 +159,7 @@ class NetworkHub(
     }
 
     fun stopSearch() {
-        searching = null
+        searching = emptySet()
         quick.stopScan()
     }
 
@@ -187,9 +198,9 @@ class NetworkHub(
 
         fun syncScan() {
             val transport = connection as? RadioTransport ?: return
-            if (searching != route || !visible() || busy()) {
+            if (route !in searching || !visible() || busy()) {
                 stopScan()
-            } else if (!transport.scanning) {
+            } else if (!transport.scanning && search?.isActive != true) {
                 search = scope.launch {
                     try {
                         transport.discover()
@@ -249,12 +260,15 @@ class NetworkHub(
             val token = generation.get()
             val name = prefs.options.value.alias
             alias = name
+            val info = advertisement(name)
             state.value = Discovery(route, starting = true)
 
             fun found(peer: Peer) {
+                val observed = if (route == Route.LAN && peer.discoveryId.isNotEmpty())
+                    peer.copy(lastSeen = SystemClock.elapsedRealtime()) else peer
                 state.update { current ->
                     if (token != generation.get() || peer.route != route) return@update current
-                    current.withPeer(peer)
+                    current.withPeer(observed)
                 }
             }
             fun warn(msg: String) {
@@ -275,7 +289,11 @@ class NetworkHub(
                     // Give Play services time to release the dead client's registration.
                     if (recovering) delay(1_000)
                     val local = if (route == Route.LAN) {
-                        val listener = LanTransport(context, name, ::found, ::pending, { claim(it) }, ::warn) {
+                        val listener = LanTransport(context, name, ::found, ::pending, { claim(it) }, ::warn,
+                            expire = {
+                                val now = SystemClock.elapsedRealtime()
+                                state.update { if (token == generation.get()) it.expireLan(now) else it }
+                            }) {
                             scope.launch failure@{
                                 if (token != generation.get()) return@failure
                                 if (busy()) restartRequired = true
@@ -283,7 +301,7 @@ class NetworkHub(
                             }
                         }
                         transport = listener
-                        withContext(Dispatchers.IO) { listener.start(checkNotNull(link)) }
+                        withContext(Dispatchers.IO) { listener.start(checkNotNull(link), LinkRoles.discoveryId(LinkRoles.target(info))) }
                     } else {
                         fun lost(id: String) {
                             state.update {
@@ -291,7 +309,7 @@ class NetworkHub(
                                 else it.copy(peers = it.peers.filterNot { p -> p.address == id })
                             }
                         }
-                        val listener = ShareRoutes(context, name, ::found, ::lost, ::pending,
+                        val listener = ShareRoutes(context, name, info, ::found, ::lost, ::pending,
                             onWithdraw = { claim(it) },
                             onSearchFailure = { warn("周辺の端末を検索できません") },
                             onStop = { if (token == generation.get()) quickShareStopped() })
@@ -326,7 +344,7 @@ class NetworkHub(
 
     fun connect(ip: String, port: Int, pin: String? = null, selected: (Peer) -> Unit) {
         val transport = lan.connection as? LanTransport ?: return
-        fun stillSelecting() = transport === lan.connection && searching == Route.LAN &&
+        fun stillSelecting() = transport === lan.connection && Route.LAN in searching &&
             visible() && !busy() && incoming.value == null
         scope.launch {
             try {

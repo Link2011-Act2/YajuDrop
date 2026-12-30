@@ -109,8 +109,11 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     var extract by rememberSaveable { mutableStateOf(false) }
     var missing by remember { mutableStateOf(emptyList<String>()) }
     var blocked by remember { mutableStateOf(false) }
-    val searchRoute = options.route.takeIf {
-        page == Page.HOME && tab == Tab.SEND && frame == null && selection.sources.isNotEmpty()
+    val searching = page == Page.HOME && tab == Tab.SEND && frame == null && selection.sources.isNotEmpty()
+    val searchRoutes = when {
+        !searching -> emptySet()
+        options.automatic -> Route.entries.toSet()
+        else -> setOf(options.route)
     }
     val idle = frame?.phase?.ended != false
     val reduced = options.reduced || !ValueAnimator.areAnimatorsEnabled()
@@ -133,7 +136,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             "package:${activity.packageName}".toUri()))
     }
-    fun syncReceivers(refresh: Route? = null) {
+    fun syncReceivers(refresh: Boolean = false) {
         if (!app.visible || app.active) return
         missing = requirements.filterKeys { it == Route.LAN || issue == null }.values.flatten().distinct().filter {
             activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
@@ -143,7 +146,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         val allowed = requirements.filter { (route, required) ->
             required.none { it in missing } && (route != Route.QUICK_SHARE || issue == null && !needsBluetooth)
         }.keys
-        app.hub.listen(allowed, searchRoute, refresh)
+        app.hub.listen(allowed, searchRoutes, refresh)
     }
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { syncReceivers() }
     fun requestAccess() {
@@ -173,7 +176,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     }
     // In multi-resume Android need not resume us again when the other pane
     // closes. Re-evaluate a failed listener without disturbing a healthy one.
-    DisposableEffect(activity, idle, searchRoute) {
+    DisposableEffect(activity, idle, searchRoutes) {
         val listener = androidx.core.util.Consumer<androidx.core.app.MultiWindowModeChangedInfo> { mode ->
             if (!mode.isInMultiWindowMode && idle) {
                 if (app.hub.quickState.value.ready) app.hub.restoreShareListener() else syncReceivers()
@@ -182,7 +185,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         activity.addOnMultiWindowModeChangedListener(listener)
         onDispose { activity.removeOnMultiWindowModeChangedListener(listener) }
     }
-    LifecycleResumeEffect(searchRoute, options.alias, idle to page) {
+    LifecycleResumeEffect(searchRoutes, options.alias, idle to page) {
         issue = quickShareIssue(activity)
         if (idle) {
             syncReceivers()
@@ -214,7 +217,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     }
     val tap = remember { NfcAdapter.getDefaultAdapter(activity) }
     val tapActive = idle && incoming == null && lan.local != null && tap?.isEnabled == true
-    val canRead = tapActive && searchRoute == Route.LAN
+    val canRead = tapActive && Route.LAN in searchRoutes
     var tapError by remember { mutableStateOf(false) }
     var tapped by remember(canRead) { mutableStateOf<Peer?>(null) }
     LifecycleResumeEffect(canRead, lan.local, tapActive) {
@@ -254,14 +257,14 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 when (screen) {
                     Page.HOME -> Home(app, options, tab, selection, lan,
                         if (issue == null && !needsBluetooth) quick else Discovery(Route.QUICK_SHARE,
-                            warning = issue ?: "Bluetoothがオフです", retryable = false), extract, prompt(searchRoute),
+                            warning = issue ?: "Bluetoothがオフです", retryable = false), extract, prompt(searchRoutes.singleOrNull()),
                         canRead && !tapError, reduced, openSettings = { page = Page.SETTINGS },
                         onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
                         pick = {
                             if (tab == Tab.CONVERT && extract) pngPicker.launch(arrayOf("*/*"))
                             else picker.launch(arrayOf("*/*"))
                         }, convertFiles = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
-                        search = { syncReceivers(searchRoute) }, changeRoute = { app.prefs.update(options.copy(route = it)) })
+                        search = { syncReceivers(refresh = true) }, changeRoute = { app.prefs.update(options.copy(route = it)) })
                     Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back, issue,
                         prompt(Route.QUICK_SHARE)) { page = it }
                     Page.PRESETS -> PresetScreen(options, app.prefs::update, back)

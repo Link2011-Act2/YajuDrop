@@ -31,7 +31,11 @@ data class Peer(
     val fingerprint: String = "",
     val quickTarget: String = "",
     val direct: Boolean = false,
+    val yajuModel: Boolean = false,
+    val discoveryId: String = "",
+    val lastSeen: Long = 0,
 ) {
+    val yaju get() = yajuModel || direct || quickTarget.isNotEmpty()
     val key get() = "$route/$address/$port"
 }
 

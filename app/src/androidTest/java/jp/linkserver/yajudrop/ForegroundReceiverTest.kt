@@ -31,7 +31,7 @@ class ForegroundReceiverTest {
         app = rule.activity.application as YajuDrop
         previous = app.prefs.options.value
         rule.runOnUiThread {
-            app.prefs.update(previous.copy(route = Route.LAN, history = false, retainPng = false))
+            app.prefs.update(previous.copy(automatic = false, route = Route.LAN, history = false, retainPng = false))
         }
         waitForBoth()
     }
@@ -99,6 +99,31 @@ class ForegroundReceiverTest {
         rule.onNodeWithText("受信待機中").assertIsDisplayed()
     }
 
+    @Test fun automaticDiscoveryAndManualOverrideSurviveRecreation() {
+        val quick = app.hub.connection(Route.QUICK_SHARE) as RadioTransport
+        val lan = app.hub.connection(Route.LAN)
+        fun toggle(expected: Boolean) {
+            rule.onNodeWithContentDescription("設定").performClick()
+            rule.onNodeWithText("送信方法を自動で選ぶ").performScrollTo().performClick()
+            rule.waitUntil(4000) { app.prefs.options.value.automatic == expected }
+            assertEquals(expected, Preferences(app).options.value.automatic)
+            rule.onNodeWithContentDescription("戻る").performClick()
+        }
+        selectFile()
+        mode(Route.LAN).assertIsSelected()
+        toggle(true)
+        rule.waitUntil(8000) { quick.scanning }
+        rule.activityRule.scenario.recreate()
+        rule.waitUntil(8000) { quick.scanning }
+        Route.entries.forEach { mode(it).assertDoesNotExist() }
+        rule.onNodeWithText("IPアドレスで接続").performScrollTo().assertIsDisplayed()
+        toggle(false)
+        mode(Route.LAN).assertIsSelected()
+        rule.waitUntil(3000) { !quick.scanning }
+        assertSame(lan, app.hub.connection(Route.LAN))
+        assertSame(quick, app.hub.connection(Route.QUICK_SHARE))
+    }
+
     @Test fun onlySendersChooseARouteAndBothReceiversStayOpen() {
         val lan = app.hub.connection(Route.LAN)!!
         val quick = app.hub.connection(Route.QUICK_SHARE) as RadioTransport
@@ -132,14 +157,14 @@ class ForegroundReceiverTest {
 
     @Test fun oneUnavailableRouteDoesNotDisableTheOther() {
         val lan = app.hub.connection(Route.LAN)
-        rule.runOnUiThread { app.hub.listen(setOf(Route.LAN), null) }
+        rule.runOnUiThread { app.hub.listen(setOf(Route.LAN), emptySet()) }
         assertSame(lan, app.hub.connection(Route.LAN))
         assertNull(app.hub.connection(Route.QUICK_SHARE))
         rule.onNodeWithText("LocalSendで受信待機中").assertIsDisplayed()
-        rule.runOnUiThread { app.hub.listen(Route.entries.toSet(), null) }
+        rule.runOnUiThread { app.hub.listen(Route.entries.toSet(), emptySet()) }
         waitForBoth()
         val quick = app.hub.connection(Route.QUICK_SHARE)
-        rule.runOnUiThread { app.hub.listen(setOf(Route.QUICK_SHARE), null) }
+        rule.runOnUiThread { app.hub.listen(setOf(Route.QUICK_SHARE), emptySet()) }
         assertNull(app.hub.connection(Route.LAN))
         assertSame(quick, app.hub.connection(Route.QUICK_SHARE))
         rule.onNodeWithText("Quick Shareで受信待機中").assertIsDisplayed()

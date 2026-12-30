@@ -18,6 +18,7 @@ class LocalServer(
     private val offer: (Incoming) -> Boolean,
     private val failure: (Exception) -> Unit,
     private val withdraw: (Incoming) -> Unit = {},
+    discoveryId: String = "",
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val current = AtomicReference<Upload?>()
@@ -34,7 +35,8 @@ class LocalServer(
             throw e
         }
     }
-    val me = Peer(Route.LAN, alias.displayName(), bind.hostAddress!!, server.localPort, identity.fingerprint)
+    val me = Peer(Route.LAN, alias.displayName(), bind.hostAddress!!, server.localPort, identity.fingerprint,
+        yajuModel = true, discoveryId = discoveryId)
 
     fun start() {
         scope.launch {

@@ -237,6 +237,23 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
   10%以上転送した時点で停止させ、転送失敗、未完了の結果を公開しないこと、
   確認画面の破棄と待機の復帰を確認する。通常の試験ではプロセスを終了しない。
 
+### 自動選択と手動選択
+
+`ForegroundReceiverTest` で「送信方法を自動で選ぶ」の保存、画面再生成後の同時探索、
+オフに戻したときの方式ボタンと受信待機を確認する。
+
+2台の `QuickShareInteropTest` では `-e automatic true` を指定すると、送信側は方式ボタンを操作しない。
+`-e transport` は実際に選ばれるべき方式を指定する。省略時は `QUICK_SHARE`。
+
+- 共通LANありでは両側に `-e transport LAN`、送信側に `-e expectBoth true -e expectYaju true`。
+  両方式で同一相手の検出を待ち、一覧の1件への統合、YajuDrop表示、IPとポート、LAN経由の転送を確認する。
+- 共通LANなしでは次の専用経路試験に `-e automatic true` を追加する。
+- 純正LocalSendと純正Quick Shareでは各方式の表示を確認する。同名の別端末が消えていないことも確認する。
+
+切り替え時間の調査では、端末ごとに同一時計で接続要求、ホットスポット起動、接続情報の通知、
+スキャンでの発見、回線変更通知、ファイル転送を区別する。Bluetoothでデータを流した時間は
+Wi-Fi経路を準備した時間と重なるため、加算しない。
+
 ### 純正の受信画面を開いた状態での専用経路
 
 両端末で `QuickShareInteropTest` の送受信を実行し、両方に `-e expectDirect true`、

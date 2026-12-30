@@ -1,17 +1,15 @@
 package jp.linkserver.yajudrop.transfer.quickshare
 
 import android.content.Context
-import android.os.Build
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
 
 /** Each Play services client owns one advertisement and one discovery service ID. */
 internal class ShareRoutes(
-    context: Context, alias: String, onFound: (Peer) -> Unit, onLost: (String) -> Unit,
+    context: Context, alias: String, local: ByteArray, onFound: (Peer) -> Unit, onLost: (String) -> Unit,
     onOffer: (Incoming) -> Boolean, onWithdraw: (Incoming) -> Unit,
     onSearchFailure: () -> Unit, onStop: () -> Unit,
 ) : RadioTransport {
-    private val local = LinkRoles.advertise(Endpoint.encode(alias), Build.VERSION.SDK_INT <= 30)
     private val live = mutableMapOf<Boolean, QuickShareTransport>()
     private val peers = SharePeers(onFound, onLost)
     private val radios = listOf(true, false).associateWith { direct ->

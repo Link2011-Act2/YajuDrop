@@ -200,7 +200,8 @@ internal class QuickShareTransport(
         override fun started() = dispatch { ready.complete(Unit) }
         override fun unavailable() = dispatch { disconnected() }
         override fun found(endpoint: String, alias: String, target: String) = dispatch {
-            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint, quickTarget = target, direct = direct))
+            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint, quickTarget = target, direct = direct,
+                discoveryId = LinkRoles.discoveryId(target)))
         }
         override fun lost(endpoint: String) = dispatch { if (scanning) onLost(endpoint) }
         override fun discoveryFailed() = dispatch {

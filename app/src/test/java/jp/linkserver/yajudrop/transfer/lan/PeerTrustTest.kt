@@ -38,7 +38,7 @@ class PeerTrustTest {
 
     @Test fun registrationBindsTheAdvertisedFingerprintToTls() {
         val actual = HeldCertificate.Builder().build().certificate.fingerprint()
-        val sender = Peer(Route.LAN, "Device", "127.0.0.1", PORT, actual)
+        val sender = Peer(Route.LAN, "Device", "127.0.0.1", PORT, actual, yajuModel = true)
         assertEquals(sender, sender.json().put("fingerprint", actual.lowercase()).peer(sender.address, actual))
         val different = HeldCertificate.Builder().build().certificate.fingerprint()
         val error = assertThrows(HttpError::class.java) { sender.json().peer(sender.address, different) }

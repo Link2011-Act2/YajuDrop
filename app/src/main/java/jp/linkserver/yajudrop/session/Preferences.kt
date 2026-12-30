@@ -22,6 +22,7 @@ data class Options(
     val reduced: Boolean = false,
     val alias: String = Build.MODEL.aliasInput().displayName(),
     val route: Route = Route.LAN,
+    val automatic: Boolean = true,
     val history: Boolean = true,
     val retainPng: Boolean = false,
 )
@@ -43,6 +44,7 @@ class Preferences(context: Context) {
             null, Route.LAN.name -> Route.LAN
             else -> Route.QUICK_SHARE
         },
+        automatic = prefs.getBoolean("automatic", true),
         history = prefs.getBoolean("history", true),
         retainPng = prefs.getBoolean("retain", false),
     ))
@@ -70,6 +72,7 @@ class Preferences(context: Context) {
             putBoolean("reduced", value.reduced)
             putString("alias", value.alias)
             putString("route", value.route.name)
+            putBoolean("automatic", value.automatic)
             putBoolean("history", value.history)
             putBoolean("retain", value.retainPng)
             remove("quickShare")

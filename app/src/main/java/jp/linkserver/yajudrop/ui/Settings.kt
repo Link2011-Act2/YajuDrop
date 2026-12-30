@@ -34,6 +34,10 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
     SettingsScreen("設定", navigationIcon = { PyriteBackButton(back, "戻る") }) {
         SettingsGroup(title = "転送") {
             item("alias") { SettingsActionItem("端末名", { editing = true }, summary = options.alias) }
+            item("automatic") {
+                SettingsSwitchItem("送信方法を自動で選ぶ", options.automatic, { update(options.copy(automatic = it)) },
+                    summary = if (options.automatic) "LocalSendとQuick Shareの両方で検索" else "送信画面で選択")
+            }
             item("cover") {
                 SettingsNavigationItem("表紙", { go(Page.PRESETS) }, summary = options.preset.title,
                     leadingContent = { PresetPreview(options.preset, Modifier.height(44.dp).clip(MaterialTheme.shapes.small)) })

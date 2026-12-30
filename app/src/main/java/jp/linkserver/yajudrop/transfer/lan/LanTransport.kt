@@ -14,6 +14,7 @@ class LanTransport(
     private val offer: (Incoming) -> Boolean,
     private val withdraw: (Incoming) -> Unit,
     private val problem: (String) -> Unit,
+    private val expire: () -> Unit,
     private val stopped: () -> Unit,
 ) : Transport {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -26,10 +27,10 @@ class LanTransport(
     private lateinit var client: LocalClient
     val me get() = server?.me
 
-    internal fun start(link: LanLink): Peer {
+    internal fun start(link: LanLink, discoveryId: String): Peer {
         val address = link.address
         val id = androidIdentity()
-        fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer, { stopped() }, withdraw)
+        fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer, { stopped() }, withdraw, discoveryId)
         val host = try { startServer(PORT) } catch (_: BindException) { startServer(0) }
         server = host
         client = LocalClient(host.me, id, link.network.socketFactory)
@@ -53,6 +54,7 @@ class LanTransport(
                 while (isActive) {
                     announce(socket, host.me, true)
                     delay(25000)
+                    expire()
                 }
             }
         } catch (_: Exception) {

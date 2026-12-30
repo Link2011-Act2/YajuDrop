@@ -36,7 +36,7 @@ class InteropTest {
         val binary = File(app.cacheDir, "YajuDrop-LAN-test.bin")
         val rows = mutableListOf<Saved>()
         try {
-            app.prefs.update(options.copy(alias = "YajuDrop-QA", route = Route.LAN, history = false, retainPng = false))
+            app.prefs.update(options.copy(alias = "YajuDrop-QA", automatic = false, route = Route.LAN, history = false, retainPng = false))
             marker.writeText("LAN round-trip")
             binary.outputStream().use { out ->
                 val bytes = ByteArray(65536) { it.toByte() }
@@ -78,7 +78,7 @@ class InteropTest {
         try {
             val senderAlias = args.getString("localAlias") ?: options.alias
             rule.runOnUiThread {
-                app.prefs.update(options.copy(alias = senderAlias, route = Route.LAN, history = false,
+                app.prefs.update(options.copy(alias = senderAlias, automatic = false, route = Route.LAN, history = false,
                     retainPng = false))
             }
             fun waitForListeners() {

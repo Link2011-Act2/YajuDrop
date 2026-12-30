@@ -56,6 +56,7 @@ internal fun InetAddress.isLocal() = this is Inet4Address &&
 internal fun Peer.json() = JSONObject().put("alias", alias).put("version", "2.2")
     .put("deviceModel", "YajuDrop").put("deviceType", "mobile").put("fingerprint", fingerprint)
     .put("port", port).put("protocol", "https").put("download", false)
+    .apply { if (discoveryId.isNotEmpty()) put("yajuSession", discoveryId) }
 
 internal fun JSONObject.peer(host: String, actual: String? = null, fallbackPort: Int = PORT): Peer {
     requireHttp(optString("protocol", "https") == "https")
@@ -64,7 +65,10 @@ internal fun JSONObject.peer(host: String, actual: String? = null, fallbackPort:
     requireHttp(actual == null || actual.equals(fp, true), 403)
     val port = optInt("port", fallbackPort)
     requireHttp(port in 1..65535)
-    return Peer(Route.LAN, getString("alias").displayName(), host, port, fp)
+    val yaju = optString("deviceModel") == "YajuDrop"
+    val session = optString("yajuSession").takeIf { yaju && it.matches(Regex("[A-Za-z0-9_-]{22}")) }
+    return Peer(Route.LAN, getString("alias").displayName(), host, port, fp,
+        yajuModel = yaju, discoveryId = session.orEmpty())
 }
 
 internal data class RemoteFile(

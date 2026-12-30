@@ -252,7 +252,7 @@ class QuickShareInteropTest {
             val file = Storage(app).save(listOf(Output(input, input.name, "text/plain", false)), { _, _ -> }, {}).single()
             fixture = file
             rule.runOnUiThread {
-                app.prefs.update(options.copy(alias = "YajuDrop-QA", route = Route.LAN))
+                app.prefs.update(options.copy(alias = "YajuDrop-QA", automatic = false, route = Route.LAN))
                 app.select(listOf(file.uri))
             }
             rule.waitUntil(30_000) { app.files.value.preview != null &&
@@ -385,6 +385,7 @@ class QuickShareInteropTest {
     private fun exercise(send: Boolean) {
         val partner = targetName()
         Assume.assumeTrue(!partner.isNullOrBlank())
+        val automatic = args.getString("automatic") == "true"
         val route = Route.valueOf(args.getString("transport", "QUICK_SHARE"))
         val alias = args.getString("localAlias", "YajuDrop-QA")
         val hub = app.hub
@@ -441,7 +442,7 @@ class QuickShareInteropTest {
         }
         try {
             rule.runOnUiThread {
-                app.prefs.update(options.copy(alias = alias, route = Route.LAN,
+                app.prefs.update(options.copy(alias = alias, automatic = automatic, route = Route.LAN,
                     preset = args.getString("preset")?.let(Preset::valueOf) ?: Preset.MUR,
                     history = false, retainPng = false))
             }
@@ -491,11 +492,24 @@ class QuickShareInteropTest {
                 }
                 rule.runOnUiThread { app.select(saved.map { it.uri }) }
                 rule.waitUntil(12000) { app.files.value.preview != null }
-                rule.onNode(hasText(route.title) and isSelectable()).performClick()
-                rule.onNode(hasText(route.title) and isSelected()).assertIsDisplayed()
+                if (automatic) {
+                    Route.entries.forEach { rule.onNode(hasText(it.title) and isSelectable()).assertDoesNotExist() }
+                    rule.waitUntil(15_000) { (hub.connection(Route.QUICK_SHARE) as? RadioTransport)?.scanning == true }
+                } else {
+                    rule.onNode(hasText(route.title) and isSelectable()).performClick()
+                    rule.onNode(hasText(route.title) and isSelected()).assertIsDisplayed()
+                }
                 rule.waitUntil(50_000) {
                     selected.value.peers.any { it.alias == partner &&
                         (args.getString("expectDirect") != "true" || it.direct) }
+                }
+                if (automatic && args.getString("expectBoth") == "true") {
+                    rule.waitUntil(30_000) {
+                        hub.quickState.value.peers.any { it.alias == partner && it.direct } &&
+                            hub.lanState.value.peers.any { it.alias == partner && it.yaju }
+                    }
+                    rule.onAllNodesWithText(partner!!).assertCountEquals(1)
+                    status("merged")
                 }
                 status("discovered")
                 val peer = selected.value.peers.single { it.alias == partner }
@@ -505,8 +519,12 @@ class QuickShareInteropTest {
                     status("direct sender " + peer.direct)
                 }
                 args.getString("expectYaju")?.let {
-                    assertEquals(it.toBooleanStrict(), peer.quickTarget.isNotEmpty())
-                    rule.onNode(hasText(peer.alias) and hasText(if (it == "true") "YajuDrop" else "Quick Share"))
+                    assertEquals(it.toBooleanStrict(), peer.yaju)
+                    rule.onNode(hasText(peer.alias) and hasText(if (it == "true") "YajuDrop" else route.title))
+                        .performScrollTo().assertIsDisplayed()
+                }
+                if (route == Route.LAN) {
+                    rule.onNode(hasText(peer.alias) and hasText("${peer.address}:${peer.port}", substring = true))
                         .performScrollTo().assertIsDisplayed()
                 }
                 rule.onNodeWithText(peer.alias).performScrollTo().performClick()

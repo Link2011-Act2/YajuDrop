@@ -40,10 +40,11 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
     openSettings: () -> Unit, onTab: (Tab) -> Unit, onExtract: (Boolean) -> Unit,
     pick: () -> Unit, convertFiles: () -> Unit, search: () -> Unit, changeRoute: (Route) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val discovery = when (options.route) {
-        Route.LAN -> lan
-        Route.QUICK_SHARE -> quick
-    }
+    val filter = options.route.takeUnless { options.automatic }
+    val states = listOf(lan, quick).filter { filter == null || it.route == filter }
+    val warning = states.firstOrNull { it.ready && it.warning != null }?.warning
+        ?: states.takeIf { it.none { route -> route.ready || route.starting } }
+            ?.mapNotNull { it.warning }?.joinToString("\n")?.ifEmpty { null }
     val state = rememberSaveableStateHolder()
     PyriteScreenScaffold(if (tab == Tab.SEND) "YajuDrop" else tab.label, actions = {
         IconButton(openSettings) { Icon(Icons.Default.Settings, "設定") }
@@ -61,12 +62,12 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                         val scroll = rememberScrollState()
                         LaunchedEffect(selection.sources, restore) { scroll.scrollTo(0) }
                         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-                            if (convert || !empty) Spacer(Modifier.height(16.dp))
+                            if (convert || !empty && filter != null) Spacer(Modifier.height(16.dp))
                             if (convert) {
                                 PairButtons(listOf("PNGに変換", "元に戻す"), if (extract) 1 else 0, reduced) {
                                     onExtract(it == 1)
                                 }
-                            } else if (!empty) {
+                            } else if (!empty && filter != null) {
                                 val routes = Route.entries
                                 PairButtons(routes.map { it.title }, routes.indexOf(options.route), reduced, network = true) {
                                     changeRoute(routes[it])
@@ -85,12 +86,12 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                             Hint(access.message)
                                             TextButton(access.open) { Text(access.label) }
                                         }
-                                    } else if (!convert && (empty || discovery.route == Route.QUICK_SHARE) &&
+                                    } else if (!convert && (empty || filter == Route.QUICK_SHARE) &&
                                         !quick.ready && quick.warning != null &&
                                         androidx.activity.compose.LocalActivity.current?.isInMultiWindowMode == true) {
                                         Hint("Quick Shareの受信画面を閉じてください")
-                                    } else if (!convert && !empty && discovery.warning != null) {
-                                        Hint(discovery.warning)
+                                    } else if (!convert && !empty && warning != null) {
+                                        Hint(warning)
                                     }
                                     when {
                                         selection.loading -> LinearWavyProgressIndicator(Modifier.fillMaxWidth())
@@ -120,7 +121,9 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                         }
                                         if (extract && selection.sources.size != 1) Hint("復元するPNGを1枚選んでください")
                                     }
-                                    if (!convert && !empty && access == null) Destinations(app, discovery, tap, search)
+                                    if (!convert && !empty && (access == null || states.any { it.ready })) {
+                                        Destinations(app, filter, states, destinations(lan, quick, filter), tap, search)
+                                    }
                                 }
                             }
                         }
@@ -336,26 +339,29 @@ private fun PresetStrip(selected: Preset, change: (Preset) -> Unit) {
 }
 
 @Composable
-private fun Destinations(app: YajuDrop, state: Discovery, tap: Boolean, search: () -> Unit) {
-    if (!state.ready && !state.retryable) return
-    var manual by rememberSaveable(state.route, state.local) { mutableStateOf(false) }
-    var target by remember(state.route, state.local) { mutableStateOf<Peer?>(null) }
+private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>, peers: List<Peer>,
+    tap: Boolean, search: () -> Unit) {
+    if (states.none { it.ready || it.retryable }) return
+    val local = states.firstOrNull { it.route == Route.LAN }?.local
+    var manual by rememberSaveable(filter, local) { mutableStateOf(false) }
+    var target by remember(filter, local) { mutableStateOf<Peer?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("送信先", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             IconButton(search) { Icon(Icons.Default.Refresh, "端末を再検索") }
         }
-        if (state.starting) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-        else if (state.ready && state.peers.isEmpty() && state.warning == null) {
-            Hint(when (state.route) {
+        if (peers.isEmpty() && states.any { it.starting }) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        else if (peers.isEmpty() && states.any { it.ready && it.warning == null }) {
+            Hint(when (states.filter { it.ready }.singleOrNull()?.route) {
+                null -> "相手の端末でYajuDrop、LocalSend、またはQuick Shareの受信画面を開いてください"
                 Route.LAN -> "同じWi-Fiで相手のアプリを開いてください"
                 Route.QUICK_SHARE -> "相手の端末でYajuDropかQuick Shareの受信画面を開いてください"
             })
         }
         if (tap) Hint("端末をかざしても送信できます")
-        state.peers.forEach { peer ->
+        peers.forEach { peer ->
             key(peer.key, peer.quickTarget) {
-                val yaju = peer.quickTarget.isNotEmpty()
+                val yaju = peer.yaju
                 ListItem(
                     content = { Text(peer.alias) },
                     leadingContent = {
@@ -363,11 +369,13 @@ private fun Destinations(app: YajuDrop, state: Discovery, tap: Boolean, search: 
                         else Glyph(Symbol.PHONE)
                     },
                     supportingContent = {
-                        Text(when {
-                            yaju -> "YajuDrop"
-                            peer.route == Route.LAN -> "${peer.address} ・ ${peer.fingerprint.take(12)}"
-                            else -> peer.route.title
-                        })
+                        Column {
+                            Text(if (yaju) "YajuDrop" else peer.route.title)
+                            if (peer.route == Route.LAN) {
+                                val prefix = if (yaju) "LocalSend · " else ""
+                                Text("$prefix${peer.address}:${peer.port}")
+                            } else if (yaju) Text(peer.route.title)
+                        }
                     },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                     modifier = Modifier.clip(MaterialTheme.shapes.medium).clickable {
@@ -376,7 +384,7 @@ private fun Destinations(app: YajuDrop, state: Discovery, tap: Boolean, search: 
                 )
             }
         }
-        if (state.local != null) TextButton({ manual = true }) { Text("IPアドレスで接続") }
+        if (local != null) TextButton({ manual = true }) { Text("IPアドレスで接続") }
     }
     if (manual) {
         var value by rememberSaveable { mutableStateOf("") }
