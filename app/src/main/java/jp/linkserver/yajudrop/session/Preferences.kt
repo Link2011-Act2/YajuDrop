@@ -25,6 +25,7 @@ data class Options(
     val automatic: Boolean = true,
     val history: Boolean = true,
     val retainPng: Boolean = false,
+    val plainExternal: Boolean = false,
 )
 
 data class Record(
@@ -47,6 +48,7 @@ class Preferences(context: Context) {
         },
         automatic = prefs.getBoolean("automatic", true),
         history = prefs.getBoolean("history", true),
+        plainExternal = prefs.getBoolean("plainExternal", false),
         retainPng = prefs.getBoolean("retain", false),
     ))
     val records = MutableStateFlow(runCatching {
@@ -70,6 +72,7 @@ class Preferences(context: Context) {
             putString("preset", value.preset.id)
             putString("theme", value.theme.name)
             putBoolean("dynamic", value.dynamic)
+            putBoolean("plainExternal", value.plainExternal)
             putBoolean("reduced", value.reduced)
             putString("alias", value.alias)
             putString("route", value.route.name)

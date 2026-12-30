@@ -17,14 +17,19 @@ internal const val PREVIEW_EDGE = 640
 
 sealed interface FilePreview {
     data class Image(val bitmap: Bitmap) : FilePreview
+    class Clipboard(val text: String) : FilePreview
     data object Generic : FilePreview
 }
 
 class Previews(private val context: Context, private val checkActive: () -> Unit = {}) {
     private val resolver = context.contentResolver
 
-    fun source(src: Source): FilePreview = generate(src.name, src.mime, src.uri, null, src.size)
-    fun part(part: Part): FilePreview = generate(part.entry.name, part.entry.mime, null, part.file)
+    fun source(src: Source): FilePreview = src.pastedText?.let { FilePreview.Clipboard(it.decodeToString()) }
+        ?: generate(src.name, src.mime, src.uri, null, src.size)
+    fun part(part: Part): FilePreview = if (part.entry.mime == jp.linkserver.yajudrop.transfer.CLIP_MIME &&
+        part.entry.size in 1L..jp.linkserver.yajudrop.transfer.CLIP_LIMIT.toLong()) {
+        FilePreview.Clipboard(part.file.readText())
+    } else generate(part.entry.name, part.entry.mime, null, part.file)
 
     fun actual(png: File): Bitmap = png.inputStream().buffered().use { actual(it) }
 

@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.*
@@ -29,6 +32,26 @@ internal fun FileTypePreview(name: String, modifier: Modifier = Modifier) {
         Glyph(Symbol.FILE, Modifier.size(26.dp), color)
         Text(fileTypeLabel(name), style = MaterialTheme.typography.titleMedium, color = color,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+internal fun ClipboardPreview(text: String, modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.titleMedium
+    val color = MaterialTheme.colorScheme.onSurface
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val reserved = with(androidx.compose.ui.platform.LocalDensity.current) { 26.dp.roundToPx() + 10.dp.roundToPx() }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val bounds = Constraints(maxWidth = (constraints.maxWidth - reserved)
+            .coerceAtLeast(0), maxHeight = constraints.maxHeight)
+        val label = remember(text, style, bounds, measurer) {
+            if (text.isBlank() || measurer.measure(text, style, constraints = bounds).hasVisualOverflow)
+                "クリップボード" else text
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Glyph(Symbol.PASTE, Modifier.size(26.dp), color)
+            Text(label, style = style, color = color)
+        }
     }
 }
 

@@ -140,7 +140,7 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     // A provider may withhold all bytes until the transfer succeeds. In that case the
     // incoming file follows the same flight path without guessing its cover.
-    val flightPreview = cover ?: FilePreview.Generic.takeIf {
+    val flightPreview = cover ?: original?.takeIf { frame.action == Action.SEND } ?: FilePreview.Generic.takeIf {
         frame.receiving && transferring && (frame.bytes > 0 || frame.finished)
     }
     val before = when (frame.phase) {
@@ -173,6 +173,7 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
                 @Composable
                 fun Layer(preview: FilePreview, modifier: Modifier) {
                     when (preview) {
+                        is FilePreview.Clipboard -> ClipboardPreview(preview.text, modifier.padding(16.dp))
                         FilePreview.Generic -> FileTypePreview(frame.title, modifier.padding(horizontal = 16.dp))
                         is FilePreview.Image -> Photo(preview.bitmap, null, modifier, cover = preview === cover)
                     }

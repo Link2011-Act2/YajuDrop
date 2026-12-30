@@ -53,6 +53,7 @@ data class Frame(
     val note: String? = null,
     val error: String? = null,
     val route: Route? = null,
+    val messageText: String? = null,
     val outgoingCover: Preset? = null,
     val lanSampleNanos: Long? = null,
     val quickSampleNanos: Long? = null,

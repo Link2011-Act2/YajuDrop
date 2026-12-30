@@ -31,6 +31,17 @@ import kotlin.math.roundToInt
 
 class MotionScreenTest {
     @get:Rule val rule = createComposeRule()
+    @Test fun clipboardFitsMultipleLinesOrFallsBackWithoutTruncating() {
+        var text by mutableStateOf("一行目\n二行目")
+        rule.setContent {
+            jp.linkserver.yajudrop.ui.ClipboardPreview(text, Modifier.size(240.dp, 140.dp))
+        }
+        rule.onNodeWithText(text).assertIsDisplayed()
+        text = "あいうえお\n".repeat(30)
+        rule.onNodeWithText("クリップボード").assertIsDisplayed()
+        rule.onNodeWithText(text).assertDoesNotExist()
+    }
+
     @Test fun receiverMarkUsesSvgColorsAndRotatesOnlyWhileEnabled() {
         var spinning by mutableStateOf(false)
         var dynamic by mutableStateOf(false)

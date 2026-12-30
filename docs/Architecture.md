@@ -111,7 +111,11 @@ Nearbyでは格納とWi-Fi Direct接続を並行し、両方の完了後に本�
 
 [プロトコルv2.2](https://github.com/localsend/protocol) と
 [公式v2実装](https://github.com/localsend/localsend/blob/0ec50e5829e8cdb3e8b53379b25edccbdb42f47d/packages/core/src/http/server/v2.rs)
-を参照。UDP 224.0.0.167:53317へ通知し、登録が失敗した場合はUDPで応答する。
+を参照。外部へ直接送る単独のテキストは[公式の上限](https://github.com/localsend/localsend/blob/main/app/lib/util/message_preview.dart)
+に従い16 KiBまで `text/plain` の `preview` に本文を入れる。HTTP 204で完了する場合とアップロード要求の両方に対応する。
+YajuDrop同士ではPNG内の単一エントリに `application/vnd.yajudrop.clipboard+utf8` を設定し、
+検証後にコピーできる。履歴に本文を記録しない。
+UDP 224.0.0.167:53317へ通知し、登録が失敗した場合はUDPで応答する。
 TCPは利用中のローカルIPv4アドレスにバインドし、53317が使用中なら空きポートを通知する。
 [ネットワークごとの通知](https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback)
 から利用可能なLANを追跡し、Wi-Fiを優先する。VPNが既定でもトンネルのアドレスは広告しない。
@@ -238,9 +242,12 @@ Googleがサードパーティー向けに互換性を保証している機能�
    相手の承認と送信側の番号確認がそろってから、Androidが高速化の開始に使う
    `PROGRESS_UPDATE.start_transfer` を送り、PNGをFILEで送信する。
    この制御フレームの進捗値は画面に使わない。
+   臭み消しモードで外部へ送る場合は元ファイルごとにFILEを作る。単独の貼り付けテキストは
+   32 KiBまで[TextMetadata](https://github.com/google/nearby/blob/main/sharing/proto/wire_format.proto)
+   と同じIDのBYTESで送る。受信時も宣言済みのIDとサイズを確認し、本文と制御フレームを区別する。
 4. 受信時は案内と送信側の承認が前後しても、案内の検証と受信側の判断を待つ。
    承認前のFILE、範囲外のファイル数・サイズ、不正な名前、未申告IDや重複を拒否する。
-   制御フレームは最大32 KiB。ファイル以外の共有、再開要求、後続バッチは対象外。
+   制御フレームは最大32 KiB。単独のテキスト以外の非ファイル共有、再開要求、後続バッチは対象外。
 5. 進捗は申告済みFILEのバイト数の合計から求める。読み取り可能な場合のみ専用の
    読み取りハンドルで先頭256バイトを確認する。ヘッダーのCRCを検査し、該当する内蔵画像か
    通常ファイル用の表紙を表示する。先頭を読めない間は表紙を推測しない。

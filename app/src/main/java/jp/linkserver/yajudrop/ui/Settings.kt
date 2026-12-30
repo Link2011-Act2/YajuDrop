@@ -40,15 +40,19 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
                 SettingsSwitchItem("送信方法を自動で選ぶ", options.automatic, { update(options.copy(automatic = it)) },
                     summary = if (options.automatic) "LocalSend、Nearby、Quick Shareで検索" else "送信画面で選択")
             }
+            item("plainExternal") {
+                SettingsSwitchItem("臭み消しモード", options.plainExternal, { update(options.copy(plainExternal = it)) },
+                    summary = "YajuDrop以外にはPNGに変換せず送信")
+            }
             item("cover") {
                 SettingsNavigationItem("表紙", { go(Page.PRESETS) }, summary = options.preset.title,
                     leadingContent = { PresetPreview(options.preset, Modifier.height(44.dp).clip(MaterialTheme.shapes.small)) })
             }
             item("png") {
                 SettingsSwitchItem("転送したPNGも保存", options.retainPng, { update(options.copy(retainPng = it)) },
-                    summary = "Download/YajuDrop/Encoded")
+                    summary = downloadFolder(true))
             }
-            item("dir") { SettingsInfoItem("受信ファイルの保存先", summary = "Download/YajuDrop/Received") }
+            item("dir") { SettingsInfoItem("受信ファイルの保存先", summary = downloadFolder(false)) }
             item("history") { SettingsSwitchItem("履歴を残す", options.history, { update(options.copy(history = it)) }) }
             if (access != null) item("permission") {
                 SettingsActionItem(access.label, access.open, summary = access.message)
@@ -141,6 +145,8 @@ fun About(back: () -> Unit) {
 
 @Composable
 fun History(prefs: Preferences) {
+    var opening by remember { mutableStateOf<List<Saved>>(emptyList()) }
+    if (opening.isNotEmpty()) OpenSaved(opening) { opening = emptyList() }
     val list by prefs.records.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -162,7 +168,8 @@ fun History(prefs: Preferences) {
             }
             items(list) { row ->
                 ListItem(
-                    modifier = Modifier.clip(MaterialTheme.shapes.medium),
+                    modifier = Modifier.clip(MaterialTheme.shapes.medium).then(if (row.saved.isEmpty()) Modifier
+                        else Modifier.clickable(onClickLabel = "ファイルを開く") { opening = row.saved }),
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                     content = {
                         Text(row.title + if (row.count > 1) " ほか${row.count - 1}個" else "",

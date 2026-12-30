@@ -89,6 +89,14 @@ internal class Pipeline(
                 }
                 Action.RECEIVE -> incoming()
             }
+            // Both the staged originals and any retained containers still occupy space.
+            // Drop only optional, app-private copies before publishing if the pair cannot fit.
+            if (request.action == Action.RECEIVE && retained.isNotEmpty() &&
+                (outputs + retained).sumOf { it.file.length() } > storage.work.transferSpace()) {
+                retained.forEach { it.file.delete() }
+                retained.clear()
+                frame.update { it?.copy(note = "空き容量が足りないため、PNGは保存しませんでした") }
+            }
             val all = outputs + retained
             val saved = if (all.isEmpty()) emptyList() else {
                 meter.phase(Phase.SAVE)
@@ -122,13 +130,31 @@ internal class Pipeline(
         val preview = request.preview ?: previews.part(parts.first())
         if (request.action == Action.ENCODE) return listOf(encode(parts, preview))
         val peer = checkNotNull(request.peer)
+        val pasted = request.sources.singleOrNull()?.pastedText != null
+        if (peer.sendOriginals(options.plainExternal)) {
+            originalOnWire = true
+            meter.phase(if (peer.route == Route.LAN) Phase.APPROVAL else Phase.CONNECT) {
+                it.copy(original = preview, outgoingCover = null)
+            }
+            val first = parts.first()
+            val raw = Outgoing(first.file, first.entry.name, encodedSize = parts.sumOf { it.entry.size },
+                originals = parts, message = pasted)
+            (hub.connection(peer.route) ?: throw TransferStopped()).send(peer, raw, this)
+            commit()
+            settle(0)
+            return emptyList()
+        }
+        val wrapped = if (pasted && parts.single().entry.size <= CLIP_LIMIT) {
+            val part = parts.single()
+            listOf(part.copy(entry = part.entry.copy(mime = CLIP_MIME)))
+        } else parts
         val png = Output(File(dir, "encoded.png"), pngName(), "image/png", true)
         meter.phase(Phase.CONNECT) { it.copy(original = preview) }
         val base = request.preset.png(context).use { it.readBytes() } // bounded built-in cover only
-        val size = OpenYjtp.encodedSize(base.size.toLong(), request.preset.id, parts)
+        val size = OpenYjtp.encodedSize(base.size.toLong(), request.preset.id, wrapped)
         val payload = Outgoing(png.file, png.name, encodedSize = size) {
             linkTrace { "approved encoding start" }
-            encode(parts, preview, png, base)
+            encode(wrapped, preview, png, base)
             linkTrace { "encoding ready" }
             meter.phase(Phase.CONNECT)
         }
@@ -253,6 +279,14 @@ internal class Pipeline(
             if (!digest.digest().contentEquals(entry.sha256)) throw InvalidContainer()
         }
         settle(MORPH_MS)
-        return restored.map { Output(it.file, it.entry.name, it.entry.mime, false) }
+        val message = restored.singleOrNull()?.takeIf { it.entry.mime == CLIP_MIME &&
+            it.entry.size in 1L..CLIP_LIMIT.toLong() && request.action == Action.RECEIVE }
+        if (message != null) {
+            val text = message.file.readBytes().decodeToString(throwOnInvalidSequence = true)
+            frame.update { it?.copy(title = "メッセージ", messageText = text) }
+            return emptyList()
+        }
+        return restored.map { Output(it.file, it.entry.name,
+            if (it.entry.mime == CLIP_MIME) "text/plain" else it.entry.mime, false) }
     }
 }

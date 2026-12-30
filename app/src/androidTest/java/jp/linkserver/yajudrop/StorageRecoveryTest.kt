@@ -12,6 +12,8 @@ import android.provider.MediaStore.MediaColumns.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import jp.linkserver.yajudrop.data.BINARY
+import jp.linkserver.yajudrop.data.Preset
+import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.Output
 import jp.linkserver.yajudrop.data.Storage
 import org.junit.After
@@ -48,7 +50,7 @@ class StorageRecoveryTest {
     private fun createPending(): Uri {
         val values = ContentValues().apply {
             put(DISPLAY_NAME, "$token-${owned.size}.bin")
-            put(RELATIVE_PATH, "Download/YajuDrop/Received/")
+            put(RELATIVE_PATH, "Download/")
             put(MIME_TYPE, BINARY)
             put(IS_PENDING, 1)
         }
@@ -61,6 +63,36 @@ class StorageRecoveryTest {
 
     private fun pending() = journal.getStringSet("uris", emptySet()).orEmpty()
     private fun output() = Output(File(dir, "data").apply { writeText(token) }, "$token.bin", BINARY, false)
+
+    @Test fun downloadRootAndContainerFolderKeepCollisionsSeparate() {
+        val store = storage()
+        fun publish(outputs: List<Output>) = store.save(outputs, { _, _ -> }, {}).also { rows ->
+            owned.addAll(rows.map { it.uri })
+            rows.zip(outputs).forEach { (row, source) ->
+                media.query(row.uri, arrayOf(RELATIVE_PATH, IS_PENDING), null, null, null)!!.use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(if (source.encoded) "Download/YajuDrop/" else "Download/", it.getString(0))
+                    assertEquals(0, it.getInt(1))
+                }
+                assertArrayEquals(source.file.readBytes(), media.openInputStream(row.uri)!!.use { it.readBytes() })
+            }
+        }
+        val original = output()
+        val first = publish(listOf(original)).single()
+        val parts = listOf("一", "二").mapIndexed { index, text ->
+            text.byteInputStream().use { it.stage(File(dir, "src-$index"), original.name, BINARY) }
+        }
+        val png = File(dir, "container.png")
+        Preset.MUR.png(app).use { cover ->
+            png.outputStream().use { OpenYjtp.encode(cover, Preset.MUR.id, parts, it) }
+        }
+        val extracted = png.inputStream().use { OpenYjtp.decode(it, File(dir, "restored")) }
+        assertEquals(2, extracted.size)
+        val rows = publish(extracted.map { Output(it.file, it.entry.name, it.entry.mime, false) } +
+            Output(png, "$token.png", "image/png", true))
+        assertEquals(3, (rows.take(2) + first).map { it.name }.distinct().size)
+        assertEquals(token, media.openInputStream(first.uri)!!.bufferedReader().use { it.readText() })
+    }
 
     @Test fun restartCleansOnlyInterruptedApkPreviewCopies() {
         val tmp = File.createTempFile("icon-", ".apk", dir).apply { writeText(token) }

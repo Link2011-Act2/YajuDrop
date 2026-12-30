@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.*
 import jp.linkserver.pyrite.screen.*
 import jp.linkserver.yajudrop.YajuDrop
 import jp.linkserver.yajudrop.data.Saved
+import jp.linkserver.yajudrop.data.downloadFolder
 import jp.linkserver.yajudrop.session.*
 import kotlinx.coroutines.*
 import java.io.FileNotFoundException
@@ -34,6 +35,29 @@ fun amount(value: Long): String {
     var unit = 0
     while (n >= 1000 && unit < units.lastIndex) { n /= 1000; unit++ }
     return (if (unit == 0) n.toLong().toString() else String.format(Locale.JAPAN, "%.1f", n)) + " " + units[unit]
+}
+
+@Composable
+internal fun OpenSaved(files: List<Saved>, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    fun open(item: Saved) {
+        dismiss()
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, item.mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: Exception) {
+            Toast.makeText(context, "ファイルを開けません", Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (files.size == 1) LaunchedEffect(files) { open(files.single()) }
+    else AlertDialog(onDismissRequest = dismiss, title = { Text("ファイルを開く") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                files.forEach { item ->
+                    TextButton({ open(item) }, Modifier.fillMaxWidth()) { Text(item.name) }
+                }
+            }
+        }, confirmButton = { TextButton(dismiss) { Text("閉じる") } })
 }
 
 internal fun Context.shareIntent(files: List<Saved>): Intent {
@@ -123,7 +147,7 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boole
         Text(frame.status, style = text.headlineSmall, fontWeight = FontWeight.Bold,
             color = if (frame.error != null) colors.error else colors.onSurface,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (frame.title.isNotBlank()) {
+        if (frame.title.isNotBlank() && frame.original !is jp.linkserver.yajudrop.data.FilePreview.Clipboard) {
             Text(frame.title + if (frame.count > 1) " ほか${frame.count - 1}個" else "",
                 maxLines = 2, overflow = TextOverflow.Ellipsis, style = text.bodyLarge)
         }
@@ -157,9 +181,25 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boole
                     Text(if (frame.action == Action.SEND) "もう一度送信" else "もう一度変換")
                 }
             }
+            if (frame.phase == Phase.DONE) frame.messageText?.let { message ->
+                Text(message.take(2048), maxLines = 6, overflow = TextOverflow.Ellipsis)
+                FilledTonalButton({
+                    val copied = runCatching {
+                        context.getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("YajuDrop", message))
+                    }.isSuccess
+                    if (!copied || android.os.Build.VERSION.SDK_INT < 33) {
+                        Toast.makeText(context, if (copied) "コピーしました" else "コピーできませんでした",
+                            Toast.LENGTH_SHORT).show()
+                    }
+                }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("コピー") }
+            }
             if (frame.saved.isNotEmpty()) {
-                Text("Download/YajuDrop/" + if (frame.action == Action.ENCODE) "Encoded" else "Received",
+                Text(downloadFolder(frame.action == Action.ENCODE),
                     color = colors.onSurfaceVariant, style = text.bodyMedium)
+                var opening by remember { mutableStateOf(false) }
+                if (opening) OpenSaved(frame.saved) { opening = false }
+                OutlinedButton({ opening = true }, Modifier.fillMaxWidth()) { Text("ファイルを開く") }
                 FilledTonalButton({ scope.launch { context.share(frame.saved) } }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     Text(if (frame.action == Action.ENCODE) "PNGファイルを共有" else "ファイルを共有")
                 }

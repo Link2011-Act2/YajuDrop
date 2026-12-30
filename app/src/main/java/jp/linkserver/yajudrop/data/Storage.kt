@@ -13,6 +13,9 @@ import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.transfer.NoSpace
 import java.io.*
 
+internal fun downloadFolder(encoded: Boolean) =
+    Environment.DIRECTORY_DOWNLOADS + if (encoded) "/YajuDrop/" else "/"
+
 const val BINARY = "application/octet-stream"
 data class Source(val uri: Uri, val name: String, val mime: String, val size: Long?, val pastedText: ByteArray? = null)
 data class Output(val file: File, val name: String, val mime: String, val encoded: Boolean)
@@ -127,8 +130,7 @@ class Storage(private val context: Context) {
         var done = 0L
         try {
             for (item in outputs) {
-                val path = Environment.DIRECTORY_DOWNLOADS + "/YajuDrop/" +
-                    if (item.encoded) "Encoded/" else "Received/"
+                val path = downloadFolder(item.encoded)
                 val name = safeName(item.name, names.getOrPut(path) { existing(path) })
                 val mime = item.mime.takeIf { it.matches(Regex("[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+")) } ?: BINARY
                 val values = ContentValues().apply {

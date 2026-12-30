@@ -276,6 +276,8 @@ private fun Selected(selection: Selection, restore: Boolean, pick: () -> Unit, r
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (val preview = selection.preview) {
+                is FilePreview.Clipboard -> ClipboardPreview(preview.text,
+                    Modifier.fillMaxWidth().heightIn(max = 154.dp).padding(vertical = 16.dp))
                 FilePreview.Generic -> FileTypePreview(sources.first().name,
                     Modifier.fillMaxWidth().padding(vertical = 16.dp))
                 is FilePreview.Image -> {
@@ -291,7 +293,7 @@ private fun Selected(selection: Selection, restore: Boolean, pick: () -> Unit, r
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                    Text(sources.first().name, style = MaterialTheme.typography.titleMedium, maxLines = 2,
+                    Text(if (sources.first().pastedText != null) "クリップボード" else sources.first().name, style = MaterialTheme.typography.titleMedium, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
                     Text("${sources.size}個" + if (sources.all { it.size != null })
                         " ・ ${amount(sources.sumOf { it.size!! })}" else "", style = MaterialTheme.typography.bodySmall)

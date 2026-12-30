@@ -50,6 +50,25 @@ class QuickShareInteropTest {
         Base64.decode(it, Base64.URL_SAFE or Base64.NO_WRAP).decodeToString()
     }
 
+    @Test fun clipboardToStockQuickShare() {
+        val name = targetName() ?: return
+        val options = app.prefs.options.value
+        try {
+            rule.runOnUiThread {
+                app.prefs.update(options.copy(plainExternal = true, automatic = false, route = Route.QUICK_SHARE))
+                app.paste(android.content.ClipData.newPlainText(null, "YajuDrop テスト 123"))
+            }
+            fun target() = app.hub.quickState.value.peers.singleOrNull { !it.yaju && it.alias == name }
+            rule.waitUntil(35000) { target() != null && app.files.value.preview != null }
+            rule.runOnUiThread { app.begin(Action.SEND, checkNotNull(target())) }
+            rule.waitUntil(120000) { app.frame.value?.phase?.ended == true }
+            assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
+            assertNull(app.frame.value?.cover)
+        } finally {
+            rule.runOnUiThread { app.cancel(); app.dismiss(); app.clearSelection(); app.prefs.update(options) }
+        }
+    }
+
     /** Keep the other device's receive screen open. This test never sends a connection request. */
     @Test fun rediscoverStockPeer() {
         val partner = targetName()
@@ -273,7 +292,7 @@ class QuickShareInteropTest {
     @Suppress("DEPRECATION")
     private fun receivedRows(): Set<Long> {
         val downloads = MediaStore.setIncludePending(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
-        val folder = Environment.DIRECTORY_DOWNLOADS + "/YajuDrop/Received/"
+        val folder = Environment.DIRECTORY_DOWNLOADS + "/"
         return checkNotNull(app.contentResolver.query(downloads, arrayOf(MediaStore.MediaColumns._ID),
             "${MediaStore.MediaColumns.RELATIVE_PATH}=?", arrayOf(folder), null)).use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getLong(0)) }

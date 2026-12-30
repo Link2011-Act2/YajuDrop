@@ -25,6 +25,35 @@ class InteropTest {
 
     private fun mode(route: Route) = rule.onNode(hasText(route.title) and isSelectable())
 
+    @Test fun clipboardToSelectedLanPeer() {
+        val args = InstrumentationRegistry.getArguments()
+        val host = args.getString("messageIP") ?: return
+        val stock = args.getString("stock") == "true"
+        val app = rule.activity.application as YajuDrop
+        val options = app.prefs.options.value
+        try {
+            rule.runOnUiThread {
+                app.prefs.update(options.copy(automatic = false, route = Route.LAN, plainExternal = true))
+                app.paste(android.content.ClipData.newPlainText(null, "YajuDrop テスト 123"))
+            }
+            val registered = AtomicReference<Peer?>()
+            if (stock) {
+                rule.waitUntil(15000) { app.files.value.preview != null && app.hub.lanState.value.local != null }
+                rule.runOnUiThread { app.hub.connect(host, PORT) { if (!it.yaju) registered.set(it) } }
+            }
+            fun target() = registered.get() ?: app.hub.lanState.value.peers.singleOrNull {
+                it.address == host && it.yaju != stock
+            }
+            rule.waitUntil(30000) { target() != null && app.files.value.preview != null }
+            rule.runOnUiThread { app.begin(Action.SEND, checkNotNull(target())) }
+            rule.waitUntil(90000) { app.frame.value?.phase?.ended == true }
+            assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
+            assertEquals(!stock, app.frame.value!!.cover != null)
+        } finally {
+            rule.runOnUiThread { app.cancel(); app.dismiss(); app.clearSelection(); app.prefs.update(options) }
+        }
+    }
+
     @Test fun sendBundleToYajuDrop() {
         val args = InstrumentationRegistry.getArguments()
         val host = args.getString("yajuIP")
