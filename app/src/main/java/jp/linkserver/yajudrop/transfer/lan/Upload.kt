@@ -46,7 +46,7 @@ internal class Upload(
     override suspend fun receive(dir: File, events: TransferEvents): List<Part> = coroutineScope {
         folder = dir
         this@Upload.events = events
-        lastByte.set(System.nanoTime())
+        lastByte.set(System.nanoTime() + encodingGraceMs(size) * 1_000_000L)
         events.bytes(0, size)
         if (!approval.complete(true)) throw TransferStopped()
         val watchdog = launch {

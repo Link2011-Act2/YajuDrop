@@ -100,7 +100,7 @@ internal class ShareSession(
         }
     }
 
-    suspend fun send(directory: String, name: String, trial: Boolean = false, allowDirect: Boolean = false) {
+    suspend fun send(directory: String, name: String, size: Long, trial: Boolean = false, allowDirect: Boolean = false) {
         val pin = withTimeout(if (trial) 6_000L else 60_000L) { invited.await() }
         if (direct && !trial) withTimeout(4_000) { pair(sender = true, allowDirect = allowDirect) }
         else pair(sender = true, allowDirect = allowDirect)
@@ -114,13 +114,15 @@ internal class ShareSession(
             }
             events.measured(token, (System.nanoTime() - start).coerceAtLeast(1))
             withTimeout(8_000) { selected.await() }
-        } else {
-            events.connected(token)
-            withTimeout(120_000) { selected.await() }
         }
         require(name.isTransferPngName())
         val file = withContext(Dispatchers.IO) {
-            File(workspace.quickDirectory(directory), "encoded.png").also { require(it.isFile) }
+            File(workspace.quickDirectory(directory), "encoded.png").also {
+                // Reserve the FILE payload ID and size for INTRODUCTION. Keep the same
+                // inode when encoding, and never submit this payload before approval.
+                if (!trial) java.io.RandomAccessFile(it, "rw").use { handle -> handle.setLength(size) }
+                require(it.isFile && it.length() == size)
+            }
         }
         val payload = Payload.fromFile(file)
         outgoing = payload
@@ -153,6 +155,11 @@ internal class ShareSession(
             }
         }
         failure?.let { throw it }
+        if (!trial) {
+            events.approved(token)
+            withTimeout(120_000 + encodingGraceMs(size)) { selected.await() }
+            failure?.let { throw it }
+        }
         if (hostDirect != null && meta.size >= DirectLink.MIN_SIZE) {
             if (tryDirect(meta, file, sending = true)) return
             // Do not race a FILE against the receiver re-arming its ledger.

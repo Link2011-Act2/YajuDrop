@@ -115,23 +115,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
             trial.elapsed.complete((System.nanoTime() - start).coerceAtLeast(1))
             withTimeout(8000) { trial.selected.await() }
         }
-        payload.prepare?.let { prepare ->
-            coroutineScope {
-                val pulse = launch {
-                    while (isActive) {
-                        delay(2000)
-                        write(byteArrayOf(2))
-                        budget(10000)
-                    }
-                }
-                try {
-                    prepare()
-                } finally {
-                    pulse.cancelAndJoin()
-                }
-            }
-        }
-        val size = payload.file.length()
+        val size = payload.encodedSize
         write("$size ${payload.name} ${hello()}".encodeToByteArray())
         budget(70000)
         linkTrace { "confirmation sender" }
@@ -146,7 +130,10 @@ internal class BleSession(private val context: Context, private val alias: Strin
             }
             accepted.await()
         }
-        transfer(payload.file, payload.name, size, events, true)
+        coroutineScope {
+            val ready = async(Dispatchers.IO) { payload.afterApproval() }
+            transfer(payload.file, payload.name, size, events, true, ready)
+        }
     }
 
     private data class Destination(val dir: File, val events: TransferEvents)
@@ -229,8 +216,10 @@ internal class BleSession(private val context: Context, private val alias: Strin
         if (size >= 256 * 1024 && capability != null && remote != null) radio = context.prepareRadio(scope)
     }
 
-    private suspend fun transfer(file: File, name: String, size: Long, events: TransferEvents, sending: Boolean): Part? {
-        budget(35000)
+    private suspend fun transfer(file: File, name: String, size: Long, events: TransferEvents, sending: Boolean,
+        ready: Deferred<Unit>? = null): Part? {
+        val grace = encodingGraceMs(size)
+        budget(35000 + grace)
         var part: Part? = null
         val job = currentCoroutineContext().job
         var last = 0L
@@ -292,12 +281,14 @@ internal class BleSession(private val context: Context, private val alias: Strin
         if (size >= 256 * 1024 && local != null && other != null) {
             val host = DirectOffer.host(sending, local.onFiveGhz, other.onFiveGhz)
             linkTrace { "channel selection host=$host" }
-            val direct = DirectLink(context, { write(it) }, { ShareFrame.DirectControl(read()) })
+            val direct = DirectLink(context, { write(it) }, { ShareFrame.DirectControl(read()) }, grace)
             if (direct.open(host, local.channels && other.channels) { socket, activity ->
+                ready?.await()
                 copy(socket.inputStream, { b, n -> socket.outputStream.write(b, 0, n); activity() }, true, activity)
             }) return part
         }
         linkTrace { "BLE stream" }
+        ready?.await()
         copy(tls.input, tls::send, false)
         return part
     }

@@ -370,7 +370,7 @@ internal class QuickRadio(
             if (trial) {
                 check(direct && target.isNotEmpty())
                 withTimeout(6_000) { request(local, endpoint, ConnectionType.NON_DISRUPTIVE) }
-                send(directory, name, trial = true)
+                send(directory, name, size, trial = true)
                 return@runSession
             }
             // As in Google's sender, prefer high bandwidth for files over 1 MB.
@@ -406,7 +406,7 @@ internal class QuickRadio(
                 // request after submission, even if its callback is late.
                 if (recheck) invited.await()
             }
-            send(directory, name, allowDirect = controlOnly)
+            send(directory, name, size, allowDirect = controlOnly)
         }
     }
 

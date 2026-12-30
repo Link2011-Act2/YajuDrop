@@ -6,7 +6,7 @@ oneway interface IQuickRadio {
     void open(long owner, in byte[] local, IQuickEvents callback);
     void discover(long owner, boolean enabled, boolean signal);
     void stopAdvertising(long owner);
-    void send(long owner, long session, String endpoint, String alias, String target, String directory, String name, long sourceSize, boolean trial);
+    void send(long owner, long session, String endpoint, String alias, String target, String directory, String name, long encodedSize, boolean trial);
     void proceed(long owner, long session);
     void answer(long owner, long session, boolean allow, String directory);
     void cancel(long owner, long session);

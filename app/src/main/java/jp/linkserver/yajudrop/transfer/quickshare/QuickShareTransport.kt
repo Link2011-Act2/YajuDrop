@@ -120,15 +120,15 @@ internal class QuickShareTransport(
             val exchange = Exchange(UUID.randomUUID().leastSignificantBits, peer, trial = trial)
             active = exchange
             val preparation = launch {
-                exchange.connected.await()
-                withContext(Dispatchers.IO) { payload.prepare?.invoke() }
+                exchange.approved.await()
+                withContext(Dispatchers.IO) { payload.afterApproval() }
                 if (active === exchange) call { proceed(owner, exchange.id) }
             }
             try {
                 exchange.run(events) {
                     val directory = payload.file.parentFile?.name ?: throw TransferStopped()
                     call { send(owner, exchange.id, peer.address, peer.alias, peer.quickTarget,
-                        directory, payload.name, payload.sourceSize, trial != null) }
+                        directory, payload.name, payload.encodedSize, trial != null) }
                 }
             } finally {
                 preparation.cancel()
@@ -144,7 +144,7 @@ internal class QuickShareTransport(
         override val size: Long? = null,
         val trial: QuickTrial? = null,
     ) : Incoming {
-        val connected = CompletableDeferred<Unit>()
+        val approved = CompletableDeferred<Unit>()
         private val done = CompletableDeferred<Unit>()
         private val entries = arrayOfNulls<Entry>(names.size)
         var events: TransferEvents? = null
@@ -237,8 +237,8 @@ internal class QuickShareTransport(
             if (!onOffer(item)) item.reject()
         }
 
-        override fun connected(session: Long) = dispatch {
-            active?.takeIf { it.id == session }?.connected?.complete(Unit)
+        override fun approved(session: Long) = dispatch {
+            active?.takeIf { it.id == session }?.approved?.complete(Unit)
         }
 
         override fun measured(session: Long, nanos: Long) = dispatch {

@@ -47,9 +47,18 @@ data class Peer(
 
 data class Outgoing(
     val file: File, val name: String, val id: String = UUID.randomUUID().toString(),
-    val sourceSize: Long = file.length(),
-    val prepare: (suspend () -> Unit)? = null,
-)
+    val encodedSize: Long = file.length(),
+    private val prepare: (suspend () -> Unit)? = null,
+) {
+    suspend fun afterApproval() {
+        prepare?.invoke()
+        if (!file.isFile || file.length() != encodedSize) throw TransferStopped()
+    }
+}
+
+// Only the first byte can be delayed by local encoding. Keep normal idle
+// timeouts once data starts and bound the allowance for untrusted offers.
+internal fun encodingGraceMs(size: Long) = (size / 8192L).coerceIn(0L, 300_000L)
 
 class Rejected : IOException()
 class Busy : IOException()

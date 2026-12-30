@@ -8,6 +8,7 @@ import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.LanTransport
 import jp.linkserver.yajudrop.transfer.quickshare.OpenYjtnpTransport
+import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -58,7 +59,7 @@ internal class Pipeline(
 
     override suspend fun confirm(alias: String, digits: String): Boolean {
         val approved = confirmation(alias, digits)
-        if (approved && job.isActive && frame.value?.phase == Phase.APPROVAL) meter.phase(Phase.CONNECT)
+        if (approved && job.isActive && frame.value?.phase == Phase.CONNECT) meter.phase(Phase.APPROVAL)
         return approved
     }
     override suspend fun pin(alias: String, incorrect: Boolean) = requestPin(alias, incorrect)
@@ -122,24 +123,20 @@ internal class Pipeline(
         if (request.action == Action.ENCODE) return listOf(encode(parts, preview))
         val peer = checkNotNull(request.peer)
         val png = Output(File(dir, "encoded.png"), pngName(), "image/png", true)
-        var prepared = false
         meter.phase(Phase.CONNECT) { it.copy(original = preview) }
-        val payload = Outgoing(png.file, png.name, sourceSize = parts.sumOf { it.entry.size }) {
-            // Only the selected, connected transport invokes this. A pre-offer
-            // fallback reuses the file even after the staged sources were deleted.
-            if (!prepared) {
-                jp.linkserver.yajudrop.transfer.quickshare.linkTrace { "encoding start" }
-                encode(parts, preview, png)
-                prepared = true
-                jp.linkserver.yajudrop.transfer.quickshare.linkTrace { "encoding ready" }
-            }
-            meter.phase(Phase.APPROVAL)
+        val base = request.preset.png(context).use { it.readBytes() } // bounded built-in cover only
+        val size = OpenYjtp.encodedSize(base.size.toLong(), request.preset.id, parts)
+        val payload = Outgoing(png.file, png.name, encodedSize = size) {
+            linkTrace { "approved encoding start" }
+            encode(parts, preview, png, base)
+            linkTrace { "encoding ready" }
+            meter.phase(Phase.CONNECT)
         }
         val transport = hub.connection(peer.route)
         val other = request.alternative
         val radio = hub.connection(Route.NEARBY) as? OpenYjtnpTransport
         fun route(value: Route, lan: Long?, quick: Long?) {
-            meter.phase(Phase.CONNECT) {
+            meter.phase(if (value == Route.LAN) Phase.APPROVAL else Phase.CONNECT) {
                 it.copy(route = value, lanSampleNanos = lan, quickSampleNanos = quick)
             }
         }
@@ -159,7 +156,7 @@ internal class Pipeline(
     }
 
     private suspend fun encode(parts: List<Part>, preview: FilePreview,
-        output: Output = Output(File(dir, "encoded.png"), pngName(), "image/png", true)): Output {
+        output: Output = Output(File(dir, "encoded.png"), pngName(), "image/png", true), coverPng: ByteArray? = null): Output {
         val preset = request.preset
         val file = output.file
         storage.checkSpace(parts.sumOf { it.entry.size })
@@ -168,7 +165,7 @@ internal class Pipeline(
             it.copy(original = preview, cover = base, title = parts.first().entry.name.displayFileName(), count = parts.size)
         }
         file.outputStream().buffered(BLOCK).use { out ->
-            preset.png(context).use { OpenYjtp.encode(it, preset.id, parts, out, progress) }
+            (coverPng?.inputStream() ?: preset.png(context)).use { OpenYjtp.encode(it, preset.id, parts, out, progress) }
         }
         parts.forEach { it.file.delete() }
         showPng(file)

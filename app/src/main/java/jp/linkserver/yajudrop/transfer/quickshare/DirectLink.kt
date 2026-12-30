@@ -25,6 +25,7 @@ internal class DirectLink(
     private val context: Context,
     private val send: suspend (ByteArray) -> Unit,
     private val read: suspend () -> ShareFrame,
+    private val encodingGrace: Long = 0,
 ) {
     companion object {
         const val MIN_SIZE = 16L shl 20
@@ -209,9 +210,17 @@ internal class DirectLink(
                             socket.outputStream.write(ticket)
                             if (socket.inputStream.read() != 1) throw PeerChanged()
                         }
-                        socket.soTimeout = 15000
+                        socket.soTimeout = 15000 + encodingGrace.toInt()
+                        activity.set(SystemClock.elapsedRealtime() + encodingGrace)
                         linkTrace { "authenticated transfer start" }
-                        transfer(socket) { activity.set(SystemClock.elapsedRealtime()) }
+                        var first = true
+                        transfer(socket) {
+                            if (first) {
+                                first = false
+                                socket.soTimeout = 15000
+                            }
+                            activity.set(SystemClock.elapsedRealtime())
+                        }
                         linkTrace { "transfer complete" }
                     }
                 }

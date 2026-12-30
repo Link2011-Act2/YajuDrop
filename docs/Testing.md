@@ -303,8 +303,9 @@ Quick Shareを利用できることを検査する。
 両方向8回ずつ試す。画面操作に要した実際の待ち時間も記録する。PINが一致する場合だけ
 両端末で承認し、保存した元ファイルのSHA-256を送信前と比較する。
 
-送信側のDebugログ `YajuLink` は `control paired ble` → `encoding start` → `encoding ready`
-→ `confirmation sender` の順に各1回出ること。接続前の失敗で変換が始まらないことも確認する。
+送信側のDebugログ `YajuLink` は `control paired ble` → `confirmation sender` → 双方の承認
+→ `approved encoding start` → `encoding ready` → `first data sending=true` の順に各1回出ること。
+片方だけ承認した状態、受信拒否、接続失敗では格納が始まらないことを確認する。
 グループ作成側と参加側で `group start` と `group formed` を対応付ける。作成要求の拒否、
 参加中の `client formation failed`、未形成の待ち時間超過、IP取得後のTLS失敗を区別する。
 `scanAll=true` のときは参加側の `group formed` で実際の周波数を確認する。

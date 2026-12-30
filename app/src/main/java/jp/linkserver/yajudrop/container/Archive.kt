@@ -7,6 +7,23 @@ import java.util.zip.*
 
 /** Only numbered STORED entries are part of the format. Never use a remote name as a path. */
 internal object Archive {
+    /** STORED entries have known lengths, ASCII names and no data descriptors.
+     * ZIP64 adds fields only for values which overflow their 32-bit slot. */
+    fun size(parts: List<Part>): Long {
+        if (parts.size == 1) return parts.single().entry.size
+        val limit = 0xffffffffL
+        var offset = 0L
+        var directory = 0L
+        parts.forEachIndexed { index, part ->
+            val name = index.toString().length
+            val lengths = if (part.entry.size >= limit) 16 else 0
+            val extra = lengths + if (offset >= limit) 8 else 0
+            directory += 46 + name + if (extra == 0) 0 else 4 + extra
+            offset += part.entry.size + 30 + name + if (lengths == 0) 0 else 4 + lengths
+        }
+        return offset + directory + 22 + if (offset >= limit) 76 else 0
+    }
+
     fun write(parts: List<Part>, out: OutputStream, progress: Progress) {
         val total = parts.sumOf { it.entry.size }
         var done = 0L

@@ -38,6 +38,16 @@ object OpenYjtp {
         }
     }
 
+    /** Exact offer size without reading any payload bytes. Each record adds
+     * a 12-byte PNG chunk envelope and a 5-byte kind/sequence prefix. */
+    fun encodedSize(baseBytes: Long, preset: String, parts: List<Part>): Long {
+        val header = Manifest.header(Header(preset, parts.size))
+        val metadata = Manifest.entries(parts)
+        val data = Archive.size(parts)
+        val slices = (data + SLICE - 1) / SLICE
+        return baseBytes + header.size + metadata.size + data + 40 + 17 * (3 + slices)
+    }
+
     fun encode(
         base: InputStream, preset: String, parts: List<Part>, target: OutputStream,
         progress: Progress = { _, _ -> },

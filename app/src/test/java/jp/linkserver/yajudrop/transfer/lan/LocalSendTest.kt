@@ -59,8 +59,8 @@ class LocalSendTest {
             assertEquals(server.me, peer)
             val file = temp.newFile()
             var preparations = 0
-            val payload = Outgoing(file, "テスト.png") {
-                assertFalse(offer.isCompleted)
+            val payload = Outgoing(file, "テスト.png", encodedSize = 3L * 1024 * 1024) {
+                assertTrue(offer.isCompleted)
                 preparations++
                 file.writeBytes(Random.nextBytes(3 * 1024 * 1024))
             }
@@ -71,7 +71,7 @@ class LocalSendTest {
             assertEquals(0, preparations)
             val send = async { client.send(peer, payload, events) }
             val request = offer.await()
-            assertEquals(1, preparations)
+            assertEquals(0, preparations)
             assertEquals(sender.fingerprint, request.peer.fingerprint)
             var selectedLocalCover = false
             val incoming = request.receive(temp.newFolder(), object : TransferEvents by events {
@@ -79,6 +79,7 @@ class LocalSendTest {
                 override fun preset(id: String) = fail("A plain file has no preset")
             }).single()
             send.await()
+            assertEquals(1, preparations)
             assertTrue(selectedLocalCover)
             val part = incoming
             assertEquals("テスト.png", part.entry.name)
@@ -109,7 +110,7 @@ class LocalSendTest {
             runBlocking {
                 withTimeout(10000) {
                     launch { offer.await().reject() }
-                    client.send(server.me, Outgoing(temp.newFile(), "b.png"), events)
+                    client.send(server.me, Outgoing(temp.newFile(), "b.png") { fail("Encoded after rejection") }, events)
                 }
             }
         }

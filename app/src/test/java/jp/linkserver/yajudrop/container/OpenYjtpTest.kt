@@ -33,6 +33,19 @@ class OpenYjtpTest {
         assertFalse(dir.exists())
     }
 
+    @Test fun offeredLengthMatchesActualContainer() {
+        fun check(vararg parts: Part) {
+            val expected = OpenYjtp.encodedSize(base.size.toLong(), "future-01", parts.toList())
+            assertEquals(expected, encode(*parts).size.toLong())
+        }
+        val empty = file("空")
+        check(empty)
+        check(file("boundary", ByteArray(SLICE)))
+        check(file("split", ByteArray(SLICE + 1)))
+        check(empty, file("資料.pdf", ByteArray(SLICE)), file("x"))
+        check(*Array(12) { file("item-$it") })
+    }
+
     @Test fun originalPngAndEarlyIdentity() {
         val data = encode(file("a", Random.nextBytes(2 * SLICE)))
         assertTrue(OpenYjtp.marked(data))
