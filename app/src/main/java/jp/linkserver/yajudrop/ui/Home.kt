@@ -77,13 +77,18 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                 }
                             }
                             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                                val markSize = minOf((maxHeight - 392.dp).coerceIn(96.dp, 208.dp), maxWidth * .64f)
                                 Column(Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = maxHeight)
                                     .padding(vertical = 24.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(if (empty) 28.dp else 16.dp,
                                         if (empty) Alignment.CenterVertically else Alignment.Top)) {
-                                    if (!convert && empty) DeviceName(options.alias,
-                                        listOf(lan, nearby, quick), search)
+                                    if (!convert && empty) {
+                                        val receivers = listOf(lan, nearby, quick)
+                                        ReceiverMark(receivers.any { it.ready } && !reduced, options.dynamic,
+                                            Modifier.size(markSize))
+                                        DeviceName(options.alias, receivers, search)
+                                    }
                                     if (!convert && access != null) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Hint(access.message)

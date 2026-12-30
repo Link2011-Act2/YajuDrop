@@ -31,6 +31,36 @@ import kotlin.math.roundToInt
 
 class MotionScreenTest {
     @get:Rule val rule = createComposeRule()
+    @Test fun receiverMarkUsesSvgColorsAndRotatesOnlyWhileEnabled() {
+        var spinning by mutableStateOf(false)
+        var dynamic by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            jp.linkserver.yajudrop.ui.ReceiverMark(spinning, dynamic, Modifier.size(120.dp).testTag("mark"))
+        }
+        fun palette(): List<androidx.compose.ui.graphics.Color> {
+            rule.mainClock.advanceTimeByFrame()
+            val pixels = rule.onNodeWithTag("mark").captureToImage().toPixelMap()
+            val n = pixels.width
+            return listOf(pixels[n / 4, n / 4], pixels[n * 3 / 4, n / 4],
+                pixels[n / 2, n * 7 / 8], pixels[n / 2, n / 2])
+        }
+        val original = palette()
+        assertEquals(listOf(0xFF979F9B, 0xFFC9BFB6, 0xFF3E343F, 0xFFA1736B)
+            .map { androidx.compose.ui.graphics.Color(it) }, original)
+        spinning = true
+        rule.mainClock.advanceTimeBy(6000)
+        assertNotEquals(original, palette())
+        spinning = false
+        assertEquals(original, palette())
+        dynamic = true
+        val themed = palette()
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            assertEquals(4, themed.distinct().size)
+            assertTrue(original.zip(themed).all { (a, b) -> a != b })
+        } else assertEquals(original, themed)
+    }
+
     private val source = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
     private val cover = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLUE) }
     private fun initial(action: Action, phase: Phase, percent: Int) = Frame(action, phase, "cover",
