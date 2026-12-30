@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="2000" android:viewportHeight="2000">
+    <!-- Match the 14% safe-zone inset in launcher_art. -->
+    <group android:scaleX="0.72" android:scaleY="0.72"
+        android:translateX="280" android:translateY="280">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="M362,1460 Q372,1445 493,1410 L653,1321 Q690,1295 827,1298
+                L867,1190 Q835,1119 895,993 Q914,853 1005,784
+                Q1020,683 1100,720 L1186,740 C1190,568 1417,581 1378,718
+                L1303,824 L1272,844 L1304,920 Q1438,946 1502,886
+                Q1557,852 1515,916 C1553,929 1568,1057 1523,1026
+                L1497,972 Q1472,957 1345,995 Q1414,1154 1379,1206
+                Q1373,1266 1309,1291 L1143,1386 Q1107,1418 1170,1491
+                Q1180,1529 1115,1497 Q1094,1425 1026,1385
+                C1018,1349 1144,1338 1157,1264 L1014,1255
+                Q964,1393 901,1398 Q795,1392 687,1432
+                Q507,1451 435,1538 Q402,1572 362,1460 Z
+                M1095,1086 Q1103,1042 1160,985 L1253,1006 L1289,1130
+                Q1210,1072 1095,1086 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M1564,898 a142,142 0,1 0,284 0 a142,142 0,1 0,-284 0" />
+    </group>
+</vector>
