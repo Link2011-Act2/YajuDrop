@@ -106,7 +106,10 @@ internal class QuickRadio(
         bulkTargets.clear()
         lastSeen.clear()
         discoveryJob = scope.launch {
-            if (signal) invitations.signal()
+            // A stock wake-up can restart the peer's public Bluetooth listener
+            // while our private connection is being established. Give already
+            // visible YajuDrop peers the first discovery window.
+            if (signal && !direct) invitations.signal()
             val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
             // Play services can report success while the stock app still owns the BLE
             // discovery slot. Refresh a silent search once. Never interrupt a visible
@@ -126,7 +129,12 @@ internal class QuickRadio(
                     return@launch
                 }
                 if (attempt != 0 || callback.foundPeer) return@launch
-                delay(10_000)
+                if (signal && direct) {
+                    delay(1_500)
+                    if (scan !== callback || callback.foundPeer || active != null) return@launch
+                    invitations.signal()
+                    delay(8_500)
+                } else delay(10_000)
                 if (scan !== callback || callback.foundPeer || active != null) return@launch
                 scan = null
                 client.stopDiscovery()
@@ -230,7 +238,7 @@ internal class QuickRadio(
         }
         linkTrace { "discovery recheck" }
         try {
-            val match = withTimeout(6_000) {
+            val match = withTimeout(2_500) {
                 val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
                 client.startDiscovery(serviceId, callback, options).await()
                 result.await()
@@ -380,10 +388,10 @@ internal class QuickRadio(
                 if (!LinkRoles.accepts(target, it)) throw PeerChanged()
                 tryCallback(it, size)
             }
-            if (!invited.isCompleted) withTimeout(60_000) {
-                val recheck = direct && target.isNotEmpty() && clients[endpoint] == null
+            val recheck = direct && target.isNotEmpty() && clients[endpoint] == null
+            if (!invited.isCompleted) withTimeout(if (recheck) 10_000L else 60_000L) {
                 val seen = lastSeen[endpoint]
-                if (recheck && (seen == null || SystemClock.elapsedRealtime() - seen >= 4_000)) {
+                if (recheck && (seen == null || SystemClock.elapsedRealtime() - seen >= 35_000)) {
                     refreshTarget(target, controlOnly)
                 }
                 try {
@@ -395,6 +403,9 @@ internal class QuickRadio(
                     refreshTarget(target, controlOnly)
                     request(local, outgoing.endpoint, mode, controlOnly)
                 }
+                // A submitted request is not a connection. Never issue another
+                // request after submission, even if its callback is late.
+                if (recheck) invited.await()
             }
             send(directory, name, allowDirect = controlOnly)
         }

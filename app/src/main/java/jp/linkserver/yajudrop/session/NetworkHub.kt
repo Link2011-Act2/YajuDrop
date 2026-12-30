@@ -151,10 +151,12 @@ class NetworkHub(
         }
     }
 
-    fun refreshIfNeeded(completed: Route?) {
+    fun refreshIfNeeded() {
         if (!visible() || busy()) return
-        for ((route, receiver) in receivers) {
-            if (receiver.enabled && (receiver.restartRequired || route != Route.LAN && completed == route)) {
+        // Keep working advertisements stable across transfers. Only recreate
+        // a listener if it was suspended or the radio process was lost.
+        for (receiver in receivers.values) {
+            if (receiver.enabled && receiver.restartRequired) {
                 receiver.start()
             }
         }

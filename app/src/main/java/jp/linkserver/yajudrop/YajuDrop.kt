@@ -177,7 +177,7 @@ class YajuDrop : Application() {
                 running = null
                 if (active) frame.update { it?.copy(phase = Phase.CANCELLED) }
                 if (!visible) hub.stop()
-                else hub.refreshIfNeeded(if (request.alternative != null) Route.QUICK_SHARE else request.peer?.route)
+                else hub.refreshIfNeeded()
                 finish()
             }
         }

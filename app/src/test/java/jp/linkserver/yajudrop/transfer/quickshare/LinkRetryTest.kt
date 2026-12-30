@@ -13,7 +13,7 @@ import org.junit.Test
 
 class LinkRetryTest {
     @Test fun refreshOnlyExpiredOrUnavailableRadioRequests() {
-        assertTrue(canRetryRequest(ConnectionsStatusCodes.STATUS_RADIO_ERROR))
+        assertFalse(canRetryRequest(ConnectionsStatusCodes.STATUS_RADIO_ERROR))
         assertTrue(canRetryRequest(ConnectionsStatusCodes.STATUS_ENDPOINT_UNKNOWN))
         assertFalse(canRetryRequest(ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED))
         assertFalse(canRetryRequest(ConnectionsStatusCodes.STATUS_ERROR))

@@ -72,6 +72,8 @@ internal suspend fun <T> Context.withDirectGroup(
     var formed = false
     try {
         linkTrace { "group start host=$host frequency=$frequency fallback=$fallback" }
+        // Avoid spending the entire setup budget waiting for a 5 GHz
+        // group that Android already removed. Allow DHCP time once formed.
         val link = withTimeout(3800) {
             if (group() != null) throw IOException("P2P busy")
             var requestedFrequency = frequency
@@ -102,11 +104,18 @@ internal suspend fun <T> Context.withDirectGroup(
                     requested = true
                 }
             }
+            val started = android.os.SystemClock.elapsedRealtime()
             var ready: DirectGroup? = null
             var connectedAddress: Inet4Address? = null
             while (ready == null) {
                 delay(100)
-                val current = group() ?: continue
+                val current = group()
+                if (current == null) {
+                    if (formed || (!fallback && android.os.SystemClock.elapsedRealtime() - started >= 2400)) {
+                        throw IOException("P2P group unavailable")
+                    }
+                    continue
+                }
                 if (current.networkName != name || current.isGroupOwner != host) throw IOException("Unexpected group")
                 val band = if (fallback) 2412..2484 else 5000..5895
                 if (current.frequency == 0) continue

@@ -137,6 +137,22 @@ internal class Pipeline(
             autoSend(peer.canCompare, { showPng(png.file) }, { transport.sample(peer) },
                 { started -> transport.sendGuarded(peer, payload, this, started) },
                 { trial -> radio.send(other, payload, this, trial) }, ::route)
+        } else if (peer.direct && transport is ShareRoutes) {
+            // Start the radio only after the container is complete. Overlap the
+            // remaining visual transition, but gate approval on the real PNG.
+            coroutineScope {
+                val ready = async {
+                    showPng(png.file)
+                    route(peer.route, null, null)
+                }
+                val listener = object : TransferEvents by this@Pipeline {
+                    override suspend fun confirm(alias: String, digits: String): Boolean {
+                        ready.await()
+                        return this@Pipeline.confirm(alias, digits)
+                    }
+                }
+                transport.send(peer, payload, listener)
+            }
         } else {
             showPng(png.file)
             val destination = if (transport == null && other != null) other else peer

@@ -102,7 +102,8 @@ internal class ShareSession(
 
     suspend fun send(directory: String, name: String, trial: Boolean = false, allowDirect: Boolean = false) {
         val pin = withTimeout(if (trial) 6_000L else 60_000L) { invited.await() }
-        pair(sender = true, allowDirect = allowDirect)
+        if (direct && !trial) withTimeout(4_000) { pair(sender = true, allowDirect = allowDirect) }
+        else pair(sender = true, allowDirect = allowDirect)
         if (trial) {
             val packet = LinkSample.packet()
             val ack = ShareFrame.Sample(LinkSample.id(packet), true)
@@ -124,7 +125,7 @@ internal class ShareSession(
         // The receiver needs the generated PNG's descriptor to display the same PIN.
         // No file, thumbnail or original filename is sent until BOTH people consent.
         offerStarted = true
-        write(ShareProtocol.introduction(meta))
+        withTimeout(if (direct) 3_000L else 15_000L) { write(ShareProtocol.introduction(meta)) }
         linkTrace { "confirmation sender" }
         events.confirm(token, pin)
         withTimeout(60_000) {
@@ -331,8 +332,13 @@ internal class ShareSession(
         return DirectLink(context, ::write, ::read).open(host, negotiateChannels) { socket, activity ->
             val job = currentCoroutineContext().job
             var last = 0L
+            var first = true
             fun progress(bytes: Long) {
                 job.ensureActive()
+                if (first && bytes > 0) {
+                    first = false
+                    linkTrace { "first data sending=$sending" }
+                }
                 val now = SystemClock.elapsedRealtime()
                 if (now - last >= 50 || bytes == meta.size) {
                     activity()
@@ -356,6 +362,18 @@ internal class ShareSession(
                 bulkComplete = true
                 output.write(1)
                 output.flush()
+                // flush() can return before the last ACK leaves the Wi-Fi interface.
+                // Keep the group alive until the receiver closes its TLS stream.
+                // The receiver already acknowledged the fully staged file above.
+                socket.soTimeout = 1500
+                try {
+                    if (input.read() != -1) throw PeerChanged()
+                } catch (_: SocketTimeoutException) {
+                    linkTrace { "peer close timeout after ACK" }
+                } catch (_: java.net.SocketException) {
+                    linkTrace { "peer disconnected after ACK" }
+                }
+                job.ensureActive()
             } else {
                 val prefix = ByteArray(PROBE_BYTES)
                 input.mark(PROBE_BYTES)

@@ -6,8 +6,8 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 
 internal fun canRetryRequest(status: Int?) =
-    status == ConnectionsStatusCodes.STATUS_RADIO_ERROR ||
-        status == ConnectionsStatusCodes.STATUS_ENDPOINT_UNKNOWN
+    // A radio error can arrive after the peer already received the request.
+    status == ConnectionsStatusCodes.STATUS_ENDPOINT_UNKNOWN
 
 // Only the TLS handshake can ask for another socket. Never replay an
 // authentication ticket or any of the payload, even when the peer disconnects.
