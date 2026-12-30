@@ -175,7 +175,9 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     // closes. Re-evaluate a failed listener without disturbing a healthy one.
     DisposableEffect(activity, idle, searchRoute) {
         val listener = androidx.core.util.Consumer<androidx.core.app.MultiWindowModeChangedInfo> { mode ->
-            if (!mode.isInMultiWindowMode && idle && !app.hub.quickState.value.ready) syncReceivers()
+            if (!mode.isInMultiWindowMode && idle) {
+                if (app.hub.quickState.value.ready) app.hub.restoreShareListener() else syncReceivers()
+            }
         }
         activity.addOnMultiWindowModeChangedListener(listener)
         onDispose { activity.removeOnMultiWindowModeChangedListener(listener) }

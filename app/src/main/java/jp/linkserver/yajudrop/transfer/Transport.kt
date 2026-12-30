@@ -30,6 +30,7 @@ data class Peer(
     val port: Int = 0,
     val fingerprint: String = "",
     val quickTarget: String = "",
+    val direct: Boolean = false,
 ) {
     val key get() = "$route/$address/$port"
 }

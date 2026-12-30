@@ -14,7 +14,7 @@ import java.util.UUID
  * Bind for foreground discovery and keep the binding alive during an active transfer.
  * All radio operations, including updates from a replaced binding, are serialized on Main.
  */
-class QuickShareService : Service() {
+open class QuickShareService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var binding: Binding? = null
 
@@ -45,10 +45,10 @@ class QuickShareService : Service() {
     }
 
     private val binder = object : IQuickRadio.Stub() {
-        override fun open(owner: Long, alias: String, callback: IQuickEvents) {
+        override fun open(owner: Long, local: ByteArray, callback: IQuickEvents) {
             scope.launch {
                 release()
-                val radio = QuickRadio(this@QuickShareService, alias, callback)
+                val radio = QuickRadio(this@QuickShareService, local, callback, this@QuickShareService is DirectShareService)
                 val client = Binding(owner, callback, radio)
                 binding = client
                 try {
@@ -60,7 +60,7 @@ class QuickShareService : Service() {
             }
         }
 
-        override fun discover(owner: Long, enabled: Boolean) = command(owner) { discover(enabled) }
+        override fun discover(owner: Long, enabled: Boolean, signal: Boolean) = command(owner) { discover(enabled, signal) }
         override fun stopAdvertising(owner: Long) = command(owner) { stopAdvertising() }
         override fun send(owner: Long, session: Long, endpoint: String, alias: String, target: String, directory: String, name: String) =
             command(owner) { send(session, endpoint, alias, target, directory, name) }
@@ -82,6 +82,8 @@ class QuickShareService : Service() {
         super.onDestroy()
     }
 }
+
+class DirectShareService : QuickShareService()
 
 // Only an opaque directory ID crosses Binder. The peer never supplies a local filesystem path.
 internal fun File.quickDirectory(id: String) = File(this, UUID.fromString(id).toString()).also {

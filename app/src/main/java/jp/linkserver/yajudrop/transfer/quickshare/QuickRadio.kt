@@ -3,7 +3,6 @@ package jp.linkserver.yajudrop.transfer.quickshare
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.RemoteException
 import android.os.SystemClock
 import com.google.android.gms.common.api.ApiException
@@ -18,12 +17,13 @@ import java.util.UUID
 
 internal class QuickRadio(
     private val context: Context,
-    alias: String,
+    private val local: ByteArray,
     private val events: IQuickEvents,
+    private val direct: Boolean,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val client = Nearby.getConnectionsClient(context)
-    private val local = LinkRoles.advertise(Endpoint.encode(alias), legacy = Build.VERSION.SDK_INT <= 30)
+    private val serviceId = if (direct) context.packageName else Endpoint.SERVICE
     private val strategy = Strategy.P2P_POINT_TO_POINT
     private val workspace = Storage(context).work
     private var advertising = false
@@ -34,11 +34,11 @@ internal class QuickRadio(
     private var expectedCallback: ByteArray? = null
     private var lookup: Job? = null
     private var nextLookup = 0L
-    private val invitations = FastInitiation(context, local, ::findSender) {
+    private val invitations = FastInitiation(context, local, direct, ::findSender) {
         scope.launch {
             // Android may change the system service's advertising mode on fast initiation.
             // Re-announce our public endpoint once, after that transition has settled.
-            delay(2_800)
+            delay(if (direct) 4_000 else 2_800)
             if (advertising && active == null && lookup?.isActive != true) {
                 client.stopAdvertising()
                 advertise()
@@ -61,7 +61,7 @@ internal class QuickRadio(
                 var retries = 0
                 while (advertising) {
                     try {
-                        client.startAdvertising(local, Endpoint.SERVICE, lifecycle, options).await()
+                        client.startAdvertising(local, serviceId, lifecycle, options).await()
                         break
                     } catch (e: ApiException) {
                         if (listening || active != null || retries == 2) throw e
@@ -83,7 +83,7 @@ internal class QuickRadio(
 
     private var listening = false
 
-    fun discover(enabled: Boolean) {
+    fun discover(enabled: Boolean, signal: Boolean = false) {
         if (!enabled) {
             invitations.stopSignal()
             discoveryJob?.cancel()
@@ -98,7 +98,7 @@ internal class QuickRadio(
         lookup?.cancel()
         clients.clear()
         discoveryJob = scope.launch {
-            invitations.signal()
+            if (signal) invitations.signal()
             val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
             // Play services can report success while the stock app still owns the BLE
             // discovery slot. Refresh a silent search once. Never interrupt a visible
@@ -107,7 +107,7 @@ internal class QuickRadio(
                 val callback = Search()
                 scan = callback
                 try {
-                    withTimeout(15_000) { client.startDiscovery(Endpoint.SERVICE, callback, options).await() }
+                    withTimeout(15_000) { client.startDiscovery(serviceId, callback, options).await() }
                 } catch (e: Exception) {
                     if (!isActive || scan !== callback) return@launch
                     scan = null
@@ -130,8 +130,8 @@ internal class QuickRadio(
             private set
 
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
-            if (scan !== this || info.serviceId != Endpoint.SERVICE) return
-            if (LinkRoles.isCallback(info.endpointInfo)) return onEndpointLost(id)
+            if (scan !== this || info.serviceId != serviceId) return
+            if (LinkRoles.isCallback(info.endpointInfo) || (direct && LinkRoles.target(info.endpointInfo).isEmpty())) return onEndpointLost(id)
             val name = Endpoint.name(info.endpointInfo) ?: return onEndpointLost(id)
             if (LinkRoles.isClient(info.endpointInfo)) clients[id] = info.endpointInfo
             else clients.remove(id)
@@ -159,7 +159,7 @@ internal class QuickRadio(
             val callback = object : EndpointDiscoveryCallback() {
                 override fun onEndpointLost(id: String) {}
                 override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
-                    if (info.serviceId == Endpoint.SERVICE && LinkRoles.matches(info.endpointInfo, sender)) {
+                    if (info.serviceId == serviceId && LinkRoles.matches(info.endpointInfo, sender)) {
                         match.complete(id to info.endpointInfo)
                     }
                 }
@@ -167,7 +167,7 @@ internal class QuickRadio(
             val (id, remote) = try {
                 withTimeoutOrNull(4_500) {
                     val options = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(false).build()
-                    client.startDiscovery(Endpoint.SERVICE, callback, options).await()
+                    client.startDiscovery(serviceId, callback, options).await()
                     match.await()
                 }
             } catch (_: ApiException) {
@@ -227,7 +227,7 @@ internal class QuickRadio(
                     } else client.rejectConnection(id)
                     return
                 }
-                if (session != null || !advertising) {
+                if (session != null || !advertising || (direct && LinkRoles.target(info.endpointInfo).isEmpty())) {
                     client.rejectConnection(id)
                     return
                 }

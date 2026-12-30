@@ -38,6 +38,8 @@
         android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false">
         <service android:name=".TransferService" android:exported="false"
             android:foregroundServiceType="dataSync|connectedDevice" />
+        <service android:name=".transfer.quickshare.DirectShareService"
+            android:exported="false" android:process=":directshare" />
         <service android:name=".transfer.quickshare.QuickShareService"
             android:exported="false" android:process=":quickshare" />
         <service android:name=".data.PdfPreviewService" android:exported="false"

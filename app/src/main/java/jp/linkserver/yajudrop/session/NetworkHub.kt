@@ -5,7 +5,7 @@ import android.net.ConnectivityManager
 import android.os.SystemClock
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
-import jp.linkserver.yajudrop.transfer.quickshare.QuickShareTransport
+import jp.linkserver.yajudrop.transfer.quickshare.ShareRoutes
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.concurrent.atomic.AtomicLong
@@ -46,6 +46,12 @@ class NetworkHub(
     val quickState = quick.state.asStateFlow()
     private var searching: Route? = null
     private var lanLink: LanLink? = null
+
+    fun restoreShareListener() {
+        if (!visible() || busy() || !quick.enabled || incoming.value != null) return
+        val routes = quick.connection as? ShareRoutes ?: return
+        if (!routes.stockReady) quick.start()
+    }
 
     fun connection(route: Route) = receivers.getValue(route).connection
 
@@ -285,7 +291,7 @@ class NetworkHub(
                                 else it.copy(peers = it.peers.filterNot { p -> p.address == id })
                             }
                         }
-                        val listener = QuickShareTransport(context, name, ::found, ::lost, ::pending,
+                        val listener = ShareRoutes(context, name, ::found, ::lost, ::pending,
                             onWithdraw = { claim(it) },
                             onSearchFailure = { warn("周辺の端末を検索できません") },
                             onStop = { if (token == generation.get()) quickShareStopped() })

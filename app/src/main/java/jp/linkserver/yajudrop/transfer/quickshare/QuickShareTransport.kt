@@ -16,13 +16,15 @@ import java.util.UUID
 /** Main-process adapter. Only descriptors, decisions and counters cross the private binding. */
 internal class QuickShareTransport(
     private val context: Context,
-    private val alias: String,
+    alias: String,
     private val onFound: (Peer) -> Unit,
     private val onLost: (String) -> Unit,
     private val onOffer: (Incoming) -> Boolean,
     private val onWithdraw: (Incoming) -> Unit,
     private val onSearchFailure: () -> Unit,
     private val onStop: () -> Unit,
+    private val direct: Boolean = false,
+    private val local: ByteArray = LinkRoles.advertise(Endpoint.encode(alias), android.os.Build.VERSION.SDK_INT <= 30),
 ) : RadioTransport {
     private val owner = UUID.randomUUID().mostSignificantBits
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -55,7 +57,7 @@ internal class QuickShareTransport(
             if (!scope.isActive) return
             radio = IQuickRadio.Stub.asInterface(binder)
             try {
-                call { open(owner, alias, callback) }
+                call { open(owner, local, callback) }
             } catch (_: TransferStopped) {
                 disconnected()
             }
@@ -67,7 +69,7 @@ internal class QuickShareTransport(
     }
 
     override suspend fun start() {
-        val intent = Intent(context, QuickShareService::class.java)
+        val intent = Intent(context, if (direct) DirectShareService::class.java else QuickShareService::class.java)
         bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
         if (!bound) {
             // bindService can register the connection even when the service is unavailable.
@@ -77,16 +79,18 @@ internal class QuickShareTransport(
         withTimeout(20_000) { ready.await() }
     }
 
-    override suspend fun discover() {
+    override suspend fun discover() = discover(signal = true)
+
+    suspend fun discover(signal: Boolean) {
         if (scanning) return
-        call { discover(owner, true) }
+        call { discover(owner, true, signal) }
         scanning = true
     }
 
     override fun stopDiscovery() {
         if (!scanning) return
         scanning = false
-        runCatching { call { discover(owner, false) } }
+        runCatching { call { discover(owner, false, false) } }
     }
 
     override fun stopAdvertising() {
@@ -196,7 +200,7 @@ internal class QuickShareTransport(
         override fun started() = dispatch { ready.complete(Unit) }
         override fun unavailable() = dispatch { disconnected() }
         override fun found(endpoint: String, alias: String, target: String) = dispatch {
-            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint, quickTarget = target))
+            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint, quickTarget = target, direct = direct))
         }
         override fun lost(endpoint: String) = dispatch { if (scanning) onLost(endpoint) }
         override fun discoveryFailed() = dispatch {
@@ -212,7 +216,7 @@ internal class QuickShareTransport(
                 runCatching { call { answer(owner, session, false, "") } }
                 return@dispatch
             }
-            val item = Exchange(session, Peer(Route.QUICK_SHARE, alias, endpoint), digits,
+            val item = Exchange(session, Peer(Route.QUICK_SHARE, alias, endpoint, direct = direct), digits,
                 names.toList(), types.toList(), size)
             active = item
             if (!onOffer(item)) item.reject()

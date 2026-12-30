@@ -454,6 +454,10 @@ class QuickShareInteropTest {
                 rule.waitUntil(15_000) { hub.lanState.value.ready && hub.lanState.value.local?.alias == alias }
                 checkNotNull(hub.lanState.value.local)
             } else null
+            if (args.getString("waitForSplit") == "true") {
+                status("open split")
+                rule.waitUntil(70_000) { rule.activity.isInMultiWindowMode && app.visible && selected.value.ready }
+            }
             status("ready")
             if (route == Route.LAN) {
                 status("local ID " + checkNotNull(selected.value.local).fingerprint.take(12))
@@ -489,10 +493,17 @@ class QuickShareInteropTest {
                 rule.waitUntil(12000) { app.files.value.preview != null }
                 rule.onNode(hasText(route.title) and isSelectable()).performClick()
                 rule.onNode(hasText(route.title) and isSelected()).assertIsDisplayed()
-                rule.waitUntil(50_000) { selected.value.peers.any { it.alias == partner } }
+                rule.waitUntil(50_000) {
+                    selected.value.peers.any { it.alias == partner &&
+                        (args.getString("expectDirect") != "true" || it.direct) }
+                }
                 status("discovered")
                 val peer = selected.value.peers.single { it.alias == partner }
                 assertEquals(route, peer.route)
+                args.getString("expectDirect")?.let {
+                    assertEquals(it.toBooleanStrict(), peer.direct)
+                    status("direct sender " + peer.direct)
+                }
                 args.getString("expectYaju")?.let {
                     assertEquals(it.toBooleanStrict(), peer.quickTarget.isNotEmpty())
                     rule.onNode(hasText(peer.alias) and hasText(if (it == "true") "YajuDrop" else "Quick Share"))
@@ -539,6 +550,10 @@ class QuickShareInteropTest {
                 rule.waitUntil(args.getString("offerTimeoutMs")?.toLong() ?: 115_000) { app.hub.incoming.value != null }
                 val offer = checkNotNull(app.hub.incoming.value)
                 assertEquals(route, offer.peer.route)
+                args.getString("expectDirect")?.let {
+                    assertEquals(it.toBooleanStrict(), offer.peer.direct)
+                    status("direct receiver " + offer.peer.direct)
+                }
                 assertTrue("Unexpected sender", offer.peer.alias == partner)
                 args.getString("expectedFirst")?.let { file ->
                     assertTrue("Unexpected first attachment", offer.names.firstOrNull() == file)

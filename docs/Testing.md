@@ -237,6 +237,17 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
   10%以上転送した時点で停止させ、転送失敗、未完了の結果を公開しないこと、
   確認画面の破棄と待機の復帰を確認する。通常の試験ではプロセスを終了しない。
 
+### 純正の受信画面を開いた状態での専用経路
+
+両端末で `QuickShareInteropTest` の送受信を実行し、両方に `-e expectDirect true`、
+送信側に `-e expectYaju true` を指定する。共通LAN・USBテザリング・VPNのない状態で開始する。
+テストの起動で分割画面が解除される端末は `-e waitForSplit true` を追加し、
+`quick=open split` で純正の受信画面とテスト中のYajuDropを分割表示する。
+受信側の準備完了後に送信側を起動し、端末名と確認番号が一致した場合だけ承認する。
+承認直前と転送中の両画面の表示、`direct sender true` と `direct receiver true`、
+実バイト数、復元後のダイジェストを確認する。送受信を入れ替えて繰り返す。
+専用サービスの利用と、実際の無線媒体の確認は分けて行う。
+
 ### 従来の方式との共存
 
 `ForegroundReceiverTest#pendingLocalSendProtectsTheLinkUntilTheDecision` は、端末内で
