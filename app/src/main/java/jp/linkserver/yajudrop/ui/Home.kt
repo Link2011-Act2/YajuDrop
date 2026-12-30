@@ -410,7 +410,7 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                     modifier = timing.clip(MaterialTheme.shapes.medium).clickable {
                         if (peer.direct) linkTrace { "private peer tapped" }
-                        if (peer.route == Route.LAN) target = peer else app.begin(Action.SEND, peer)
+                        app.begin(Action.SEND, peer)
                     }
                 )
             }

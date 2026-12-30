@@ -100,17 +100,18 @@ class InteropTest {
             if (args.getString("discovery") == "true") {
                 rule.waitUntil(35000) { receiver() != null }
                 val remote = checkNotNull(receiver())
-                rule.onNodeWithText("$host ・ ${remote.fingerprint.take(12)}").performScrollTo().performClick()
+                assertEquals("YajuDrop-QA", remote.alias)
+                rule.onNodeWithText("$host:$port").performScrollTo().performClick()
+                rule.onNodeWithText("YajuDrop-QA に送信").assertDoesNotExist()
             } else {
                 rule.onNodeWithText("IPアドレスで接続").performScrollTo().performClick()
                 rule.onNode(hasSetTextAction()).performTextInput("$host:$port")
                 rule.onNodeWithText("接続").performClick()
+                rule.waitUntil(15000) { rule.onAllNodesWithText("YajuDrop-QA に送信").fetchSemanticsNodes().isNotEmpty() }
+                val peer = checkNotNull(receiver())
+                rule.onNodeWithText("$host\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}").assertIsDisplayed()
+                rule.onNodeWithText("送信").performClick()
             }
-            rule.waitUntil(15000) { rule.onAllNodesWithText("YajuDrop-QA に送信").fetchSemanticsNodes().isNotEmpty() }
-            val peer = checkNotNull(receiver())
-            assertEquals("YajuDrop-QA", peer.alias)
-            rule.onNodeWithText("$host\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}").assertIsDisplayed()
-            rule.onNodeWithText("送信").performClick()
             rule.waitUntil(100000) { app.frame.value?.phase?.ended == true }
             assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
             assertEquals(Preset.MUR.aspectRatio, checkNotNull(app.frame.value?.coverRatio), .001f)
