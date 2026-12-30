@@ -45,7 +45,7 @@ class ForegroundReceiverTest {
     }
 
     // Discovered peers also have a transport subtitle. Match only the route selector.
-    private fun mode(route: Route) = rule.onNode(hasText(route.title) and isSelectable())
+    private fun mode(route: Route) = rule.onNode(hasText(app.getString(route.titleRes)) and isSelectable())
 
     private fun selectFile() {
         val test = File(app.cacheDir, "near-$nonce.txt").apply { writeText("Quick Share") }
@@ -74,7 +74,7 @@ class ForegroundReceiverTest {
         rule.onNodeWithText("受信待機中").assertIsDisplayed()
         rule.onNodeWithContentDescription("端末情報").performClick()
         for (route in listOf(Route.LAN, Route.QUICK_SHARE)) {
-            rule.onNode(hasText(route.title) and hasContentDescription("受信待機中")).assertIsDisplayed()
+            rule.onNode(hasText(app.getString(route.titleRes)) and hasContentDescription("受信待機中")).assertIsDisplayed()
         }
         val local = app.hub.lanState.value.local!!
         rule.onNodeWithText("${local.address}:${local.port}", substring = true).assertIsDisplayed()

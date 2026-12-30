@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop.transfer.lan
 
+import jp.linkserver.yajudrop.R
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -72,7 +73,7 @@ class LanTransport(
             }
         } catch (_: Exception) {
             closeMulticast()
-            problem("自動検出を開始できません。IPアドレスで接続できます")
+            problem(context.getString(R.string.lan_discovery_unavailable))
         }
         return host.me
     }
@@ -82,7 +83,7 @@ class LanTransport(
         try {
             socket.send(DatagramPacket(bytes, bytes.size, group, PORT))
         } catch (_: java.io.IOException) {
-            if (!socket.isClosed) problem("端末を検索できません。Wi-Fiを確認してください")
+            if (!socket.isClosed) problem(context.getString(R.string.lan_discovery_failed))
         }
     }
 
@@ -93,7 +94,7 @@ class LanTransport(
             try {
                 socket.receive(packet)
             } catch (_: java.io.IOException) {
-                if (!socket.isClosed) problem("端末の検索が停止しました")
+                if (!socket.isClosed) problem(context.getString(R.string.lan_discovery_stopped))
                 return
             }
             if (!packet.address.isLocal()) continue

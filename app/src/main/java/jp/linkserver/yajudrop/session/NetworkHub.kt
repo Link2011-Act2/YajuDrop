@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop.session
 
+import jp.linkserver.yajudrop.R
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.SystemClock
@@ -109,7 +110,7 @@ class NetworkHub(
         })
     }
 
-    private fun wifiUnavailable() = Discovery(Route.LAN, retryable = false, warning = "Wi-Fiに接続してください")
+    private fun wifiUnavailable() = Discovery(Route.LAN, retryable = false, warning = context.getString(R.string.connect_wifi))
 
     /** The send filter never owns a receiver. A missing permission disables only its route. */
     fun listen(allowed: Set<Route>, routes: Set<Route>, refresh: Boolean = false) {
@@ -227,7 +228,7 @@ class NetworkHub(
                         transport.discover()
                     } catch (_: Exception) {
                         if (isActive && connection === transport) state.update {
-                            it.copy(warning = "周辺の端末を検索できません")
+                            it.copy(warning = context.getString(R.string.discovery_failed))
                         }
                     }
                 }
@@ -259,7 +260,7 @@ class NetworkHub(
             when {
                 busy() -> restartRequired = true
                 !enabled || !visible() -> stop()
-                recent -> stop(Discovery(route, warning = "${route.title}が停止しました"))
+                recent -> stop(Discovery(route, warning = context.getString(R.string.route_stopped, context.getString(route.titleRes))))
                 else -> {
                     lastRadioRestart = now
                     start(recovering = true)
@@ -318,7 +319,7 @@ class NetworkHub(
                             scope.launch failure@{
                                 if (token != generation.get()) return@failure
                                 if (busy()) restartRequired = true
-                                else stop(Discovery(route, warning = "受信が停止しました"))
+                                else stop(Discovery(route, warning = context.getString(R.string.receiver_stopped)))
                             }
                         }
                         transport = listener
@@ -338,11 +339,11 @@ class NetworkHub(
                         } else {
                             if (com.google.android.gms.common.GoogleApiAvailabilityLight.getInstance()
                                     .isGooglePlayServicesAvailable(context) != com.google.android.gms.common.ConnectionResult.SUCCESS) {
-                                state.value = Discovery(route, warning = "Google Play開発者サービスが必要です", retryable = false)
+                                state.value = Discovery(route, warning = context.getString(R.string.play_services_required), retryable = false)
                                 return@launch
                             }
                             QuickShareTransport(context, name, { if (!it.yaju) found(it) }, ::lost, ::pending,
-                                { claim(it) }, { warn("周辺の端末を検索できません") }, stopped, local = info)
+                                { claim(it) }, { warn(context.getString(R.string.discovery_failed)) }, stopped, local = info)
                         }
                         transport = listener
                         startingRadio = listener
@@ -363,9 +364,9 @@ class NetworkHub(
                     if (isActive && token == generation.get()) {
                         state.value = if (e is java.net.NoRouteToHostException) wifiUnavailable()
                         else Discovery(route, warning = when {
-                            e is SecurityException -> "設定で付近のデバイスへのアクセスを許可してください"
-                            route != Route.LAN -> "BluetoothとWi-Fi、位置情報の設定を確認してください"
-                            else -> "接続できません。Wi-Fiを確認してください"
+                            e is SecurityException -> context.getString(R.string.nearby_permission_settings)
+                            route != Route.LAN -> context.getString(R.string.check_radios)
+                            else -> context.getString(R.string.check_wifi)
                         })
                     }
                 }
@@ -386,7 +387,7 @@ class NetworkHub(
                 }
             } catch (_: Exception) {
                 if (stillSelecting()) lan.state.update {
-                    it.copy(warning = "接続できません。相手のIPアドレスと受信設定を確認してください")
+                    it.copy(warning = context.getString(R.string.check_ip))
                 }
             }
         }

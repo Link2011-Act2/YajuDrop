@@ -80,7 +80,7 @@ class QuickShareInteropTest {
             val misses = mutableListOf<Int>()
             for (round in 1..rounds) {
                 val start = android.os.SystemClock.elapsedRealtime()
-                rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
+                rule.onNode(hasText(app.getString(Route.QUICK_SHARE.titleRes)) and isSelectable()).performClick()
                 rule.waitUntil(30_000) {
                     hub.quickState.value.peers.any { it.alias == partner } ||
                         android.os.SystemClock.elapsedRealtime() - start >= 25_000
@@ -90,7 +90,7 @@ class QuickShareInteropTest {
                 if (!found) misses += round
                 status("scan $round found=$found in ${elapsed}ms")
                 assertTrue(hub.quickState.value.peers.all { it.route == Route.QUICK_SHARE })
-                rule.onNode(hasText(Route.LAN.title) and isSelectable()).performClick()
+                rule.onNode(hasText(app.getString(Route.LAN.titleRes)) and isSelectable()).performClick()
                 rule.waitUntil(5_000) { !radio.scanning && hub.quickState.value.peers.isEmpty() }
                 assertSame(radio, hub.connection(Route.QUICK_SHARE))
                 assertTrue(hub.quickState.value.ready)
@@ -171,7 +171,7 @@ class QuickShareInteropTest {
             rule.onNodeWithText("Wi-Fiに接続してください").assertIsDisplayed()
             rule.onNodeWithContentDescription("端末を再検索").assertDoesNotExist()
             rule.onNodeWithText("IPアドレスで接続").assertDoesNotExist()
-            rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
+            rule.onNode(hasText(app.getString(Route.QUICK_SHARE.titleRes)) and isSelectable()).performClick()
             rule.waitUntil(5_000) { radio.scanning }
             assertEquals(network, manager.activeNetwork)
             assertNull(hub.connection(Route.LAN))
@@ -186,7 +186,7 @@ class QuickShareInteropTest {
     @Test fun wifiHandoverRetainsRadioListeners() {
         Assume.assumeTrue(args.getString("switchWifi") == "true")
         withSelectedFile { hub, radio ->
-            rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
+            rule.onNode(hasText(app.getString(Route.QUICK_SHARE.titleRes)) and isSelectable()).performClick()
             rule.waitUntil(20_000) { radio.scanning && hub.lanState.value.ready }
             val lan = checkNotNull(hub.connection(Route.LAN))
             fun verifyRadios() {
@@ -213,12 +213,12 @@ class QuickShareInteropTest {
         Assume.assumeTrue(args.getString("sendBeacon") == "true")
         withSelectedFile { hub, radio ->
             assertFalse(radio.scanning)
-            rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
+            rule.onNode(hasText(app.getString(Route.QUICK_SHARE.titleRes)) and isSelectable()).performClick()
             rule.waitUntil(5_000) { radio.scanning }
             status("searching")
             // Keep the actual search screen visible for a separate phone to sample BLE.
             android.os.SystemClock.sleep(5_000)
-            rule.onNode(hasText(Route.LAN.title) and isSelectable()).performClick()
+            rule.onNode(hasText(app.getString(Route.LAN.titleRes)) and isSelectable()).performClick()
             rule.waitUntil(5_000) { !radio.scanning && hub.quickState.value.peers.isEmpty() }
             status("stopped")
         }
@@ -238,7 +238,7 @@ class QuickShareInteropTest {
         Assume.assumeTrue(args.getString("restartQuick") == "true")
         withSelectedFile { hub, radio ->
             val lan = hub.connection(Route.LAN)
-            rule.onNode(hasText(Route.QUICK_SHARE.title) and isSelectable()).performClick()
+            rule.onNode(hasText(app.getString(Route.QUICK_SHARE.titleRes)) and isSelectable()).performClick()
             rule.waitUntil(8_000) { radio.scanning }
             stopTestRadio()
             rule.waitUntil(8_000) { hub.connection(Route.QUICK_SHARE) !== radio }
@@ -524,11 +524,11 @@ class QuickShareInteropTest {
                 rule.runOnUiThread { app.select(saved.map { it.uri }) }
                 rule.waitUntil(12000) { app.files.value.preview != null }
                 if (automatic) {
-                    Route.entries.forEach { rule.onNode(hasText(it.title) and isSelectable()).assertDoesNotExist() }
+                    Route.entries.forEach { rule.onNode(hasText(app.getString(it.titleRes)) and isSelectable()).assertDoesNotExist() }
                     rule.waitUntil(15_000) { (hub.connection(Route.QUICK_SHARE) as? RadioTransport)?.scanning == true }
                 } else {
-                    rule.onNode(hasText(route.title) and isSelectable()).performClick()
-                    rule.onNode(hasText(route.title) and isSelected()).assertIsDisplayed()
+                    rule.onNode(hasText(app.getString(route.titleRes)) and isSelectable()).performClick()
+                    rule.onNode(hasText(app.getString(route.titleRes)) and isSelected()).assertIsDisplayed()
                 }
                 rule.waitUntil(50_000) {
                     selected.value.peers.any { it.alias == partner &&
@@ -555,7 +555,7 @@ class QuickShareInteropTest {
                 }
                 args.getString("expectYaju")?.let {
                     assertEquals(it.toBooleanStrict(), peer.yaju)
-                    rule.onNode(hasText(peer.alias) and hasText(peer.label))
+                    rule.onNode(hasText(peer.alias) and hasText(app.getString(peer.labelRes)))
                         .performScrollTo().assertIsDisplayed()
                 }
                 if (route == Route.LAN) {
@@ -860,7 +860,7 @@ class QuickShareInteropTest {
         fun transferNotice() = manager.activeNotifications.singleOrNull {
             it.id == TransferService.PROGRESS_ID
         }?.notification?.takeIf {
-            it.extras.getString(Notification.EXTRA_TITLE) == before.status &&
+            it.extras.getString(Notification.EXTRA_TITLE) == app.getString(before.statusRes) &&
                 it.extras.getInt(Notification.EXTRA_PROGRESS) > 0
         }
         rule.waitUntil(8_000) { transferNotice() != null }
@@ -868,7 +868,7 @@ class QuickShareInteropTest {
         val shown = notification.extras.getInt(Notification.EXTRA_PROGRESS)
         assertEquals(100, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
         assertEquals(Notification.CATEGORY_PROGRESS, notification.category)
-        assertEquals("${route.title} · $shown%", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("${app.getString(route.titleRes)} · $shown%", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertTrue(notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0)
         assertEquals(app.packageName, notification.contentIntent.creatorPackage)
         val action = checkNotNull(notification.actions).single { it.title.toString() == "キャンセル" }

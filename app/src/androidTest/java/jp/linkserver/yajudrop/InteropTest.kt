@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference
 class InteropTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
-    private fun mode(route: Route) = rule.onNode(hasText(route.title) and isSelectable())
+    private fun mode(route: Route) = rule.onNode(hasText(rule.activity.getString(route.titleRes)) and isSelectable())
 
     @Test fun clipboardToSelectedLanPeer() {
         val args = InstrumentationRegistry.getArguments()
@@ -124,7 +124,7 @@ class InteropTest {
             mode(Route.LAN).assertIsSelected()
             // Use a nearly square preset so a fixed landscape frame cannot pass this check.
             rule.onNode(hasScrollToIndexAction()).performScrollToIndex(Preset.MUR.ordinal)
-            rule.onNodeWithContentDescription(Preset.MUR.title).performClick().assertIsSelected()
+            rule.onNodeWithContentDescription(app.getString(Preset.MUR.titleRes)).performClick().assertIsSelected()
             fun receiver() = app.hub.lanState.value.peers.firstOrNull { it.address == host && it.port == port }
             if (args.getString("discovery") == "true") {
                 rule.waitUntil(35000) { receiver() != null }

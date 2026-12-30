@@ -1,19 +1,21 @@
 package jp.linkserver.yajudrop.data
 
+import androidx.annotation.StringRes
+import jp.linkserver.yajudrop.R
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
-enum class Preset(val id: String, val title: String, width: Int, height: Int) {
-    YAJU("yaju", "野獣先輩", 600, 456),
-    IKISUGI("ikisugi", "イキスギィ！", 200, 150),
-    MUR("mur", "MUR", 190, 175),
-    YARIMASU("yarimasu", "やりますねぇ！", 360, 270),
-    KBTIT("kbtit", "KBTIT", 481, 363),
-    NKTIDKSG("nktidksg", "NKTIDKSG", 484, 460),
-    AKIRA("akira", "変態オナニー青年アキラ", 720, 528);
+enum class Preset(val id: String, @get:StringRes val titleRes: Int, width: Int, height: Int) {
+    YAJU("yaju", R.string.preset_yaju, 600, 456),
+    IKISUGI("ikisugi", R.string.preset_ikisugi, 200, 150),
+    MUR("mur", R.string.preset_mur, 190, 175),
+    YARIMASU("yarimasu", R.string.preset_yarimasu, 360, 270),
+    KBTIT("kbtit", R.string.preset_kbtit, 481, 363),
+    NKTIDKSG("nktidksg", R.string.preset_nktidksg, 484, 460),
+    AKIRA("akira", R.string.preset_akira, 720, 528);
 
     // Reserve the final size before the preview is decoded, including during file staging.
     val aspectRatio = width.toFloat() / height

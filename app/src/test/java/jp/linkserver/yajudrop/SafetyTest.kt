@@ -6,7 +6,7 @@ import jp.linkserver.yajudrop.data.displayFileName
 import jp.linkserver.yajudrop.session.Action
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
-import jp.linkserver.yajudrop.ui.fileTypeLabel
+import jp.linkserver.yajudrop.ui.fileExtension
 import jp.linkserver.yajudrop.ui.flight
 import jp.linkserver.yajudrop.ui.tileTime
 import org.junit.Assert.*
@@ -16,18 +16,18 @@ class SafetyTest {
     @Test fun deviceNamesKeepOneLineAndWholeEmojiBesideTheVerificationCode() {
         val family = "👨‍👩‍👧"
         assertEquals("端末$family", " \u061c端\u200e末\u2028$family\u2066 ".displayName())
-        assertEquals("名前のない端末", "\u200b\u200f\u2069".displayName())
+        assertEquals("", "\u200b\u200f\u2069".displayName())
         assertEquals("a".repeat(31), ("a".repeat(31) + "🌐").aliasInput())
         assertEquals("a".repeat(79), ("a".repeat(79) + "🌐").displayName())
         assertEquals("a".repeat(78) + "🌐", ("a".repeat(78) + "🌐").displayName())
     }
 
     @Test fun fileTypeUsesTheLastExtensionOrAPlainLabel() {
-        assertEquals("XLSX ファイル", fileTypeLabel("売上.12月.xLsX"))
-        assertEquals("7Z ファイル", fileTypeLabel("資料.7z"))
-        assertEquals("SQLITE ファイル", fileTypeLabel("data.sqlite"))
+        assertEquals("XLSX", fileExtension("売上.12月.xLsX"))
+        assertEquals("7Z", fileExtension("資料.7z"))
+        assertEquals("SQLITE", fileExtension("data.sqlite"))
         for (name in listOf("README", ".env", "名前.", "報告.2026 年", "test.x\nls")) {
-            assertEquals(name, "ファイル", fileTypeLabel(name))
+            assertNull(name, fileExtension(name))
         }
     }
 

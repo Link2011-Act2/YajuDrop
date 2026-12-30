@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop.session
 
+import jp.linkserver.yajudrop.R
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
 import jp.linkserver.yajudrop.transfer.quickshare.*
@@ -19,10 +20,10 @@ class DestinationsTest {
         val stock = Discovery(Route.QUICK_SHARE).withPeer(Peer(Route.QUICK_SHARE, "Phone", "stock"))
         val direct = quickPeer.copy(route = Route.NEARBY, direct = true)
         val nearby = Discovery(Route.NEARBY).withPeer(direct)
-        assertEquals("YajuDrop Nearby", direct.label)
-        assertEquals("YajuDrop LocalSend", lanPeer.label)
-        assertEquals("LocalSend", lanPeer.copy(yajuModel = false).label)
-        assertEquals("Quick Share", stock.peers.single().label)
+        assertEquals(R.string.peer_nearby, direct.labelRes)
+        assertEquals(R.string.peer_lan, lanPeer.labelRes)
+        assertEquals(R.string.route_lan, lanPeer.copy(yajuModel = false).labelRes)
+        assertEquals(R.string.route_quick, stock.peers.single().labelRes)
         assertEquals(listOf(direct), destinations(lan, stock, Route.NEARBY, nearby))
         assertEquals(stock.peers, destinations(lan, stock, Route.QUICK_SHARE, nearby))
         assertEquals(listOf(lanPeer) + stock.peers, destinations(lan, stock, null, nearby))

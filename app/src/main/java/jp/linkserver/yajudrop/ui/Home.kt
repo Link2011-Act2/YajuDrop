@@ -1,5 +1,7 @@
 package jp.linkserver.yajudrop.ui
 
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import android.graphics.Bitmap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import jp.linkserver.pyrite.screen.PyriteScreenScaffold
 import jp.linkserver.yajudrop.*
+import jp.linkserver.yajudrop.R
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.*
@@ -51,8 +54,8 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
         ?: states.takeIf { it.none { route -> route.ready || route.starting } }
             ?.mapNotNull { it.warning }?.joinToString("\n")?.ifEmpty { null }
     val state = rememberSaveableStateHolder()
-    PyriteScreenScaffold(if (tab == Tab.SEND) "YajuDrop" else tab.label, actions = {
-        IconButton(openSettings) { Icon(Icons.Default.Settings, "設定") }
+    PyriteScreenScaffold(if (tab == Tab.SEND) stringResource(R.string.app_name) else stringResource(tab.labelRes), actions = {
+        IconButton(openSettings) { Icon(Icons.Default.Settings, stringResource(R.string.settings)) }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -69,12 +72,12 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
                             if (convert || !empty && filter != null) Spacer(Modifier.height(16.dp))
                             if (convert) {
-                                PairButtons(listOf("PNGに変換", "元に戻す"), if (extract) 1 else 0, reduced) {
+                                PairButtons(listOf(stringResource(R.string.encode), stringResource(R.string.restore)), if (extract) 1 else 0, reduced) {
                                     onExtract(it == 1)
                                 }
                             } else if (!empty && filter != null) {
                                 val routes = Route.entries
-                                PairButtons(routes.map { it.title }, routes.indexOf(options.route), reduced, network = true) {
+                                PairButtons(routes.map { stringResource(it.titleRes) }, routes.indexOf(options.route), reduced, network = true) {
                                     changeRoute(routes[it])
                                 }
                             }
@@ -99,7 +102,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                     } else if (!convert && (empty || filter == Route.QUICK_SHARE) &&
                                         !quick.ready && quick.warning != null &&
                                         androidx.activity.compose.LocalActivity.current?.isInMultiWindowMode == true) {
-                                        Hint("Quick Shareの受信画面を閉じてください")
+                                        Hint(stringResource(R.string.close_quick_share))
                                     } else if (!convert && !empty && warning != null) {
                                         Hint(warning)
                                     }
@@ -109,7 +112,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                             modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
                                             Glyph(if (restore) Symbol.FILE else Symbol.PLUS)
                                             Spacer(Modifier.width(10.dp))
-                                            Text(if (restore) "PNGを選ぶ" else "ファイルを選ぶ",
+                                            Text(if (restore) stringResource(R.string.choose_png) else stringResource(R.string.choose_file),
                                                 style = MaterialTheme.typography.titleMedium)
                                         }
                                         else -> Selected(selection, restore, pick, { index ->
@@ -126,10 +129,10 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                             enabled = !extract || selection.sources.size == 1) {
                                             Glyph(Symbol.CONVERT)
                                             Spacer(Modifier.width(10.dp))
-                                            Text(if (extract) "復元して保存" else "PNGに変換して保存",
+                                            Text(if (extract) stringResource(R.string.restore_save) else stringResource(R.string.encode_save),
                                                 style = MaterialTheme.typography.titleMedium)
                                         }
-                                        if (extract && selection.sources.size != 1) Hint("復元するPNGを1枚選んでください")
+                                        if (extract && selection.sources.size != 1) Hint(stringResource(R.string.choose_single_png))
                                     }
                                     if (!convert && !empty && (access == null || states.any { it.ready })) {
                                         Destinations(app, filter, states, destinations(lan, quick, filter, nearby), tap, search)
@@ -143,7 +146,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
             NavigationBar(containerColor = colors.surfaceContainer, tonalElevation = 0.dp) {
                 Tab.entries.forEach { item ->
                     NavigationBarItem(selected = tab == item, onClick = { onTab(item) },
-                        icon = { Glyph(item.symbol) }, label = { Text(item.label) })
+                        icon = { Glyph(item.symbol) }, label = { Text(stringResource(item.labelRes)) })
                 }
             }
         }
@@ -203,11 +206,11 @@ private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit
     val colors = MaterialTheme.colorScheme
     val ready = states.filter { it.ready }
     val status = when {
-        ready.size == states.size -> "受信待機中"
-        ready.size == 1 -> "${ready.first().route.title}で受信待機中"
-        ready.isNotEmpty() -> "${ready.size}方式で受信待機中"
-        states.any { it.starting } -> "準備中"
-        states.any { it.warning != null } -> "受信できません"
+        ready.size == states.size -> stringResource(R.string.listening)
+        ready.size == 1 -> stringResource(R.string.listening_route, stringResource(ready.first().route.titleRes))
+        ready.isNotEmpty() -> pluralStringResource(R.plurals.listening_routes, ready.size, ready.size)
+        states.any { it.starting } -> stringResource(R.string.preparing)
+        states.any { it.warning != null } -> stringResource(R.string.unavailable)
         else -> null
     }
     var details by rememberSaveable { mutableStateOf(false) }
@@ -215,12 +218,12 @@ private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit
         Text(alias, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (status != null) {
-            Row(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(onClickLabel = "端末情報") { details = true }
+            Row(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(onClickLabel = stringResource(R.string.device_info)) { details = true }
                 .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(8.dp).background(if (ready.isNotEmpty()) colors.primary else colors.outline, CircleShape))
                 Text(status, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                Icon(Icons.Default.Info, "端末情報", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                Icon(Icons.Default.Info, stringResource(R.string.device_info), Modifier.size(18.dp), tint = colors.onSurfaceVariant)
             }
         }
     }
@@ -232,23 +235,23 @@ private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit
                         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(state.route.title, style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(state.route.titleRes), style = MaterialTheme.typography.titleMedium)
                             if (state.ready) {
                                 Spacer(Modifier.weight(1f))
-                                Icon(Icons.Default.Check, "受信待機中", tint = colors.primary)
+                                Icon(Icons.Default.Check, stringResource(R.string.listening), tint = colors.primary)
                             } else {
                                 val label = when {
-                                    state.starting -> "準備中"
-                                    state.warning == null -> "権限が必要です"
+                                    state.starting -> stringResource(R.string.preparing)
+                                    state.warning == null -> stringResource(R.string.permission_needed)
                                     !state.retryable -> state.warning
-                                    else -> "未接続"
+                                    else -> stringResource(R.string.disconnected)
                                 }
                                 Text(label, style = MaterialTheme.typography.bodyMedium,
                                     color = colors.onSurfaceVariant)
                             }
                         }
                         state.local?.let { peer ->
-                            Text("${peer.address}:${peer.port}\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}")
+                            Text(stringResource(R.string.device_endpoint, peer.address, peer.port.toString(), peer.fingerprint.take(12).chunked(4).joinToString(" ")))
                         }
                         if (state.retryable) state.warning?.let { Hint(it) }
                     }
@@ -256,10 +259,10 @@ private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit
             },
             dismissButton = {
                 if (states.any { !it.ready && it.retryable && it.warning != null }) {
-                    TextButton(retry) { Text("再接続") }
+                    TextButton(retry) { Text(stringResource(R.string.reconnect)) }
                 }
             },
-            confirmButton = { TextButton({ details = false }) { Text("閉じる") } })
+            confirmButton = { TextButton({ details = false }) { Text(stringResource(R.string.close)) } })
     }
 }
 
@@ -284,32 +287,33 @@ private fun Selected(selection: Selection, restore: Boolean, pick: () -> Unit, r
                 is FilePreview.Image -> {
                     val image = preview.bitmap
                     if (restore) {
-                        Image(image.asImageBitmap(), "プレビュー", Modifier.align(Alignment.CenterHorizontally)
+                        Image(image.asImageBitmap(), stringResource(R.string.preview), Modifier.align(Alignment.CenterHorizontally)
                             .heightIn(max = 240.dp).aspectRatio(image.width.toFloat() / image.height)
                             .clip(MaterialTheme.shapes.medium), contentScale = ContentScale.Fit)
-                    } else Photo(image, "プレビュー",
+                    } else Photo(image, stringResource(R.string.preview),
                         Modifier.fillMaxWidth().height(154.dp).clip(MaterialTheme.shapes.medium))
                 }
                 null -> Unit
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                    Text(if (sources.first().pastedText != null) "クリップボード" else sources.first().name, style = MaterialTheme.typography.titleMedium, maxLines = 2,
+                    Text(if (sources.first().pastedText != null) stringResource(R.string.clipboard) else sources.first().name, style = MaterialTheme.typography.titleMedium, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
-                    Text("${sources.size}個" + if (sources.all { it.size != null })
-                        " ・ ${amount(sources.sumOf { it.size!! })}" else "", style = MaterialTheme.typography.bodySmall)
+                    val count = pluralStringResource(R.plurals.item_count, sources.size, sources.size)
+                    Text(if (sources.all { it.size != null })
+                        stringResource(R.string.with_size, count, amount(sources.sumOf { it.size!! })) else count, style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(pick) { Text("変更") }
-                IconButton(clear) { Icon(Icons.Default.Close, "選択を解除") }
+                TextButton(pick) { Text(stringResource(R.string.change)) }
+                IconButton(clear) { Icon(Icons.Default.Close, stringResource(R.string.clear_selection)) }
             }
             if (sources.size > 1) {
-                FilledTonalButton({ review = true }, Modifier.fillMaxWidth()) { Text("選択したファイルを確認") }
+                FilledTonalButton({ review = true }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.review_selection)) }
             }
         }
     }
     if (review && sources.size > 1) {
         ModalBottomSheet(onDismissRequest = { review = false }) {
-            Text("選択したファイル", style = MaterialTheme.typography.titleLarge,
+            Text(stringResource(R.string.selected_files), style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
             LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding()) {
                 itemsIndexed(sources) { index, source ->
@@ -321,7 +325,7 @@ private fun Selected(selection: Selection, restore: Boolean, pick: () -> Unit, r
                             IconButton({
                                 review = false
                                 remove(index)
-                            }) { Icon(Icons.Default.Close, "${source.name} を選択から外す") }
+                            }) { Icon(Icons.Default.Close, stringResource(R.string.remove_file, source.name)) }
                         })
                 }
             }
@@ -346,17 +350,18 @@ private fun PresetStrip(selected: Preset, change: (Preset) -> Unit) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (selected.ordinal - 1).coerceAtLeast(0))
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("表紙", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.actor), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(12.dp))
-            Text(selected.title, color = colors.primary, style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(selected.titleRes), color = colors.primary, style = MaterialTheme.typography.labelLarge)
         }
         LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(Preset.entries, key = { it.id }) { preset ->
+                val title = stringResource(preset.titleRes)
                 val isSelected = preset == selected
                 val shape = RoundedCornerShape(19.dp)
                 Surface(selected = isSelected, onClick = { change(preset) }, shape = shape,
                     border = if (isSelected) BorderStroke(3.dp, colors.primary) else null,
-                    modifier = Modifier.semantics { contentDescription = preset.title }) {
+                    modifier = Modifier.semantics { contentDescription = title }) {
                     PresetPreview(preset, Modifier.height(70.dp))
                 }
             }
@@ -373,19 +378,19 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
     var target by remember(filter, local) { mutableStateOf<Peer?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("送信先", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            IconButton(search) { Icon(Icons.Default.Refresh, "端末を再検索") }
+            Text(stringResource(R.string.destination), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            IconButton(search) { Icon(Icons.Default.Refresh, stringResource(R.string.search_again)) }
         }
         if (peers.isEmpty() && states.any { it.starting }) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
         else if (peers.isEmpty() && states.any { it.ready && it.warning == null }) {
             Hint(when (states.filter { it.ready }.singleOrNull()?.route) {
-                null -> "相手の端末でYajuDrop、LocalSend、またはQuick Shareの受信画面を開いてください"
-                Route.LAN -> "同じWi-Fiで相手のアプリを開いてください"
-                Route.NEARBY -> "相手の端末でYajuDropを開いてください"
-                Route.QUICK_SHARE -> "相手の端末でQuick Shareの受信画面を開いてください"
+                null -> stringResource(R.string.search_hint)
+                Route.LAN -> stringResource(R.string.search_lan_hint)
+                Route.NEARBY -> stringResource(R.string.search_nearby_hint)
+                Route.QUICK_SHARE -> stringResource(R.string.search_quick_hint)
             })
         }
-        if (tap) Hint("端末をかざしても送信できます")
+        if (tap) Hint(stringResource(R.string.tap_hint))
         peers.forEach { peer ->
             key(peer.key, peer.quickTarget) {
                 val timing = if (BuildConfig.DEBUG && peer.direct) remember(peer.direct) {
@@ -404,20 +409,20 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
                 }
             }
         }
-        if (local != null) TextButton({ manual = true }) { Text("IPアドレスで接続") }
+        if (local != null) TextButton({ manual = true }) { Text(stringResource(R.string.connect_ip)) }
     }
     if (manual) {
         var value by rememberSaveable { mutableStateOf("") }
         val ip = value.substringBefore(':').trim()
         val port = value.substringAfter(':', PORT.toString()).toIntOrNull()
-        AlertDialog(onDismissRequest = { manual = false }, title = { Text("送信先を追加") },
-            text = { OutlinedTextField(value, { value = it }, singleLine = true, label = { Text("IPアドレスとポート") },
-                placeholder = { Text("192.168.1.2:53317") }) },
+        AlertDialog(onDismissRequest = { manual = false }, title = { Text(stringResource(R.string.add_destination)) },
+            text = { OutlinedTextField(value, { value = it }, singleLine = true, label = { Text(stringResource(R.string.address_port)) },
+                placeholder = { Text(stringResource(R.string.endpoint_example)) }) },
             confirmButton = { TextButton({
                 manual = false
                 app.hub.connect(ip, port!!) { target = it }
-            }, enabled = port in 1..65535 && ip.matches(Regex("[0-9.]{7,15}"))) { Text("接続") } },
-            dismissButton = { TextButton({ manual = false }) { Text("キャンセル") } })
+            }, enabled = port in 1..65535 && ip.matches(Regex("[0-9.]{7,15}"))) { Text(stringResource(R.string.connect)) } },
+            dismissButton = { TextButton({ manual = false }) { Text(stringResource(R.string.cancel)) } })
     }
     target?.let { peer ->
         SendConfirm(peer, { target = null; app.begin(Action.SEND, peer) }, { target = null })
@@ -426,42 +431,44 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
 
 @Composable
 fun SendConfirm(peer: Peer, send: () -> Unit, dismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text("${peer.alias} に送信") },
-        text = { Text("${peer.address}\n端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}") },
-        confirmButton = { Button(send) { Text("送信") } },
-        dismissButton = { TextButton(dismiss) { Text("キャンセル") } })
+    val name = peer.alias.ifEmpty { stringResource(R.string.device_unnamed) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.send_to, name)) },
+        text = { Text(stringResource(R.string.device_identity, peer.address, peer.fingerprint.take(12).chunked(4).joinToString(" "))) },
+        confirmButton = { Button(send) { Text(stringResource(R.string.send)) } },
+        dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable
 internal fun DestinationCard(peer: Peer, modifier: Modifier = Modifier, send: () -> Unit) {
+    val name = peer.alias.ifEmpty { stringResource(R.string.device_unnamed) }
     var details by remember(peer.key) { mutableStateOf(false) }
     ListItem(
-        content = { Text(peer.alias, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        content = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         leadingContent = { DeviceGlyph(peer.yaju) },
-        supportingContent = { Text(peer.label) },
+        supportingContent = { Text(stringResource(peer.labelRes)) },
         trailingContent = {
-            IconButton({ details = true }) { Icon(Icons.Default.Info, "端末の詳細") }
+            IconButton({ details = true }) { Icon(Icons.Default.Info, stringResource(R.string.device_details)) }
         },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         modifier = modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = send)
     )
     if (details) AlertDialog(
         onDismissRequest = { details = false },
-        title = { Text(peer.alias, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        title = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(peer.label)
+                Text(stringResource(peer.labelRes))
                 if (peer.route == Route.LAN) {
-                    Text("IPアドレス  ${peer.address}")
-                    Text("ポート  ${peer.port}")
-                    if (peer.fingerprint.isNotBlank()) Text("端末ID  ${peer.fingerprint.take(12).chunked(4).joinToString(" ")}")
+                    Text(stringResource(R.string.ip_address, peer.address))
+                    Text(stringResource(R.string.port_number, peer.port.toString()))
+                    if (peer.fingerprint.isNotBlank()) Text(stringResource(R.string.device_id, peer.fingerprint.take(12).chunked(4).joinToString(" ")))
                 } else {
                     val id = peer.discoveryId.ifBlank { peer.address }
-                    if (id.isNotBlank()) Text("一時ID  $id")
+                    if (id.isNotBlank()) Text(stringResource(R.string.temporary_id, id))
                 }
             }
         },
-        confirmButton = { TextButton({ details = false }) { Text("閉じる") } }
+        confirmButton = { TextButton({ details = false }) { Text(stringResource(R.string.close)) } }
     )
 }
 

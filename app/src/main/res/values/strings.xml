@@ -1,0 +1,249 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="ja">
+    <string name="app_name" translatable="false">YajuDrop</string>
+    <string name="route_lan" translatable="false">LocalSend</string>
+    <string name="route_nearby" translatable="false">Nearby</string>
+    <string name="route_quick" translatable="false">Quick Share</string>
+    <string name="peer_nearby" translatable="false">YajuDrop Nearby</string>
+    <string name="peer_lan" translatable="false">YajuDrop LocalSend</string>
+    <string name="project_pyrite" translatable="false">Project Pyrite</string>
+    <string name="project_trickuild" translatable="false">Trickuild</string>
+    <string name="endpoint_example" translatable="false">192.168.1.2:53317</string>
+    <string name="settings">設定</string>
+    <string name="back">戻る</string>
+    <string name="close">閉じる</string>
+    <string name="cancel">キャンセル</string>
+    <string name="save">保存</string>
+    <string name="send">送信</string>
+    <string name="receive">受信</string>
+    <string name="reject">拒否</string>
+    <string name="connect">接続</string>
+    <string name="reconnect">再接続</string>
+    <string name="transfer">転送</string>
+    <string name="convert">変換</string>
+    <string name="history">履歴</string>
+    <string name="encode">PNGに変換</string>
+    <string name="extract">ファイルを復元</string>
+    <string name="restore">元に戻す</string>
+    <string name="copy">コピー</string>
+    <string name="clipboard">クリップボード</string>
+    <string name="message_filename">メッセージ.txt</string>
+    <string name="message">メッセージ</string>
+    <string name="file">ファイル</string>
+    <string name="preview">プレビュー</string>
+    <string name="actor">男優</string>
+    <string name="preset_yaju">野獣先輩</string>
+    <string name="preset_ikisugi">イキスギィ！</string>
+    <string name="preset_mur" translatable="false">MUR</string>
+    <string name="preset_yarimasu">やりますねぇ！</string>
+    <string name="preset_kbtit" translatable="false">KBTIT</string>
+    <string name="preset_nktidksg" translatable="false">NKTIDKSG</string>
+    <string name="preset_akira">変態オナニー青年アキラ</string>
+
+    <string name="choose_media">写真・動画を選ぶ</string>
+    <string name="choose_file">ファイルを選ぶ</string>
+    <string name="choose_png">PNGを選ぶ</string>
+    <string name="paste_clipboard">クリップボードから貼り付け</string>
+    <string name="restore_save">復元して保存</string>
+    <string name="encode_save">PNGに変換して保存</string>
+    <string name="choose_single_png">復元するPNGを1枚選んでください</string>
+    <string name="close_quick_share">Quick Shareの受信画面を閉じてください</string>
+    <string name="change">変更</string>
+    <string name="clear_selection">選択を解除</string>
+    <string name="review_selection">選択したファイルを確認</string>
+    <string name="selected_files">選択したファイル</string>
+    <string name="destination">送信先</string>
+    <string name="search_again">端末を再検索</string>
+    <string name="search_hint">相手の端末でYajuDrop、LocalSend、またはQuick Shareの受信画面を開いてください</string>
+    <string name="search_lan_hint">同じWi-Fiで相手のアプリを開いてください</string>
+    <string name="search_nearby_hint">相手の端末でYajuDropを開いてください</string>
+    <string name="search_quick_hint">相手の端末でQuick Shareの受信画面を開いてください</string>
+    <string name="tap_hint">端末をかざしても送信できます</string>
+    <string name="connect_ip">IPアドレスで接続</string>
+    <string name="add_destination">送信先を追加</string>
+    <string name="address_port">IPアドレスとポート</string>
+    <string name="device_details">端末の詳細</string>
+    <string name="device_info">端末情報</string>
+    <string name="device_unnamed">名前のない端末</string>
+    <string name="listening">受信待機中</string>
+    <string name="unavailable">受信できません</string>
+    <string name="permission_needed">権限が必要です</string>
+    <string name="disconnected">未接続</string>
+    <string name="hide_details">詳細を隠す</string>
+    <string name="incoming_details">受信内容の詳細</string>
+    <string name="collapse">折りたたむ</string>
+    <string name="enter_pin">PINを入力</string>
+    <string name="pin">PIN</string>
+    <string name="pin_incorrect">PINが違います</string>
+    <string name="compare_pin">相手と同じ番号か確認してください</string>
+    <string name="check_pin">相手と合っているか確認してください</string>
+    <string name="pin_required">PINを入力してください</string>
+
+    <string name="notification_channel">転送と変換</string>
+    <string name="preparing">準備中</string>
+    <string name="encoding">PNGに変換中</string>
+    <string name="encoded">変換しました</string>
+    <string name="connecting">接続中</string>
+    <string name="awaiting_approval">相手の承認を待っています</string>
+    <string name="transferring">転送中</string>
+    <string name="reading">ファイルを読み込み中</string>
+    <string name="verifying">ファイルを確認中</string>
+    <string name="expanding">展開中</string>
+    <string name="decoding">復元中</string>
+    <string name="saving">保存中</string>
+    <string name="done">完了</string>
+    <string name="failed">失敗</string>
+    <string name="cancelled">キャンセルしました</string>
+    <string name="receiving">受信中</string>
+    <string name="sending">送信中</string>
+    <string name="sent">送信しました</string>
+    <string name="received">受信しました</string>
+    <string name="png_saved">PNGを保存しました</string>
+    <string name="restored">復元しました</string>
+    <string name="open_file">ファイルを開く</string>
+    <string name="share_file">ファイルを共有</string>
+    <string name="share_png">PNGファイルを共有</string>
+    <string name="copied">コピーしました</string>
+    <string name="retry_send">もう一度送信</string>
+    <string name="retry_convert">もう一度変換</string>
+    <string name="reselect_target">送信先を選び直す</string>
+
+    <string name="device_name">端末名</string>
+    <string name="auto_route">送信方法を自動で選ぶ</string>
+    <string name="auto_route_summary">LocalSend、Nearby、Quick Shareで検索</string>
+    <string name="manual_route_summary">送信画面で選択</string>
+    <string name="plain_external">臭み消しモード</string>
+    <string name="plain_external_summary">YajuDrop以外にはPNGに変換せず送信</string>
+    <string name="retain_png">転送したPNGも保存</string>
+    <string name="received_folder">受信ファイルの保存先</string>
+    <string name="record_history">履歴を残す</string>
+    <string name="nearby_and_quick">Nearby・Quick Share</string>
+    <string name="visibility_summary">アプリを開いている間は、付近の人に端末名が表示されます</string>
+    <string name="appearance">外観</string>
+    <string name="theme">テーマ</string>
+    <string name="theme_system">システムに合わせる</string>
+    <string name="theme_light">ライト</string>
+    <string name="theme_dark">ダーク</string>
+    <string name="dynamic_color">ダイナミックカラー</string>
+    <string name="reduce_motion">動きを減らす</string>
+    <string name="about_app">YajuDropについて</string>
+    <string name="channel_internal">内部検証版</string>
+    <string name="channel_beta">ベータ版</string>
+    <string name="channel_prerelease">プレリリース</string>
+    <string name="channel_stable">安定版</string>
+    <string name="channel">チャネル</string>
+    <string name="build_number">ビルド</string>
+    <string name="version">バージョン</string>
+    <string name="related_projects">関連プロジェクト</string>
+    <string name="empty_history">履歴はありません</string>
+    <string name="clear_history">履歴を消去</string>
+
+    <string name="share_busy">転送が終わってから共有してください</string>
+    <string name="share_unreadable">共有された内容を読み込めません</string>
+    <string name="receive_interrupted">受信が中断されました。相手にもう一度送ってもらってください</string>
+    <string name="send_interrupted">送信が中断されました。相手に届いているか確認してください</string>
+    <string name="convert_interrupted">変換が中断されました。もう一度ファイルを選んでください</string>
+    <string name="paste_invalid">貼り付けられない内容です</string>
+    <string name="clipboard_empty">クリップボードは空です</string>
+    <string name="file_unreadable">ファイルを読み込めません</string>
+    <string name="start_failed">処理を開始できません。アプリを開いてもう一度お試しください</string>
+    <string name="no_space">空き容量が足りません</string>
+    <string name="invalid_file">ファイルの名前とサイズを確認してください</string>
+    <string name="corrupt_transfer">受信したデータが壊れています</string>
+    <string name="invalid_png">このPNGからファイルを復元できません</string>
+    <string name="rejected">相手が受信を拒否しました</string>
+    <string name="unsupported_share">この種類の共有には対応していません</string>
+    <string name="peer_busy">相手がほかのファイルを転送中です</string>
+    <string name="connect_failed">接続できませんでした</string>
+    <string name="connection_lost">接続が切れました</string>
+    <string name="check_lan_pin">相手のLocalSendでPINの設定を確認してください</string>
+    <string name="peer_changed">相手を確認できません。端末を選び直してください</string>
+    <string name="timeout">接続がタイムアウトしました</string>
+    <string name="access_denied">アクセスが許可されていません</string>
+    <string name="file_not_found">ファイルが見つかりません</string>
+    <string name="save_failed">保存できません。空き容量を確認してください</string>
+    <string name="transfer_failed">転送できません。接続を確認してください</string>
+    <string name="restore_failed">復元できません。ファイルを確認してください</string>
+    <string name="process_failed">ファイルを処理できません</string>
+    <string name="png_skipped_no_space">空き容量が足りないため、PNGは保存しませんでした</string>
+    <string name="png_not_saved">この端末にPNGを保存できませんでした</string>
+    <string name="open_failed">ファイルを開けません</string>
+    <string name="share_failed">ファイルを共有できません</string>
+    <string name="copy_failed">コピーできませんでした</string>
+
+    <string name="permission_transfer">送受信</string>
+    <string name="permission_nearby">付近の端末との通信</string>
+    <string name="bluetooth_required">Bluetoothが必要です</string>
+    <string name="open_settings">設定を開く</string>
+    <string name="grant_access">アクセスを許可</string>
+    <string name="enable_bluetooth">Bluetoothをオンにする</string>
+    <string name="bluetooth_explanation">近くの端末との通信にはBluetoothが必要です</string>
+    <string name="bluetooth_off">Bluetoothがオフです</string>
+    <string name="connect_wifi">Wi-Fiに接続してください</string>
+    <string name="discovery_failed">周辺の端末を検索できません</string>
+    <string name="receiver_stopped">受信が停止しました</string>
+    <string name="play_services_required">Google Play開発者サービスが必要です</string>
+    <string name="nearby_permission_settings">設定で付近のデバイスへのアクセスを許可してください</string>
+    <string name="check_radios">BluetoothとWi-Fi、位置情報の設定を確認してください</string>
+    <string name="check_wifi">接続できません。Wi-Fiを確認してください</string>
+    <string name="check_ip">接続できません。相手のIPアドレスと受信設定を確認してください</string>
+    <string name="lan_discovery_unavailable">自動検出を開始できません。IPアドレスで接続できます</string>
+    <string name="lan_discovery_failed">端末を検索できません。Wi-Fiを確認してください</string>
+    <string name="lan_discovery_stopped">端末の検索が停止しました</string>
+
+    <string name="clipboard_filename">クリップボード%1$s.txt</string>
+    <string name="file_type">%1$s ファイル</string>
+    <string name="pin_display">PIN: %1$s</string>
+    <string name="pin_prompt">%1$s に表示されたPINを入力してください</string>
+    <string name="permission_location">%1$sには正確な位置情報の許可が必要です</string>
+    <string name="permission_storage">%1$sにはファイルへのアクセス許可が必要です</string>
+    <string name="permission_devices">%1$sには「付近のデバイス」の許可が必要です</string>
+    <string name="route_stopped">%1$sが停止しました</string>
+    <string name="listening_route">%1$sで受信待機中</string>
+    <string name="device_endpoint">"%1$s:%2$s\n端末ID  %3$s"</string>
+    <string name="device_identity">"%1$s\n端末ID  %2$s"</string>
+    <string name="ip_address">"IPアドレス  %1$s"</string>
+    <string name="port_number">"ポート  %1$s"</string>
+    <string name="device_id">"端末ID  %1$s"</string>
+    <string name="temporary_id">"一時ID  %1$s"</string>
+    <string name="send_to">%1$s に送信</string>
+    <string name="remove_file">%1$s を選択から外す</string>
+    <string name="size_bytes">%1$d B</string>
+    <string name="size_kb">%1$.1f KB</string>
+    <string name="size_mb">%1$.1f MB</string>
+    <string name="size_gb">%1$.1f GB</string>
+    <string name="size_tb">%1$.1f TB</string>
+    <string name="size_pair">%1$s / %2$s</string>
+    <string name="with_size">%1$s ・ %2$s</string>
+    <string name="rate_per_second">%1$s/秒</string>
+    <string name="progress_percent">%1$d%%</string>
+    <string name="notification_progress">%1$s · %2$d%%</string>
+    <string name="history_separator">" ・ "</string>
+    <string name="about_version">"%1$s  v%2$s (%3$s)"</string>
+    <string name="version_name">v%1$s</string>
+
+    <!-- Android selects "other" for Japanese. Add language-specific forms in translations. -->
+    <plurals name="selection_limit">
+        <item quantity="other">選べるファイルは最大%1$d個です</item>
+    </plurals>
+    <plurals name="listening_routes">
+        <item quantity="other">%1$d方式で受信待機中</item>
+    </plurals>
+    <plurals name="item_count">
+        <item quantity="other">%1$d個</item>
+    </plurals>
+    <plurals name="file_count">
+        <item quantity="other">%1$d個のファイル</item>
+    </plurals>
+    <plurals name="more_files">
+        <item quantity="other">残り%1$d件を表示</item>
+    </plurals>
+    <plurals name="title_more">
+        <item quantity="other">%1$s ほか%2$d個</item>
+    </plurals>
+    <plurals name="remaining_minutes">
+        <item quantity="other">残り約%1$d分</item>
+    </plurals>
+    <plurals name="remaining_seconds">
+        <item quantity="other">残り約%1$d秒</item>
+    </plurals>
+</resources>

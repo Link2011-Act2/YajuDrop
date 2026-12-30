@@ -1,5 +1,7 @@
 package jp.linkserver.yajudrop.transfer
 
+import jp.linkserver.yajudrop.R
+import androidx.annotation.StringRes
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.nearby.connection.BandwidthInfo
@@ -13,8 +15,8 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.UUID
 
-enum class Route(val title: String) {
-    LAN("LocalSend"), NEARBY("Nearby"), QUICK_SHARE("Quick Share");
+enum class Route(@get:StringRes val titleRes: Int) {
+    LAN(R.string.route_lan), NEARBY(R.string.route_nearby), QUICK_SHARE(R.string.route_quick);
 
     // A Connections endpoint ID can change when the advertiser restarts.
     val needsRediscovery get() = this != LAN
@@ -37,10 +39,10 @@ data class Peer(
     val canCompare: Boolean = false,
 ) {
     val yaju get() = yajuModel || direct || quickTarget.isNotEmpty()
-    val label get() = when {
-        route == Route.NEARBY -> "YajuDrop Nearby"
-        route == Route.LAN && yaju -> "YajuDrop LocalSend"
-        else -> route.title
+    @get:StringRes val labelRes get() = when {
+        route == Route.NEARBY -> R.string.peer_nearby
+        route == Route.LAN && yaju -> R.string.peer_lan
+        else -> route.titleRes
     }
     val key get() = "$route/$address/$port"
 }
@@ -140,4 +142,4 @@ interface RadioTransport : Transport {
 
 fun String.displayName(): String = trim().aliasInput(80).trim()
     .takeIf { name -> name.any { !it.isWhitespace() && it.category != CharCategory.FORMAT } }
-    ?: "名前のない端末"
+    ?: ""

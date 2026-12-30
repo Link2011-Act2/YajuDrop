@@ -72,12 +72,12 @@ internal object ShareProtocol {
 
     fun introduction(file: ShareFile) = introduction(listOf(file))
 
-    fun introduction(files: List<ShareFile>, text: Boolean = false): ByteArray {
-        require(files.isNotEmpty() && (!text || files.size == 1))
+    fun introduction(files: List<ShareFile>, textTitle: String? = null): ByteArray {
+        require(files.isNotEmpty() && (textTitle == null || files.size == 1))
         val result = frame(1, proto {
             for (file in files) {
-                if (text) writeByteArray(2, proto {
-                    writeString(2, "メッセージ")
+                if (textTitle != null) writeByteArray(2, proto {
+                    writeString(2, textTitle)
                     writeEnum(3, 1) // TextMetadata.TEXT
                     writeInt64(4, file.payloadId)
                     writeInt64(5, file.size)
@@ -135,7 +135,7 @@ internal object ShareProtocol {
         return out.toByteArray()
     }
 
-    fun decode(bytes: ByteArray): ShareFrame {
+    fun decode(bytes: ByteArray, messageName: String = "message.txt"): ShareFrame {
         require(bytes.size in 1..MAX_FRAME)
         var version: Int? = null
         var v1: ByteArray? = null
@@ -164,7 +164,7 @@ internal object ShareProtocol {
         }
         require(type != null && (kind == 0 || kind == type))
         return when (type) {
-            1 -> parseIntroduction(requireNotNull(body))
+            1 -> parseIntroduction(requireNotNull(body), messageName)
             2 -> ShareFrame.Response(status(requireNotNull(body)))
             3 -> parseKey(requireNotNull(body))
             4 -> {
@@ -207,7 +207,7 @@ internal object ShareProtocol {
         return requireNotNull(status)
     }
 
-    private fun parseIntroduction(bytes: ByteArray): ShareFrame {
+    private fun parseIntroduction(bytes: ByteArray, messageName: String): ShareFrame {
         val files = mutableListOf<ShareFile>()
         var text = false
         bytes.fields { tag ->
@@ -218,7 +218,7 @@ internal object ShareProtocol {
                 }
                 18 -> {
                     if (files.isNotEmpty()) return ShareFrame.UnsupportedOffer
-                    files += parseText(readByteArray()) ?: return ShareFrame.UnsupportedOffer
+                    files += parseText(readByteArray(), messageName) ?: return ShareFrame.UnsupportedOffer
                     text = true
                 }
                 34, 42, 58 -> return ShareFrame.UnsupportedOffer // Wi-Fi credentials, apps, streams
@@ -232,7 +232,7 @@ internal object ShareProtocol {
         return ShareFrame.Introduction(files, text)
     }
 
-    private fun parseText(bytes: ByteArray): ShareFile? {
+    private fun parseText(bytes: ByteArray, messageName: String): ShareFile? {
         var type: Int? = null
         var id: Long? = null
         var size: Long? = null
@@ -246,7 +246,7 @@ internal object ShareProtocol {
         }
         val length = size ?: return null
         if (type !in 1..4 || length !in 1L..32768L) return null
-        return ShareFile(id ?: return null, "メッセージ.txt", length, jp.linkserver.yajudrop.transfer.CLIP_MIME)
+        return ShareFile(id ?: return null, messageName, length, jp.linkserver.yajudrop.transfer.CLIP_MIME)
     }
 
     private fun parseFile(bytes: ByteArray): ShareFile {

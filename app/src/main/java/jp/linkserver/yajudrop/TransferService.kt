@@ -1,6 +1,9 @@
 package jp.linkserver.yajudrop
 
+import androidx.annotation.StringRes
 import android.app.*
+import android.content.Context
+import jp.linkserver.yajudrop.transfer.Route
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
@@ -12,23 +15,23 @@ import kotlinx.coroutines.flow.*
 
 /** Only these values are rendered by Android. Keep bitmaps and file names out of the notification flow. */
 internal data class TransferNotice(
-    val title: String, val percent: Int, val indeterminate: Boolean, val canCancel: Boolean,
-    private val transport: String?,
+    @get:StringRes val titleRes: Int, val percent: Int, val indeterminate: Boolean, val canCancel: Boolean,
+    val transport: Route?,
 ) {
     constructor(frame: Frame, comparing: Boolean = frame.pairingCode != null, enteringPin: Boolean = false) : this(
         when {
-            frame.phase.connecting && comparing -> "相手と同じ番号か確認してください"
-            frame.phase.connecting && enteringPin -> "PINを入力してください"
-            else -> frame.status
+            frame.phase.connecting && comparing -> R.string.compare_pin
+            frame.phase.connecting && enteringPin -> R.string.pin_required
+            else -> frame.statusRes
         },
         frame.percent, frame.total == 0L && !frame.finished, frame.canCancel,
-        frame.route?.title?.takeIf { frame.phase == Phase.TRANSFER },
+        frame.route?.takeIf { frame.phase == Phase.TRANSFER },
     )
 
-    val detail: String? get() = when {
-        indeterminate -> transport
-        transport != null -> "$transport · $percent%"
-        else -> "$percent%"
+    fun detail(context: Context): String? = when {
+        indeterminate -> transport?.let { context.getString(it.titleRes) }
+        transport != null -> context.getString(R.string.notification_progress, context.getString(transport.titleRes), percent)
+        else -> context.getString(R.string.progress_percent, percent)
     }
 }
 
@@ -63,7 +66,7 @@ class TransferService : Service() {
         val type = if (frame.action == Action.SEND || frame.action == Action.RECEIVE)
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         try {
-            manager.createNotificationChannel(NotificationChannel("transfers", "転送と変換", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel("transfers", getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW))
             val initial = TransferNotice(frame)
             cancelKey = java.util.UUID.randomUUID().toString()
             cancelAction = PendingIntent.getService(this, 1, Intent(this, TransferService::class.java)
@@ -99,7 +102,7 @@ class TransferService : Service() {
                     && manager.areNotificationsEnabled()) {
                     val summary = NotificationCompat.Builder(this, "transfers")
                         .setSmallIcon(R.drawable.ic_drop)
-                        .setContentTitle(result.status)
+                        .setContentTitle(getString(result.statusRes))
                         .setContentText(result.error ?: result.note ?: result.title)
                         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                         .setContentIntent(openApp()).setAutoCancel(true).build()
@@ -118,8 +121,8 @@ class TransferService : Service() {
 
     private fun notification(notice: TransferNotice): Notification {
         return NotificationCompat.Builder(this, "transfers")
-            .setSmallIcon(R.drawable.ic_drop).setContentTitle(notice.title).setContentIntent(openApp())
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS).setContentText(notice.detail)
+            .setSmallIcon(R.drawable.ic_drop).setContentTitle(getString(notice.titleRes)).setContentIntent(openApp())
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS).setContentText(notice.detail(this))
             .apply {
                 // The sender may need to return immediately to compare the pairing code.
                 if (app.frame.value?.route != null) {
@@ -128,7 +131,7 @@ class TransferService : Service() {
             }
             .setProgress(100, notice.percent, notice.indeterminate)
             .setOngoing(true).setOnlyAlertOnce(true)
-            .apply { if (notice.canCancel) addAction(0, "キャンセル", cancelAction) }.build()
+            .apply { if (notice.canCancel) addAction(0, getString(R.string.cancel), cancelAction) }.build()
     }
 
     private fun releaseMonitor() {

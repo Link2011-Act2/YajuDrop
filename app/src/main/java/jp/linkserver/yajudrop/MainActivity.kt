@@ -31,17 +31,17 @@ class MainActivity : ComponentActivity() {
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
         val app = application as YajuDrop
         if (app.active || app.hub.incoming.value != null) {
-            Toast.makeText(this, "転送が終わってから共有してください", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.share_busy), Toast.LENGTH_SHORT).show()
             return
         }
         val clip = runCatching { intent.sharedItems() }.getOrNull()
         if (clip == null) {
-            Toast.makeText(this, "共有された内容を読み込めません", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.share_unreadable), Toast.LENGTH_SHORT).show()
             return
         }
         app.dismiss()
         app.clearSelection()
-        app.paste(clip, "共有された内容を読み込めません")
+        app.paste(clip, getString(R.string.share_unreadable))
         openSend.value = true
     }
 

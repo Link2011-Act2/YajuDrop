@@ -1,5 +1,8 @@
 package jp.linkserver.yajudrop.ui
 
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.annotation.StringRes
 import android.Manifest.permission.*
 import android.animation.ValueAnimator
 import android.bluetooth.BluetoothAdapter
@@ -41,6 +44,7 @@ import androidx.core.view.WindowCompat
 import jp.linkserver.pyrite.screen.*
 import jp.linkserver.pyrite.theme.*
 import jp.linkserver.yajudrop.*
+import jp.linkserver.yajudrop.R
 import jp.linkserver.yajudrop.data.displayFileName
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.*
@@ -49,8 +53,8 @@ import kotlinx.coroutines.*
 
 enum class Page { HOME, SETTINGS, PRESETS, ABOUT }
 class AccessPrompt(val message: String, val label: String, val open: () -> Unit)
-enum class Tab(val label: String, val symbol: Symbol) {
-    SEND("転送", Symbol.YAJUDROP), CONVERT("変換", Symbol.CONVERT), HISTORY("履歴", Symbol.HISTORY)
+enum class Tab(@get:StringRes val labelRes: Int, val symbol: Symbol) {
+    SEND(R.string.transfer, Symbol.YAJUDROP), CONVERT(R.string.convert, Symbol.CONVERT), HISTORY(R.string.history, Symbol.HISTORY)
 }
 
 private fun permissions(route: Route) = buildList {
@@ -62,16 +66,16 @@ private fun permissions(route: Route) = buildList {
     }
 }
 
-private fun accessMessage(missing: List<String>, sendRoute: Route?): String? {
+private fun accessMessage(activity: MainActivity, missing: List<String>, sendRoute: Route?): String? {
     if (missing.isEmpty() || sendRoute != null && permissions(sendRoute).none { it in missing }) return null
-    val subject = sendRoute?.title ?: when {
-        permissions(Route.LAN).any { it in missing } -> "送受信"
-        else -> "付近の端末との通信"
+    val subject = sendRoute?.let { activity.getString(it.titleRes) } ?: when {
+        permissions(Route.LAN).any { it in missing } -> activity.getString(R.string.permission_transfer)
+        else -> activity.getString(R.string.permission_nearby)
     }
     return when {
-        ACCESS_FINE_LOCATION in missing -> "${subject}には正確な位置情報の許可が必要です"
-        READ_EXTERNAL_STORAGE in missing -> "${subject}にはファイルへのアクセス許可が必要です"
-        else -> "${subject}には「付近のデバイス」の許可が必要です"
+        ACCESS_FINE_LOCATION in missing -> activity.getString(R.string.permission_location, subject)
+        READ_EXTERNAL_STORAGE in missing -> activity.getString(R.string.permission_storage, subject)
+        else -> activity.getString(R.string.permission_devices, subject)
     }
 }
 
@@ -88,7 +92,7 @@ private fun bluetoothOff(activity: MainActivity): Boolean {
 private fun quickShareIssue(activity: MainActivity): String? {
     val manager = activity.packageManager
     if (!manager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH) &&
-        !manager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return "Bluetoothが必要です"
+        !manager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return activity.getString(R.string.bluetooth_required)
     return null
 }
 
@@ -174,12 +178,12 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val notify = rememberLauncherForActivityResult(RequestPermission()) {}
     val enableBluetooth = rememberLauncherForActivityResult(StartActivityForResult()) { syncReceivers() }
     fun prompt(route: Route?): AccessPrompt? {
-        accessMessage(missing, route)?.let { message ->
-            return if (blocked) AccessPrompt(message, "設定を開く", ::openPermissions)
-            else AccessPrompt(message, "アクセスを許可", ::requestAccess)
+        accessMessage(activity, missing, route)?.let { message ->
+            return if (blocked) AccessPrompt(message, activity.getString(R.string.open_settings), ::openPermissions)
+            else AccessPrompt(message, activity.getString(R.string.grant_access), ::requestAccess)
         }
         if (!needsBluetooth || route == Route.LAN) return null
-        return AccessPrompt("近くの端末との通信にはBluetoothが必要です", "Bluetoothをオンにする") {
+        return AccessPrompt(activity.getString(R.string.bluetooth_explanation), activity.getString(R.string.enable_bluetooth)) {
             try {
                 enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
             } catch (_: ActivityNotFoundException) {
@@ -281,11 +285,11 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                         Text(label, style = MaterialTheme.typography.titleMedium)
                     }
                 }
-                choice("写真・動画を選ぶ", Symbol.MEDIA) {
+                choice(stringResource(R.string.choose_media), Symbol.MEDIA) {
                     mediaPicker.launch(androidx.activity.result.PickVisualMediaRequest())
                 }
-                choice("ファイルを選ぶ", Symbol.FILE) { picker.launch(arrayOf("*/*")) }
-                choice("クリップボードから貼り付け", Symbol.PASTE) {
+                choice(stringResource(R.string.choose_file), Symbol.FILE) { picker.launch(arrayOf("*/*")) }
+                choice(stringResource(R.string.paste_clipboard), Symbol.PASTE) {
                     app.paste(runCatching {
                         activity.getSystemService(android.content.ClipboardManager::class.java).primaryClip
                     }.getOrNull())
@@ -309,9 +313,9 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 when (screen) {
                     Page.HOME -> Home(app, options, tab, selection, lan,
                         if (issue == null && !needsBluetooth) quick else Discovery(Route.QUICK_SHARE,
-                            warning = issue ?: "Bluetoothがオフです", retryable = false),
+                            warning = issue ?: stringResource(R.string.bluetooth_off), retryable = false),
                         if (issue == null && !needsBluetooth) nearby else Discovery(Route.NEARBY,
-                            warning = issue ?: "Bluetoothがオフです", retryable = false), extract, prompt(searchRoutes.singleOrNull()),
+                            warning = issue ?: stringResource(R.string.bluetooth_off), retryable = false), extract, prompt(searchRoutes.singleOrNull()),
                         canRead && !tapError, reduced, openSettings = { page = Page.SETTINGS },
                         onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
                         pick = {
@@ -328,7 +332,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         }
         incoming?.let { offer ->
             key(offer) {
-                Approval(offer.peer.alias, offer.digits, offer.names, offer.size, offer.peer.label,
+                Approval(offer.peer.alias, offer.digits, offer.names, offer.size, stringResource(offer.peer.labelRes),
                     { app.accept(offer) }, { app.hub.dismiss(offer) }, clipboard = offer.clipboard, yaju = offer.peer.yaju)
             }
         }
@@ -337,19 +341,19 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         }
         pin?.let { prompt ->
             var value by remember(prompt) { mutableStateOf("") }
-            AlertDialog(onDismissRequest = app::cancel, title = { Text("PINを入力") },
+            AlertDialog(onDismissRequest = app::cancel, title = { Text(stringResource(R.string.enter_pin)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("${prompt.device} に表示されたPINを入力してください")
+                        Text(stringResource(R.string.pin_prompt, prompt.device))
                         OutlinedTextField(value, { value = it.filter(Char::isDigit).take(16) },
-                            singleLine = true, label = { Text("PIN") }, isError = prompt.incorrect,
+                            singleLine = true, label = { Text(stringResource(R.string.pin)) }, isError = prompt.incorrect,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
-                        if (prompt.incorrect) Text("PINが違います", color = MaterialTheme.colorScheme.error)
+                        if (prompt.incorrect) Text(stringResource(R.string.pin_incorrect), color = MaterialTheme.colorScheme.error)
                     }
                 }, confirmButton = {
-                    Button({ prompt.result.complete(value) }, enabled = value.isNotEmpty()) { Text("送信") }
-                }, dismissButton = { TextButton(app::cancel) { Text("キャンセル") } })
+                    Button({ prompt.result.complete(value) }, enabled = value.isNotEmpty()) { Text(stringResource(R.string.send)) }
+                }, dismissButton = { TextButton(app::cancel) { Text(stringResource(R.string.cancel)) } })
         }
     }
 }
@@ -365,19 +369,19 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
         ) {
             DeviceGlyph(yaju)
             Column(Modifier.weight(1f)) {
-                Text(alias, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
+                Text(alias.ifEmpty { stringResource(R.string.device_unnamed) }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
                 if (source != null) Text(source, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (hasDetails) IconButton({ details = !details }) {
-                Icon(Icons.Default.Info, if (details) "詳細を隠す" else "受信内容の詳細")
+                Icon(Icons.Default.Info, if (details) stringResource(R.string.hide_details) else stringResource(R.string.incoming_details))
             }
         }
     }, text = if (digits == null && !details) null else {
         {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (digits != null) {
-                    Text("相手と同じ番号か確認してください")
+                    Text(stringResource(R.string.compare_pin))
                     val trace = if (BuildConfig.DEBUG) remember(digits) {
                         var first = true
                         Modifier.drawWithContent {
@@ -394,19 +398,20 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Glyph(Symbol.PASTE)
-                        Text("クリップボード", Modifier.weight(1f))
+                        Text(stringResource(R.string.clipboard), Modifier.weight(1f))
                         size?.let { Text(amount(it)) }
                     }
                 } else if (details) {
                     val files = remember(names) { names.filterNot(String::isTransferPngName).map { it.displayFileName() } }
                     var expanded by remember(names) { mutableStateOf(false) }
-                    Text("${names.size}個のファイル" + (size?.let { " ・ ${amount(it)}" } ?: ""))
+                    val count = pluralStringResource(R.plurals.file_count, names.size, names.size)
+                    Text(if (size == null) count else stringResource(R.string.with_size, count, amount(size)))
                     (if (expanded) files else files.take(3)).forEach {
                         Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     }
                     if (files.size > 3) {
                         TextButton({ expanded = !expanded }) {
-                            Text(if (expanded) "折りたたむ" else "残り${files.size - 3}件を表示")
+                            Text(if (expanded) stringResource(R.string.collapse) else pluralStringResource(R.plurals.more_files, files.size - 3, files.size - 3))
                         }
                     }
                 }
@@ -414,8 +419,8 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
         }
     }, confirmButton = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton(no, Modifier.weight(1f)) { Text("拒否") }
-            Button(yes, Modifier.weight(1f)) { Text("受信") }
+            FilledTonalButton(no, Modifier.weight(1f)) { Text(stringResource(R.string.reject)) }
+            Button(yes, Modifier.weight(1f)) { Text(stringResource(R.string.receive)) }
         }
     })
 }

@@ -57,7 +57,7 @@ class ScreenTest {
         try {
             for (preset in Preset.entries) {
                 rule.onNode(hasScrollToIndexAction()).performScrollToIndex(preset.ordinal)
-                val button = rule.onNodeWithContentDescription(preset.title)
+                val button = rule.onNodeWithContentDescription(app.getString(preset.titleRes))
                 button.performClick().assertIsSelected()
                 val size = button.fetchSemanticsNode().size
                 assertEquals(preset.id, size.height * preset.aspectRatio, size.width.toFloat(), 1f)
@@ -97,6 +97,9 @@ class ScreenTest {
         rule.onNodeWithText("PNGを選ぶ").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("履歴").performClick()
         rule.onNodeWithContentDescription("設定").performClick()
+        rule.onNodeWithText("男優").performScrollTo().performClick()
+        rule.onNodeWithText("男優").assertIsDisplayed()
+        rule.onNodeWithContentDescription("戻る").performClick()
         rule.onNodeWithText("YajuDropについて").performScrollTo().performClick()
         rule.onNodeWithText("チャネル").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText(BuildConfig.VERSION_NAME.substringAfter('-', "Stable")).assertIsDisplayed()
@@ -120,7 +123,7 @@ class ScreenTest {
                 }
                 rule.waitForIdle()
                 rule.onNodeWithContentDescription("設定").assertHasClickAction()
-                rule.onNodeWithContentDescription(Preset.YAJU.title).assertIsSelected()
+                rule.onNodeWithContentDescription(app.getString(Preset.YAJU.titleRes)).assertIsSelected()
                 val screen = rule.onRoot().captureToImage().toPixelMap()
                 return screen[4, screen.height / 2].luminance()
             }

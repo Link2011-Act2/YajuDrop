@@ -77,7 +77,9 @@ class ShareProtocolTest {
 
     @Test fun textMetadataAndMultipleOriginalFiles() {
         val text = ShareFile(-145L, "message.txt", 12, "text/plain")
-        val decoded = ShareProtocol.decode(ShareProtocol.introduction(listOf(text), true)) as ShareFrame.Introduction
+        val encoded = ShareProtocol.introduction(listOf(text), "メッセージ")
+        val decoded = ShareProtocol.decode(encoded, "メッセージ.txt") as ShareFrame.Introduction
+        assertEquals("メッセージ.txt", decoded.files.single().name)
         assertTrue(decoded.text)
         assertEquals(text.payloadId, decoded.files.single().payloadId)
         assertEquals(12L, decoded.size)

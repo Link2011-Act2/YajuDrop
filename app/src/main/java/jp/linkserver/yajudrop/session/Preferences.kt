@@ -1,5 +1,7 @@
 package jp.linkserver.yajudrop.session
 
+import androidx.annotation.StringRes
+import jp.linkserver.yajudrop.R
 import android.content.Context
 import android.os.Build
 import androidx.core.content.edit
@@ -13,7 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class Appearance(val label: String) { SYSTEM("システムに合わせる"), LIGHT("ライト"), DARK("ダーク") }
+enum class Appearance(@get:StringRes val labelRes: Int) { SYSTEM(R.string.theme_system), LIGHT(R.string.theme_light), DARK(R.string.theme_dark) }
 
 data class Options(
     val preset: Preset = Preset.YAJU,
@@ -40,7 +42,8 @@ class Preferences(context: Context) {
         theme = Appearance.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: Appearance.SYSTEM,
         dynamic = prefs.getBoolean("dynamic", true),
         reduced = prefs.getBoolean("reduced", false),
-        alias = (prefs.getString("alias", null) ?: Build.MODEL).aliasInput().displayName(),
+        alias = (prefs.getString("alias", null) ?: Build.MODEL).aliasInput().displayName()
+            .ifEmpty { context.getString(R.string.device_unnamed) },
         route = when (prefs.getString("route", null)) {
             null, Route.LAN.name -> Route.LAN
             Route.NEARBY.name -> Route.NEARBY

@@ -47,9 +47,9 @@ class YajuDrop : Application() {
         val previous = Action.entries.firstOrNull { it.name == journal.getString("active", null) }
         if (previous != null) {
             frame.value = Frame(previous, Phase.FAILED, "", error = when (previous) {
-                Action.RECEIVE -> "受信が中断されました。相手にもう一度送ってもらってください"
-                Action.SEND -> "送信が中断されました。相手に届いているか確認してください"
-                else -> "変換が中断されました。もう一度ファイルを選んでください"
+                Action.RECEIVE -> getString(R.string.receive_interrupted)
+                Action.SEND -> getString(R.string.send_interrupted)
+                else -> getString(R.string.convert_interrupted)
             })
         }
         recovery = scope.launch(Dispatchers.IO) {
@@ -65,9 +65,9 @@ class YajuDrop : Application() {
         if (remaining.isEmpty()) clearSelection() else loadSelection(remaining.size) { remaining[it] }
     }
 
-    fun paste(clip: android.content.ClipData?, error: String = "貼り付けられない内容です") {
+    fun paste(clip: android.content.ClipData?, error: String = getString(R.string.paste_invalid)) {
         if (clip == null || clip.itemCount == 0) {
-            files.update { it.copy(message = "クリップボードは空です") }
+            files.update { it.copy(message = getString(R.string.clipboard_empty)) }
             return
         }
         loadSelection(clip.itemCount, error) { i ->
@@ -78,16 +78,16 @@ class YajuDrop : Application() {
                 require(!text.isNullOrEmpty())
                 val bytes = text.encodeToByteArray()
                 val suffix = if (clip.itemCount == 1) "" else "-${i + 1}"
-                Source(Uri.EMPTY, "クリップボード$suffix.txt", "text/plain", bytes.size.toLong(), bytes)
+                Source(Uri.EMPTY, getString(R.string.clipboard_filename, suffix), "text/plain", bytes.size.toLong(), bytes)
             }
         }
     }
 
-    private fun loadSelection(count: Int, error: String = "ファイルを読み込めません", read: (Int) -> Source) {
+    private fun loadSelection(count: Int, error: String = getString(R.string.file_unreadable), read: (Int) -> Source) {
         val previous = files.value.copy(loading = false)
         selectionJob?.cancel()
         if (count !in 1..MAX_FILES) {
-            files.value = previous.copy(message = "選べるファイルは最大${MAX_FILES}個です")
+            files.value = previous.copy(message = resources.getQuantityString(R.plurals.selection_limit, MAX_FILES, MAX_FILES))
             return
         }
         files.value = Selection(loading = true)
@@ -141,10 +141,10 @@ class YajuDrop : Application() {
         }
         val names = req.incoming?.names ?: req.sources.map { it.name }
         val first = if (req.action == Action.RECEIVE) {
-            if (req.incoming?.clipboard == true) "クリップボード"
+            if (req.incoming?.clipboard == true) getString(R.string.clipboard)
             else names.firstOrNull { !it.isTransferPngName() }?.displayFileName().orEmpty()
         } else names.firstOrNull().orEmpty()
-        frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias,
+        frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias?.ifEmpty { getString(R.string.device_unnamed) },
             names.size.coerceAtLeast(1), req.preview, route = req.peer?.route,
             outgoingCover = req.preset.takeIf { req.action == Action.ENCODE || req.action == Action.SEND })
         hub.stopSearch()
@@ -163,7 +163,7 @@ class YajuDrop : Application() {
     fun serviceFailure() {
         pending?.incoming?.reject()
         pending = null
-        frame.update { it?.copy(phase = Phase.FAILED, error = "処理を開始できません。アプリを開いてもう一度お試しください") }
+        frame.update { it?.copy(phase = Phase.FAILED, error = getString(R.string.start_failed)) }
     }
 
     fun runPending(finish: () -> Unit) {
@@ -175,7 +175,7 @@ class YajuDrop : Application() {
                 recovery.join()
                 journal.edit(commit = true) { putString("active", request.action.name) }
                 Pipeline(this@YajuDrop, storage, prefs, frame, request, hub, { alias, incorrect ->
-                    val prompt = PinPrompt(alias, incorrect, CompletableDeferred())
+                    val prompt = PinPrompt(alias.ifEmpty { getString(R.string.device_unnamed) }, incorrect, CompletableDeferred())
                     pin.value = prompt
                     try { prompt.result.await() } finally { pin.value = null }
                 }, {
@@ -226,23 +226,23 @@ class YajuDrop : Application() {
     }
 
     private fun errorText(e: Exception, phase: Phase): String = when {
-        e is NoSpace || e.message?.contains("ENOSPC") == true -> "空き容量が足りません"
-        e is InvalidContainer && phase == Phase.PREPARE -> "ファイルの名前とサイズを確認してください"
-        e is InvalidContainer && phase == Phase.TRANSFER -> "受信したデータが壊れています"
-        e is InvalidContainer -> "このPNGからファイルを復元できません"
-        e is Rejected -> "相手が受信を拒否しました"
-        e is UnsupportedShare -> "この種類の共有には対応していません"
-        e is Busy -> "相手がほかのファイルを転送中です"
-        e is TransferStopped && phase == Phase.CONNECT -> "接続できませんでした"
-        e is TransferStopped -> "接続が切れました"
-        e is PinRequired -> "相手のLocalSendでPINの設定を確認してください"
-        e is SSLException || e is PeerChanged -> "相手を確認できません。端末を選び直してください"
-        e is TimeoutCancellationException || e is SocketTimeoutException -> "接続がタイムアウトしました"
-        e is SecurityException -> "アクセスが許可されていません"
-        e is FileNotFoundException -> "ファイルが見つかりません"
-        phase == Phase.SAVE || phase == Phase.COMMIT -> "保存できません。空き容量を確認してください"
-        phase.connecting || phase == Phase.TRANSFER -> "転送できません。接続を確認してください"
-        phase == Phase.VERIFY || phase == Phase.EXPAND || phase == Phase.DECODE -> "復元できません。ファイルを確認してください"
-        else -> "ファイルを処理できません"
+        e is NoSpace || e.message?.contains("ENOSPC") == true -> getString(R.string.no_space)
+        e is InvalidContainer && phase == Phase.PREPARE -> getString(R.string.invalid_file)
+        e is InvalidContainer && phase == Phase.TRANSFER -> getString(R.string.corrupt_transfer)
+        e is InvalidContainer -> getString(R.string.invalid_png)
+        e is Rejected -> getString(R.string.rejected)
+        e is UnsupportedShare -> getString(R.string.unsupported_share)
+        e is Busy -> getString(R.string.peer_busy)
+        e is TransferStopped && phase == Phase.CONNECT -> getString(R.string.connect_failed)
+        e is TransferStopped -> getString(R.string.connection_lost)
+        e is PinRequired -> getString(R.string.check_lan_pin)
+        e is SSLException || e is PeerChanged -> getString(R.string.peer_changed)
+        e is TimeoutCancellationException || e is SocketTimeoutException -> getString(R.string.timeout)
+        e is SecurityException -> getString(R.string.access_denied)
+        e is FileNotFoundException -> getString(R.string.file_not_found)
+        phase == Phase.SAVE || phase == Phase.COMMIT -> getString(R.string.save_failed)
+        phase.connecting || phase == Phase.TRANSFER -> getString(R.string.transfer_failed)
+        phase == Phase.VERIFY || phase == Phase.EXPAND || phase == Phase.DECODE -> getString(R.string.restore_failed)
+        else -> getString(R.string.process_failed)
     }
 }

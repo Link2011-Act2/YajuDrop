@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop.session
 
+import jp.linkserver.yajudrop.R
 import jp.linkserver.yajudrop.TransferNotice
 import jp.linkserver.yajudrop.transfer.Route
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,22 +26,25 @@ class MeterTest {
 
     @Test fun notificationShowsWhoseTurnItIsWithoutIncludingTheCode() {
         val connecting = frame.copy(action = Action.SEND, phase = Phase.CONNECT)
-        assertEquals("接続中", TransferNotice(connecting).title)
-        assertEquals("相手と同じ番号か確認してください", TransferNotice(connecting, comparing = true).title)
+        assertEquals(R.string.connecting, TransferNotice(connecting).titleRes)
+        assertEquals(R.string.compare_pin, TransferNotice(connecting, comparing = true).titleRes)
         val waiting = connecting.copy(phase = Phase.APPROVAL)
-        assertEquals("相手の承認を待っています", TransferNotice(waiting).title)
-        assertEquals("PINを入力してください", TransferNotice(waiting, enteringPin = true).title)
-        assertEquals("受信中", TransferNotice(frame, comparing = true).title)
+        assertEquals(R.string.awaiting_approval, TransferNotice(waiting).titleRes)
+        assertEquals(R.string.pin_required, TransferNotice(waiting, enteringPin = true).titleRes)
+        assertEquals(R.string.receiving, TransferNotice(frame, comparing = true).titleRes)
     }
 
     @Test fun progressDetailIdentifiesOnlyTheTransportAndRealPercentage() {
         val item = frame.copy(title = "private.pdf", peer = "personal phone", total = 1000, bytes = 798)
-        assertEquals("Quick Share · 79%", TransferNotice(item).detail)
-        assertEquals("Quick Share · 99%", TransferNotice(item.copy(route = Route.QUICK_SHARE, bytes = 1000)).detail)
-        assertEquals("LocalSend · 100%", TransferNotice(item.copy(route = Route.LAN, finished = true)).detail)
-        assertEquals("79%", TransferNotice(item.copy(phase = Phase.VERIFY)).detail)
-        assertNull(TransferNotice(frame.copy(phase = Phase.CONNECT), comparing = true).detail)
-        assertEquals("Quick Share", TransferNotice(frame).detail)
+        assertEquals(Route.QUICK_SHARE, TransferNotice(item).transport)
+        assertEquals(79, TransferNotice(item).percent)
+        assertEquals(99, TransferNotice(item.copy(bytes = 1000)).percent)
+        val complete = TransferNotice(item.copy(route = Route.LAN, finished = true))
+        assertEquals(Route.LAN, complete.transport)
+        assertEquals(100, complete.percent)
+        assertNull(TransferNotice(item.copy(phase = Phase.VERIFY)).transport)
+        assertNull(TransferNotice(frame.copy(phase = Phase.CONNECT), comparing = true).transport)
+        assertEquals(Route.QUICK_SHARE, TransferNotice(frame).transport)
     }
 
     @Test fun noticesChangeOnlyWhenTheVisibleStatusChanges() {
@@ -130,7 +134,7 @@ class MeterTest {
         meter.verifying(1_000, 1_000, motion = false)
         assertEquals(2, frame.percent)
         assertEquals(800, frame.total)
-        assertNotEquals(reading.title, TransferNotice(frame).title)
+        assertNotEquals(reading.titleRes, TransferNotice(frame).titleRes)
     }
 
     @Test fun verifyingIgnoresOtherOperationsAndHonorsReducedMotion() {

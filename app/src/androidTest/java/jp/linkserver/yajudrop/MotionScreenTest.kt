@@ -242,7 +242,8 @@ class MotionScreenTest {
     }
 
     @Test fun bothRoutesAnimateAndRemainSelectableWithLargeText() {
-        val labels = Route.entries.map { it.title }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val labels = Route.entries.map { context.getString(it.titleRes) }
         var large by mutableStateOf(false)
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,
@@ -255,7 +256,7 @@ class MotionScreenTest {
                 }
             }
         }
-        fun mode(route: Route) = rule.onNode(hasText(route.title) and isSelectable())
+        fun mode(route: Route) = rule.onNode(hasText(context.getString(route.titleRes)) and isSelectable())
         fun bounds(route: Route) = mode(route).fetchSemanticsNode().boundsInRoot
         val small = bounds(Route.QUICK_SHARE).width
         val big = bounds(Route.LAN).width
@@ -445,7 +446,7 @@ class MotionScreenTest {
                 Box(Modifier.size(340.dp, 510.dp)) { ProgressScreen(app, frame, true) }
             }
         }
-        fun bounds() = rule.onNodeWithContentDescription(frame.status).fetchSemanticsNode().boundsInRoot
+        fun bounds() = rule.onNodeWithContentDescription(app.getString(frame.statusRes)).fetchSemanticsNode().boundsInRoot
         val anchor = bounds()
         assertTrue(anchor.height > 0)
         rule.runOnIdle { frame = start.copy(phase = Phase.APPROVAL, pairingCode = "0321") }

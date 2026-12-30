@@ -1,5 +1,7 @@
 package jp.linkserver.yajudrop.session
 
+import androidx.annotation.StringRes
+import jp.linkserver.yajudrop.R
 import android.graphics.Bitmap
 import android.os.SystemClock
 import jp.linkserver.yajudrop.data.*
@@ -9,16 +11,16 @@ import kotlinx.coroutines.flow.update
 
 const val MORPH_MS = 1200L
 internal const val LANDING_MS = 260L
-enum class Action(val label: String) {
-    SEND("送信"), RECEIVE("受信"), ENCODE("PNGに変換"), EXTRACT("ファイルを復元")
+enum class Action(@get:StringRes val labelRes: Int) {
+    SEND(R.string.send), RECEIVE(R.string.receive), ENCODE(R.string.encode), EXTRACT(R.string.extract)
 }
 
-enum class Phase(val label: String) {
-    PREPARE("準備中"), ENCODE("PNGに変換中"), READY("変換しました"), CONNECT("接続中"),
-    APPROVAL("相手の承認を待っています"), TRANSFER("転送中"),
-    READ("ファイルを読み込み中"), VERIFY("ファイルを確認中"),
-    EXPAND("展開中"), DECODE("復元中"), SAVE("保存中"),
-    COMMIT("保存中"), DONE("完了"), FAILED("失敗"), CANCELLED("キャンセルしました");
+enum class Phase(@get:StringRes val labelRes: Int) {
+    PREPARE(R.string.preparing), ENCODE(R.string.encoding), READY(R.string.encoded), CONNECT(R.string.connecting),
+    APPROVAL(R.string.awaiting_approval), TRANSFER(R.string.transferring),
+    READ(R.string.reading), VERIFY(R.string.verifying),
+    EXPAND(R.string.expanding), DECODE(R.string.decoding), SAVE(R.string.saving),
+    COMMIT(R.string.saving), DONE(R.string.done), FAILED(R.string.failed), CANCELLED(R.string.cancelled);
     val ended get() = this == DONE || this == FAILED || this == CANCELLED
     val connecting get() = this == CONNECT || this == APPROVAL
 }
@@ -86,15 +88,15 @@ data class Frame(
     val receiving get() = action == Action.RECEIVE
     val canCancel get() = !phase.ended && phase != Phase.COMMIT &&
         !(action == Action.SEND && (phase == Phase.SAVE || (phase == Phase.TRANSFER && finished)))
-    val status get() = when {
-        phase == Phase.TRANSFER -> if (receiving) "受信中" else "送信中"
+    @get:StringRes val statusRes get() = when {
+        phase == Phase.TRANSFER -> if (receiving) R.string.receiving else R.string.sending
         phase == Phase.DONE -> when (action) {
-            Action.SEND -> "送信しました"
-            Action.RECEIVE -> "受信しました"
-            Action.ENCODE -> "PNGを保存しました"
-            Action.EXTRACT -> "復元しました"
+            Action.SEND -> R.string.sent
+            Action.RECEIVE -> R.string.received
+            Action.ENCODE -> R.string.png_saved
+            Action.EXTRACT -> R.string.restored
         }
-        else -> phase.label
+        else -> phase.labelRes
     }
 }
 

@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop.session
 
+import jp.linkserver.yajudrop.R
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -95,7 +96,7 @@ internal class Pipeline(
                 (outputs + retained).sumOf { it.file.length() } > storage.work.transferSpace()) {
                 retained.forEach { it.file.delete() }
                 retained.clear()
-                frame.update { it?.copy(note = "空き容量が足りないため、PNGは保存しませんでした") }
+                frame.update { it?.copy(note = context.getString(R.string.png_skipped_no_space)) }
             }
             val all = outputs + retained
             val saved = if (all.isEmpty()) emptyList() else {
@@ -108,7 +109,7 @@ internal class Pipeline(
                 } catch (e: Exception) {
                     // A failed optional local copy must never cause the sender to retry a delivered file.
                     if (request.action != Action.SEND || e is CancellationException) throw e
-                    frame.update { it?.copy(note = "この端末にPNGを保存できませんでした") }
+                    frame.update { it?.copy(note = context.getString(R.string.png_not_saved)) }
                     emptyList()
                 }
             }
@@ -283,7 +284,7 @@ internal class Pipeline(
             it.entry.size in 1L..CLIP_LIMIT.toLong() && request.action == Action.RECEIVE }
         if (message != null) {
             val text = message.file.readBytes().decodeToString(throwOnInvalidSequence = true)
-            frame.update { it?.copy(title = "メッセージ", messageText = text) }
+            frame.update { it?.copy(title = context.getString(R.string.message), messageText = text) }
             return emptyList()
         }
         return restored.map { Output(it.file, it.entry.name,

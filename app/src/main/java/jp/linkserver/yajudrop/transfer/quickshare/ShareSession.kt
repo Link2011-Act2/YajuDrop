@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.system.Os
 import com.google.android.gms.nearby.connection.*
+import jp.linkserver.yajudrop.R
 import jp.linkserver.yajudrop.container.OpenYjtp
 import jp.linkserver.yajudrop.container.stage
 import jp.linkserver.yajudrop.container.pump
@@ -145,7 +146,7 @@ internal class ShareSession(
         }
         offerStarted = true
         withTimeout(if (direct) 3_000L else 15_000L) {
-            write(ShareProtocol.introduction(descriptors.files, text))
+            write(ShareProtocol.introduction(descriptors.files, if (text) context.getString(R.string.message) else null))
         }
         linkTrace { "confirmation sender" }
         events.confirm(token, pin)
@@ -535,7 +536,7 @@ internal class ShareSession(
                             direct && DirectOffer.matches(bytes) -> ShareFrame.DirectControl(bytes)
                             direct && LinkSample.isRequest(bytes) -> ShareFrame.Sample(LinkSample.id(bytes), false)
                             direct && LinkSample.isAck(bytes) -> ShareFrame.Sample(LinkSample.ackId(bytes), true)
-                            else -> ShareProtocol.decode(bytes)
+                            else -> ShareProtocol.decode(bytes, context.getString(R.string.message_filename))
                         }
                         when (val frame = decoded) {
                             ShareFrame.Cancel -> abort(TransferStopped())

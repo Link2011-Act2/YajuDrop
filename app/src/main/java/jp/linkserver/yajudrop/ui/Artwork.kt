@@ -1,5 +1,7 @@
 package jp.linkserver.yajudrop.ui
 
+import androidx.compose.ui.res.stringResource
+import jp.linkserver.yajudrop.R
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -16,12 +18,12 @@ import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-internal fun fileTypeLabel(name: String): String {
+internal fun fileExtension(name: String): String? {
     val dot = name.lastIndexOf('.')
-    if (dot <= 0 || dot == name.lastIndex) return "ファイル"
+    if (dot <= 0 || dot == name.lastIndex) return null
     val extension = name.substring(dot + 1)
-    if (extension.any { it.isWhitespace() || it.isISOControl() }) return "ファイル"
-    return "${extension.uppercase()} ファイル"
+    if (extension.any { it.isWhitespace() || it.isISOControl() }) return null
+    return extension.uppercase()
 }
 
 @Composable
@@ -30,7 +32,9 @@ internal fun FileTypePreview(name: String, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
         Glyph(Symbol.FILE, Modifier.size(26.dp), color)
-        Text(fileTypeLabel(name), style = MaterialTheme.typography.titleMedium, color = color,
+        val label = fileExtension(name)?.let { stringResource(R.string.file_type, it) }
+            ?: stringResource(R.string.file)
+        Text(label, style = MaterialTheme.typography.titleMedium, color = color,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -44,9 +48,10 @@ internal fun ClipboardPreview(text: String, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val bounds = Constraints(maxWidth = (constraints.maxWidth - reserved)
             .coerceAtLeast(0), maxHeight = constraints.maxHeight)
-        val label = remember(text, style, bounds, measurer) {
+        val fallback = stringResource(R.string.clipboard)
+        val label = remember(text, style, bounds, measurer, fallback) {
             if (text.isBlank() || measurer.measure(text, style, constraints = bounds).hasVisualOverflow)
-                "クリップボード" else text
+                fallback else text
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Glyph(Symbol.PASTE, Modifier.size(26.dp), color)
