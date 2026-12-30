@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
@@ -293,6 +294,43 @@ class MotionScreenTest {
                     assertTrue(preset.id, it.blue > .98f && it.green < .02f && it.red < .02f)
                 }
             }
+        }
+    }
+
+    @Test fun progressFollowsSamplesWithoutPredictingCompletionOrCarryingOver() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
+        var frame by mutableStateOf(initial(Action.SEND, Phase.TRANSFER, 0))
+        var reduced by mutableStateOf(false)
+        rule.setContent { PyriteTheme(dynamicColor = false) { ProgressScreen(app, frame, reduced) } }
+        rule.onNodeWithText("0%").assertExists()
+        rule.mainClock.autoAdvance = false
+        fun sample(bytes: Long, advance: Long): Float {
+            rule.runOnUiThread { frame = frame.copy(bytes = bytes) }
+            rule.mainClock.advanceTimeBy(advance)
+            val bar = rule.onNode(SemanticsMatcher.keyIsDefined(ProgressBarRangeInfo)).fetchSemanticsNode()
+            return bar.config[ProgressBarRangeInfo].current
+        }
+        try {
+            val first = sample(53, 80)
+            assertTrue(first > 0 && first < .53f)
+            val next = sample(60, 64)
+            assertTrue(next > first && next < .60f)
+            rule.onNodeWithText("60%").assertDoesNotExist()
+            assertEquals(.60f, sample(60, 600), .0001f)
+            rule.onNodeWithText("60%").assertExists()
+            assertEquals(.99f, sample(100, 1000), .0001f)
+            rule.onNodeWithText("99%").assertExists()
+            rule.runOnUiThread { frame = frame.copy(finished = true) }
+            rule.mainClock.advanceTimeBy(500)
+            rule.onNodeWithText("100%").assertExists()
+            rule.runOnUiThread { frame = frame.copy(phase = Phase.SAVE, finished = false, bytes = 3) }
+            rule.mainClock.advanceTimeByFrame()
+            rule.onNodeWithText("3%").assertExists()
+            rule.runOnUiThread { reduced = true }
+            assertEquals(.53f, sample(53, 32), .0001f)
+            rule.onNodeWithText("53%").assertExists()
+        } finally {
+            rule.mainClock.autoAdvance = true
         }
     }
 

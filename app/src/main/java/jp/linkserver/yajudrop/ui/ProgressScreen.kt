@@ -7,6 +7,8 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -135,10 +137,9 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boole
                         recent = false
                     }
                 }
-                Text("${frame.percent}%", fontSize = 62.sp, lineHeight = 70.sp,
-                    fontWeight = FontWeight.Black, color = colors.primary)
-                LinearWavyProgressIndicator(progress = { frame.fraction }, modifier = Modifier.fillMaxWidth(),
-                    waveSpeed = if (reduced) 0.dp else 28.dp)
+                key(frame.action, frame.phase, frame.started, frame.total) {
+                    MeasuredProgress(frame.fraction, frame.percent, reduced)
+                }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("${amount(frame.bytes)} / ${amount(frame.total)}", style = text.bodyMedium)
                     if (recent && frame.speed > 0) Text("${amount(frame.speed)}/秒", style = text.bodyMedium)
@@ -170,4 +171,30 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boole
             }
         }
     }
+}
+
+// Preserve velocity across samples. A new phase (or a recreated screen) starts at
+// its actual reading. Never extrapolate while waiting for the next byte count.
+@Composable
+private fun MeasuredProgress(target: Float, percent: Int, reduced: Boolean) {
+    val position = if (reduced) rememberUpdatedState(target) else animateFloatAsState(
+        target, spring(dampingRatio = 1f, stiffness = 1100f, visibilityThreshold = .0001f),
+        label = "Measured progress"
+    )
+    val progress = remember(position, target) { { position.value.coerceIn(0f, target) } }
+    val shown = remember(progress, percent) {
+        derivedStateOf {
+            val current = progress()
+            if (current >= target) percent else (current * 100).toInt().coerceAtMost(percent)
+        }
+    }
+    ProgressNumber(shown)
+    LinearWavyProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth(),
+        waveSpeed = if (reduced) 0.dp else 28.dp)
+}
+
+@Composable
+private fun ProgressNumber(percent: State<Int>) {
+    Text("${percent.value}%", fontSize = 62.sp, lineHeight = 70.sp,
+        fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
 }
