@@ -247,10 +247,10 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 
 - 共通LANありでは両側に `-e transport LAN -e race true`、送信側に `-e expectBoth true -e expectYaju true`。
   両方式で同一相手の検出を待ち、一覧の1件への統合、YajuDrop表示、IPとポートを確認する。
-  端末IDを照合して送信する。Quick Shareが選ばれた場合は両端末で番号も照合する。
+  端末IDを照合して送信する。Nearbyが選ばれた場合は両端末で番号も照合する。
   `quick=chosen` のLANとQSは24 KiBに対する応答時間（ns）。未測定はnull。
   `-e reportPhases true` でREADYからCONNECTまたはAPPROVALまでの時間を確認できる。
-- 接続失敗を試す場合、受信側だけ `-e dropBeforeOffer LAN` または `-e dropBeforeOffer QUICK_SHARE` を追加する。
+- 接続失敗を試す場合、受信側だけ `-e dropBeforeOffer LAN` または `-e dropBeforeOffer NEARBY` を追加する。
   送信側の端末ID確認画面で受信側に対し `adb shell run-as jp.linkserver.yajudrop touch cache/drop-before-offer`
   を実行する。`quick=disabled` の表示後に送信を承認し、残った経路で復元まで完了することを確認する。
 - 共通LANなしでは次の専用経路試験に `-e automatic true` を追加する。
@@ -262,7 +262,7 @@ Wi-Fi経路を準備した時間と重なるため、加算しない。
 
 ### 純正の受信画面を開いた状態での専用経路
 
-両端末で `QuickShareInteropTest` の送受信を実行し、両方に `-e expectDirect true`、
+両端末で `QuickShareInteropTest` の送受信を実行し、両方に `-e transport NEARBY -e expectDirect true`、
 送信側に `-e expectYaju true` を指定する。共通LAN・USBテザリング・VPNのない状態で開始する。
 テストの起動で分割画面が解除される端末は `-e waitForSplit true` を追加し、
 `quick=open split` で純正の受信画面とテスト中のYajuDropを分割表示する。
@@ -296,12 +296,26 @@ Wi-Fi以外のLANやVPNを使用していない試験端末で `-e switchWifi tr
 を使う。携帯回線にプライベートIPv4が割り当てられていてもLocalSendを開始せず、
 Quick Shareを利用できることを検査する。
 
+### OpenYJTNPの通常画面試験
+
+共通LANを使わず、受信側を前面に置く。送信側で16 MiBの試験ファイルを選び、送信先の
+「YajuDrop Nearby」を確認する。表示直後、5秒後、10秒後、30秒後の各条件で
+両方向8回ずつ試す。画面操作に要した実際の待ち時間も記録する。PINが一致する場合だけ
+両端末で承認し、保存した元ファイルのSHA-256を送信前と比較する。
+
+Debug版の `YajuLink` で `private peer tapped` から `PIN drawn sending=true`、
+受信承認から `first data sending=false` を測定する。到達回数、中央値、P95、最大値、
+5秒以内の件数を各方向で集計し、未到達やタイムアウトも分母に残す。認証前のソケット再試行、
+5 GHzからの切り替え、受信拒否、接続中断を区別し、ファイル紹介や保存の重複がないか確認する。
+同名の純正Quick Shareが見えても独立した行であること、同じセッションのLocalSendは自動選択時に
+「YajuDrop LocalSend」とIPアドレスを表示することも確認する。純正互換の試験は別途行う。
+
 ### YajuDrop同士の双方向転送
 
-両端末にテストAPKを入れ、受信試験を先に開始する。両方に同じ `-e transport QUICK_SHARE`
+両端末にテストAPKを入れ、受信試験を先に開始する。両方に同じ `-e transport NEARBY`
 または `-e transport LAN` を付け、送信側に `-e localAlias YD-QA-A -e quickPeer YD-QA-B`、
 受信側に `-e localAlias YD-QA-B -e quickPeer YD-QA-A` を指定する。LAN試験は同一Wi-Fiに接続し
-端末IDを、Quick Shareでは双方の番号を照合する。LocalSendの受信確認中はQuick Shareが止まり、
+端末IDを、Nearbyでは双方の番号を照合する。LocalSendの受信確認中はQuick Shareが止まり、
 処理後に前面で両方式が待機に戻ることも検査する。YajuDrop同士の結果は標準Quick Shareとの
 相互運用試験とは分けて記録する。
 

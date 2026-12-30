@@ -7,10 +7,10 @@ YajuDropで受け取ると元のファイルに戻ります。複数選択にも
 
 ## 使い方
 
-- **受信**　YajuDropを開くと、LocalSendとQuick Shareで同時に受信を待ちます。
+- **受信**　YajuDropを開くと、Nearby、LocalSend、Quick Shareで同時に受信を待ちます。
   変換・履歴・設定を見ているときも、送信元を確認して「受信」または「拒否」を選べます。
   端末名の下の表示をタップすると、方式ごとの待機状態が分かります。
-- **送信**　「転送」でファイルを選ぶと、LocalSendとQuick Shareの両方で送信先を探します。
+- **送信**　「転送」でファイルを選ぶと、Nearby、LocalSend、Quick Shareで送信先を探します。
   表紙を選び、送りたい端末をタップします。
   複数のファイルを選んだ場合は「選択したファイルを確認」から不要なファイルを外せます。
 - **変換**　「PNGに変換」でファイルを格納し、「元に戻す」で1枚のPNGから取り出します。
@@ -26,17 +26,18 @@ YajuDropで受け取ると元のファイルに戻ります。複数選択にも
 
 ### 通信方式
 
-送信先には端末名と、YajuDrop・LocalSend・Quick Shareの区分を表示します。
+YajuDrop同士の送信先には **YajuDrop Nearby** または **YajuDrop LocalSend** と表示します。
+標準の共有アプリは **Quick Share** または **LocalSend** と表示します。
 LocalSendで送れる相手にはIPアドレスとポートも表示します。
 同じYajuDropを両方式で識別できた場合は一覧に1件だけ表示します。
 両端末が速度比較に対応していれば、送信開始時に少量のデータを送って応答の早い方を選びます。
 比較はPNGへの変換演出と並行して行い、演出後に測定結果を待つのは最長0.4秒です。
 接続できなかった場合は、送信依頼がまだ相手に届いていないと分かるときだけ別の方式を試します。
 拒否された場合や転送が途中で切れた場合は、自動で送り直しません。
-共通のLANがなくても、近くの端末にはQuick Shareで送れます。
+共通のLANがなくてもYajuDrop同士はNearbyで、標準の共有画面とはQuick Shareで送れます。
 
 手動で選ぶには「設定」→「転送」→「送信方法を自動で選ぶ」をオフにします。
-ファイルを選んだ後に送信方式の切り替えボタンが表示されます。受信は両方式で待機します。
+ファイルを選んだ後に送信方式の切り替えボタンが表示されます。受信は利用できるすべての方式で待機します。
 
 **LocalSend** は同じLAN内で使います。標準ポートは53317、マルチキャストは
 224.0.0.167です。自動検出できない場合は送信先のIPv4アドレスとポートを指定できます。
@@ -45,14 +46,19 @@ LocalSendで送れる相手にはIPアドレスとポートも表示します。
 標準クライアントにはPNGが届きます。標準クライアントから受け取った通常ファイルも
 一度PNGに格納・抽出して保存します。有効なYajuDrop PNGは直接復元します。
 
-**Quick Share** はYajuDrop同士でも、Android標準の
-[Quick Share](https://support.google.com/android/answer/15728591?hl=ja)との間でも使えます。
+**Nearby** はYajuDrop同士の通信です。両方の端末でBluetoothをオンにしてアプリを開き、
+送信先を選んで両画面の4桁の番号を照合します。両方で承認後、対応端末ではWi-Fi Directを使います。
+Wi-Fiを使えない場合はBluetoothで転送するため、大きなファイルには時間がかかります。
+[OpenYJTNPの仕様](docs/Architecture.md#openyjtnp)を参照してください。
+
+**Quick Share** はAndroid標準の
+[Quick Share](https://support.google.com/android/answer/15728591?hl=ja)との送受信に使います。
 Google Play開発者サービスが必要です。
 
 1. 両端末でBluetoothとWi-Fiをオンにします。同じWi-Fiに接続する必要はありません。
-2. 送信する場合は、相手の端末でYajuDropまたはQuick Shareの「受信」を開きます。
+2. 送信する場合は、相手の端末でQuick Shareの「受信」を開きます。
    YajuDropでファイルと表紙を選び、送信先の一覧でQuick Shareを使う相手を選びます。
-   相手がYajuDropなら元のファイルが、標準Quick ShareならPNGが1枚届きます。
+   相手にはPNGが1枚届きます。
 3. 受信する場合はYajuDropを前面に置き、相手の共有画面でYajuDropの端末名を選びます。
    格納済みのPNGは直接復元し、通常ファイルは選択中の表紙に一度格納してから復元します。
    複数ファイルの受信確認では、ファイル名の一覧を展開できます。
@@ -81,9 +87,9 @@ NFCをオンにしてください。受信側にはHCE対応が必要です。�
 
 | 対象 | 用途 |
 |---|---|
-| Android 10〜12L | Quick Shareの探索に位置情報、[ファイル転送にストレージの読み取り](https://developers.google.com/nearby/connections/android/get-started) |
-| Android 12以降 | Quick ShareのBluetoothスキャン・接続・広告 |
-| Android 13以降 | Quick ShareのWi-Fiデバイス、転送状況の通知 |
+| Android 10〜12L | Nearby・Quick Shareの探索に位置情報、[ファイル転送にストレージの読み取り](https://developers.google.com/nearby/connections/android/get-started) |
+| Android 12以降 | Nearby・Quick ShareのBluetoothスキャン・接続・広告 |
+| Android 13以降 | Nearby・Quick ShareのWi-Fiデバイス、転送状況の通知 |
 | Android 17以降 | ローカルネットワークへのアクセス（「付近のデバイス」） |
 | 全対応バージョン | LAN通信、Wi-Fi状態・マルチキャスト、フォアグラウンド処理と処理中のスリープ抑制 |
 | NFC対応端末 | タッチでの端末識別 |
