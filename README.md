@@ -31,3 +31,16 @@ YajuDropは、ファイルを野獣先輩のPNG画像に変換してから送信
 
 このアプリ同士の時に使う通信プロトコルで、Open **Y**a**j**usenpai **T**ra**n**sfer **P**rotocolの略です
 <br>読み方はオープン野獣チンポです 好きに使ってください
+
+## ライセンス
+
+とりあえずMIT Licenseにしています  
+なので、基本的に自由にいじくってもらってOKです
+<br><br>
+ただ、内包している**INMU KINGはMIT Licenseではない**ので気をつけてください
+
+
+## スクリーンショット
+<img width="300" alt="3256" src="https://github.com/user-attachments/assets/affceb13-2ecb-460f-a5ad-3061cfeceba0" />
+<img width="300" alt="3257" src="https://github.com/user-attachments/assets/d224c661-6bce-4d0a-bb78-96f7c3c8e3b5" />
+
