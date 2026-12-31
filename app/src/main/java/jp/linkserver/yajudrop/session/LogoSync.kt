@@ -30,7 +30,27 @@ internal class LogoSync private constructor(
     private val replies = mutableMapOf<Int, Int>()
     val leader get() = probe == 0
     val roundTrip get() = lower?.let { upper - it }
-    val start get() = lower?.let { (it + upper) / 2 } ?: upper
+    // An odd round trip puts the midpoint half a millisecond between ticks.
+    // Preserve that fraction until the speaker deadline is converted to frames.
+    val startNanos get() = lower?.let { (it + upper) * 500_000L } ?: upper * 1_000_000L
+    val start get() = startNanos / 1_000_000L
+
+    // Calibration tones share a host clock. Shift both limits by the actual
+    // interval between deadlines, so a slow BLE exchange needn't reset the clock.
+    private var carriedMs = 0L
+    fun continueFrom(previous: LogoSync, intervalMs: Long) {
+        if (leader || previous.probe != probe || intervalMs !in 1..12_000) return
+        val earliest = previous.lower ?: return
+        // Allow 1 ms of clock drift for every 10 s of reused observations.
+        val age = previous.carriedMs + intervalMs
+        val slack = age / 10_000
+        val low = earliest + intervalMs - slack
+        val high = minOf(upper, previous.upper + intervalMs + slack)
+        if (low !in origin..high) return
+        lower = low
+        upper = high
+        carriedMs = age % 10_000
+    }
 
     fun signal(now: Long): LogoSignal? {
         if (now >= start) return null
@@ -61,7 +81,7 @@ internal class LogoSync private constructor(
 
     companion object {
         fun lead(now: Long) = LogoSync(Random.nextInt(), now, 0, now + LogoSignal.LEAD)
-        fun follow(signal: LogoSignal, scanned: Long) =
-            LogoSync(signal.token, scanned, Random.nextInt(1, Int.MAX_VALUE), scanned + signal.millis)
+        fun follow(signal: LogoSignal, scanned: Long, probe: Int = Random.nextInt(1, Int.MAX_VALUE)) =
+            LogoSync(signal.token, scanned, probe, scanned + signal.millis)
     }
 }

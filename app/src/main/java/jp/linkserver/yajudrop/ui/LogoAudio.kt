@@ -17,10 +17,11 @@ internal const val PREROLL = 1500L
 private const val FRAME_BYTES = 4 // stereo, PCM16
 
 /** Keep MediaPlayer as the fallback for routes without speaker timestamps. */
-internal suspend fun playLogoAudio(context: Context, sync: LogoSync): Unit = withContext(Dispatchers.IO) {
+internal suspend fun playLogoAudio(context: Context, sync: LogoSync, correction: Int,
+    resource: Int = R.raw.inmu_king, gain: Int = 100, onSpeakerReady: (() -> Unit)? = null): Unit = withContext(Dispatchers.IO) {
     val extractor = MediaExtractor()
     try {
-        context.resources.openRawResourceFd(R.raw.inmu_king).use { extractor.setDataSource(it) }
+        context.resources.openRawResourceFd(resource).use { extractor.setDataSource(it) }
         val index = (0 until extractor.trackCount).first {
             extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
         }
@@ -33,10 +34,12 @@ internal suspend fun playLogoAudio(context: Context, sync: LogoSync): Unit = wit
             decoder.start()
             val track = createSpeakerTrack()
             try {
+                if (gain != 100) check(track.setVolume(gain / 100f) == AudioTrack.SUCCESS)
                 track.play()
-                SpeakerOutput(track, sync).stream(extractor, decoder)
-                // The final writes are still queued. Video completion owns teardown.
-                awaitCancellation()
+                SpeakerOutput(track, sync, correction, onSpeakerReady).stream(extractor, decoder)
+                // The movie owns teardown. The test clip ends with enough silence
+                // to drain the sweep before the track is released.
+                if (resource == R.raw.inmu_king) awaitCancellation()
             } finally {
                 track.release()
             }
@@ -62,7 +65,9 @@ private fun createSpeakerTrack(): AudioTrack {
         .build()
 }
 
-private class SpeakerOutput(private val track: AudioTrack, private val sync: LogoSync) {
+private class SpeakerOutput(private val track: AudioTrack, private val sync: LogoSync, correction: Int,
+    private var onSpeakerReady: (() -> Unit)?) {
+    private val correctionNs = correction * 1_000_000_000L / RATE
     private val clock = SpeakerClock()
     private val stamp = AudioTimestamp()
     private var written = 0L
@@ -73,7 +78,7 @@ private class SpeakerOutput(private val track: AudioTrack, private val sync: Log
 
     // BLE timestamps include deep sleep, AudioTimestamp uses CLOCK_MONOTONIC.
     private fun deadlineNs() = System.nanoTime() +
-        (sync.start * 1_000_000 - SystemClock.elapsedRealtimeNanos()) + firstPtsNs
+        (sync.startNanos - SystemClock.elapsedRealtimeNanos()) + firstPtsNs + correctionNs
 
     private suspend fun align(ptsUs: Long) {
         firstPtsNs = (ptsUs - PREROLL * 1000) * 1000
@@ -84,9 +89,13 @@ private class SpeakerOutput(private val track: AudioTrack, private val sync: Log
             val deadline = deadlineNs()
             val target = clock.frameAt(deadline)
             if (target == null) {
-                check(deadline - System.nanoTime() > 150_000_000) { "No stable speaker timestamp" }
+                // A late BLE join may still acquire a timestamp inside the last
+                // 150 ms. Leave one video frame to unmute the fallback player.
+                check(deadline - System.nanoTime() > 40_000_000) { "No stable speaker timestamp" }
             } else {
                 check(track.routedDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+                onSpeakerReady?.invoke()
+                onSpeakerReady = null
                 if (written >= target) {
                     firstFrame = target
                     linkTrace { "logo speaker aligned queuedMs=${(deadline - System.nanoTime()) / 1_000_000} mode=${track.performanceMode}" }

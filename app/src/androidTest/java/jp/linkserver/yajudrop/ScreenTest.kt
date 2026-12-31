@@ -20,9 +20,10 @@ class ScreenTest {
 
     @Test fun pairedLogoMovie() {
         val side = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("movieSide")
-        Assume.assumeTrue(side == "drive" || side == "follow")
-        rule.waitUntil(20_000) { app.hub.nearbyState.value.peers.any { it.direct } }
-        if (side == "drive") {
+        Assume.assumeTrue(side == "drive" || side == "follow" || side == "solo")
+        if (side != "solo") rule.waitUntil(20_000) { app.hub.nearbyState.value.peers.any { it.direct } }
+        if (side != "follow") {
+            val unlocked = app.prefs.calibrationUnlocked.value
             Thread.sleep(2_000)
             val mark = rule.onNodeWithTag("receiver-mark").assertIsDisplayed()
             mark.performTouchInput {
@@ -39,6 +40,7 @@ class ScreenTest {
                 up(1)
             }
             rule.onNodeWithTag("logo-movie").assertDoesNotExist()
+            assertEquals(unlocked, app.prefs.calibrationUnlocked.value)
             mark.performTouchInput { click() }
         }
         rule.waitUntil(12_000) { rule.onAllNodesWithTag("logo-movie").fetchSemanticsNodes().isNotEmpty() }
@@ -54,6 +56,8 @@ class ScreenTest {
         // Keep advancing Compose while the actual BLE and playback clocks run.
         val start = android.os.SystemClock.elapsedRealtime()
         rule.waitUntil(8_000) { android.os.SystemClock.elapsedRealtime() - start > 6_000 }
+        assertTrue(app.prefs.calibrationUnlocked.value)
+        assertTrue(Preferences(app).calibrationUnlocked.value)
         rule.onNodeWithTag("logo-movie").assertIsDisplayed().performTouchInput { click() }
         androidx.test.espresso.Espresso.pressBack()
         rule.onNodeWithTag("logo-movie").assertIsDisplayed()

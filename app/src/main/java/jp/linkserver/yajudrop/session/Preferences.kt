@@ -12,6 +12,7 @@ import jp.linkserver.yajudrop.data.aliasInput
 import jp.linkserver.yajudrop.transfer.Route
 import jp.linkserver.yajudrop.transfer.displayName
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -50,6 +51,24 @@ data class Record(
 
 class Preferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("yajudrop", Context.MODE_PRIVATE)
+    private val playedLogoMovie = MutableStateFlow(prefs.getBoolean("playedLogoMovie", false))
+    internal val calibrationUnlocked = playedLogoMovie.asStateFlow()
+
+    internal fun unlockCalibration() {
+        if (playedLogoMovie.value) return
+        prefs.edit { putBoolean("playedLogoMovie", true) }
+        playedLogoMovie.value = true
+    }
+
+    // Signed 48 kHz frames. Only the internal speaker path uses this value.
+    internal val speakerCorrection = MutableStateFlow(prefs.getInt("speakerFrames", 0))
+
+    internal fun setSpeakerCorrection(frames: Int) {
+        require(frames in -SpeakerTest.LIMIT..SpeakerTest.LIMIT)
+        prefs.edit { putInt("speakerFrames", frames) }
+        speakerCorrection.value = frames
+    }
+
     private fun readAlias() = deviceAlias(prefs.getString("alias", null), Build.MODEL) {
         Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
     }.ifEmpty { context.getString(R.string.device_unnamed) }

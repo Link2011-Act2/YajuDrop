@@ -31,7 +31,9 @@ import jp.linkserver.yajudrop.YajuDrop
 import jp.linkserver.yajudrop.session.LogoSync
 import jp.linkserver.yajudrop.session.LogoTaps
 import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @Composable
@@ -40,6 +42,23 @@ internal fun logoTaps(app: YajuDrop, reduced: Boolean): Modifier {
     if (lifecycle != Lifecycle.State.RESUMED) return Modifier
     val window = LocalWindowInfo.current
     var movie by remember { mutableStateOf<LogoSync?>(null) }
+    val scope = rememberCoroutineScope()
+    fun start(sync: LogoSync) {
+        movie = sync
+        // Send the first countdown/probe before composing the dialog and preparing
+        // the decoders. A brief scan window may be our only chance to get a reply.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                while (movie === sync) {
+                    val signal = sync.signal(elapsedRealtime()) ?: break
+                    app.hub.show(signal)
+                    delay(8)
+                }
+            } finally {
+                app.hub.show(null)
+            }
+        }
+    }
     var lastToken by remember { mutableStateOf<Int?>(null) }
     var taps by remember(movie) { mutableIntStateOf(0) }
     val scale by animateFloatAsState(1f + .035f * taps,
@@ -56,7 +75,7 @@ internal fun logoTaps(app: YajuDrop, reduced: Boolean): Modifier {
             if (current != null) current.receive(signal, scanned)
             else if (signal.probe == 0 && signal.token != lastToken && window.isWindowFocused &&
                 signal.millis > elapsedRealtime() - scanned && app.hub.incoming.value == null) {
-                movie = LogoSync.follow(signal, scanned)
+                start(LogoSync.follow(signal, scanned))
             }
         }
     }
@@ -87,7 +106,7 @@ internal fun logoTaps(app: YajuDrop, reduced: Boolean): Modifier {
                         fingers.remove(change.id)
                         taps = counter.tap(change.uptimeMillis)
                         if (taps == LogoTaps.TARGET) {
-                            movie = LogoSync.lead(elapsedRealtime())
+                            start(LogoSync.lead(elapsedRealtime()))
                             return@awaitPointerEventScope
                         }
                     }
@@ -99,17 +118,6 @@ internal fun logoTaps(app: YajuDrop, reduced: Boolean): Modifier {
 
 @Composable
 private fun LogoMovie(sync: LogoSync, app: YajuDrop, close: () -> Unit) {
-    LaunchedEffect(sync) {
-        try {
-            while (true) {
-                val signal = sync.signal(elapsedRealtime()) ?: break
-                app.hub.show(signal)
-                delay(37)
-            }
-        } finally {
-            app.hub.show(null)
-        }
-    }
     Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false,
         dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
@@ -155,7 +163,7 @@ private fun LogoMovie(sync: LogoSync, app: YajuDrop, close: () -> Unit) {
         }
         LaunchedEffect(player) {
             try {
-                playLogoAudio(context, sync)
+                playLogoAudio(context, sync, app.prefs.speakerCorrection.value)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -187,7 +195,9 @@ private fun LogoMovie(sync: LogoSync, app: YajuDrop, close: () -> Unit) {
                 while (true) {
                     if (!player.isPlaying) break
                     val target = elapsedRealtime() - sync.start + PREROLL
-                    val error = target - player.currentPosition
+                    val position = player.currentPosition
+                    if (playing && position >= PREROLL) app.prefs.unlockCalibration()
+                    val error = target - position
                     val warming = target < PREROLL - 180
                     if (target >= nextTrace) {
                         linkTrace { "logo movie positionMs=${target - PREROLL} driftMs=$error" }

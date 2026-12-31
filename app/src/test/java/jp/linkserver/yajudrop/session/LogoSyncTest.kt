@@ -43,6 +43,43 @@ class LogoSyncTest {
         assertEquals(6730L, follower.start)
     }
 
+    @Test fun legacyCountdownCanStartAndThenRefineWithExtendedReply() {
+        val id = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16) { it.toByte() })
+        val host = LogoSync.lead(1_000)
+        val packet = host.signal(1_100)!!.countdown(id)
+        assertEquals(13, packet.size)
+        val first = LogoSignal.fromPeer(packet, setOf(id))!!
+        val follower = LogoSync.follow(first, 10_112)
+        assertEquals(12_212L, follower.start)
+        host.receive(follower.signal(10_200)!!, 1_207)
+        val next = host.signal(1_300)!!.encode(id)
+        follower.receive(LogoSignal.fromPeer(next, setOf(id))!!, 10_306)
+        assertEquals(13L, follower.roundTrip)
+        assertEquals(12_199_500_000L, follower.startNanos)
+        // A delayed, one-way repeat must not discard a completed round trip.
+        follower.receive(first, 10_400)
+        assertEquals(12_199_500_000L, follower.startNanos)
+    }
+
+    @Test fun countdownNeedsOneKnownPeerAndAValidDeadline() {
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        val id = encoder.encodeToString(ByteArray(16))
+        val other = encoder.encodeToString(ByteArray(16).apply { this[15] = 1 })
+        val collision = encoder.encodeToString(ByteArray(16).apply { this[0] = 1 })
+        val signal = LogoSignal(-7, 2200, replies = mapOf(123 to 2100))
+        val packet = signal.countdown(id)
+        assertNull(LogoSignal.fromPeer(packet, emptySet()))
+        assertNull(LogoSignal.fromPeer(packet, setOf(other)))
+        assertNull(LogoSignal.fromPeer(packet, setOf(id, collision)))
+        assertNull(LogoSignal.fromPeer(signal.encode(id), setOf(collision)))
+        assertNull(LogoSignal.fromPeer(packet.copyOf(12), setOf(id)))
+        for (invalid in listOf(-1, 0, 2201)) {
+            assertNull(LogoSignal.fromPeer(signal.copy(millis = invalid).countdown(id), setOf(id)))
+        }
+        assertEquals(LogoSignal(-7, 2200), LogoSignal.fromPeer(packet, setOf(id, other)))
+        assertEquals(signal, LogoSignal.fromPeer(signal.encode(id), setOf(id, other)))
+    }
+
     @Test fun validateSignalsBeforeUsingTimes() {
         val id = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16))
         val countdown = LogoSignal(-1, 2000, replies = mapOf(10 to 2090, 5 to 2110))

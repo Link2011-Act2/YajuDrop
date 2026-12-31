@@ -33,7 +33,7 @@ import java.util.Date
 
 @Composable
 fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> Unit,
-    access: AccessPrompt?, about: () -> Unit) {
+    access: AccessPrompt?, calibrate: (() -> Unit)?, about: () -> Unit) {
     val resources = LocalResources.current
     var editing by rememberSaveable { mutableStateOf(false) }
     SettingsScreen(stringResource(R.string.settings), navigationIcon = { PyriteBackButton(back, stringResource(R.string.back)) }) {
@@ -54,6 +54,10 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             }
         }
         SettingsGroup {
+            if (calibrate != null) item("speakerSync") {
+                SettingsActionItem(stringResource(R.string.speaker_sync), calibrate,
+                    summary = stringResource(R.string.speaker_sync_hint))
+            }
             item("about") { SettingsNavigationItem(stringResource(R.string.about_app), about,
                 summary = BuildConfig.VERSION_NAME, leadingContent = { Icon(Icons.Default.Info, null) }) }
         }

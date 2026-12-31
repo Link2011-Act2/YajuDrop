@@ -53,9 +53,11 @@ internal class NearbyExtras(private val id: String, private val alias: String) {
     companion object {
         val service = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba702")
         val playback = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba703")
+        val calibration = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba704")
     }
 
     @Volatile private var active: AdvertisingSet? = null
+    private var pendingSince: Long? = null
     private var sequence = 0
     private var last = 0L
     private fun data(angle: Float?, released: Boolean = false) = AdvertiseData.Builder().addServiceData(service,
@@ -67,6 +69,9 @@ internal class NearbyExtras(private val id: String, private val alias: String) {
             linkTrace { "BLE display advertising status=$status" }
         }
         override fun onAdvertisingSetStopped(set: AdvertisingSet?) { active = null }
+        override fun onAdvertisingDataSet(set: AdvertisingSet?, status: Int) {
+            if (set === active) pendingSince = null
+        }
     }
 
     fun start(ble: BluetoothLeAdvertiser) {
@@ -85,13 +90,71 @@ internal class NearbyExtras(private val id: String, private val alias: String) {
         runCatching { set.setAdvertisingData(data(angle, force)) }
     }
 
-    fun show(signal: LogoSignal) {
-        val set = active ?: return
-        val packet = AdvertiseData.Builder().addServiceData(playback, signal.encode(id)).build()
-        runCatching { set.setAdvertisingData(packet) }
+    private var countdown: Countdown? = null
+
+    // Some controllers miss the extended packets even while receiving discovery.
+    // Only the initiator uses an extra legacy set, and only until playback starts.
+    private inner class Countdown(val ble: BluetoothLeAdvertiser) : AdvertisingSetCallback() {
+        private var activeSet: AdvertisingSet? = null
+        private var lastMillis = Int.MAX_VALUE
+
+        override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
+            activeSet = set
+            linkTrace { "BLE countdown advertising status=$status" }
+        }
+
+        fun update(signal: LogoSignal) {
+            if (lastMillis - signal.millis < 32) return
+            val first = lastMillis == Int.MAX_VALUE
+            lastMillis = signal.millis
+            val packet = AdvertiseData.Builder().addServiceData(playback, signal.countdown(id)).build()
+            runCatching {
+                if (first) {
+                    val params = AdvertisingSetParameters.Builder().setLegacyMode(true)
+                        .setConnectable(false).setScannable(false)
+                        .setInterval(AdvertisingSetParameters.INTERVAL_LOW).build()
+                    ble.startAdvertisingSet(params, packet, null, null, null, this)
+                } else activeSet?.setAdvertisingData(packet)
+            }.onFailure { linkTrace { "BLE countdown unavailable" } }
+        }
+    }
+
+    fun broadcast(serviceId: ParcelUuid, payload: ByteArray) {
+        active?.let { set ->
+            // Do not queue stale clock samples behind a slow controller. Retry
+            // after one advertising interval if its callback never arrives.
+            val now = SystemClock.elapsedRealtime()
+            if (pendingSince?.let { now - it < 100 } == true) return@let
+            val packet = AdvertiseData.Builder().addServiceData(serviceId, payload).build()
+            runCatching {
+                set.setAdvertisingData(packet)
+                pendingSince = now
+            }
+        }
+    }
+
+    fun show(signal: LogoSignal, ble: BluetoothLeAdvertiser?) {
+        broadcast(playback, signal.encode(id))
+        if (signal.probe == 0 && ble != null) {
+            val backup = countdown ?: Countdown(ble).also { countdown = it }
+            backup.update(signal)
+        }
+    }
+
+    private fun stopCountdown() {
+        pendingSince = null
+        val old = countdown ?: return
+        countdown = null
+        runCatching { old.ble.stopAdvertisingSet(old) }
+    }
+
+    fun endShow() {
+        stopCountdown()
+        publish(null, true)
     }
 
     fun stop(ble: BluetoothLeAdvertiser) {
+        stopCountdown()
         active = null
         ble.stopAdvertisingSet(callback)
     }

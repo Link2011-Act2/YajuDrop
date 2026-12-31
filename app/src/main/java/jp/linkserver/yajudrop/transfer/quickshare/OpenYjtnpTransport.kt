@@ -90,11 +90,34 @@ internal class OpenYjtnpTransport(
     private data class Target(val device: BluetoothDevice, val psm: Int, val seen: Long, val short: String, var label: String)
     private var clear: Job? = null
     private var showing = false
+    val calibration = kotlinx.coroutines.flow.MutableSharedFlow<Pair<CalibrationSignal, Long>>(extraBufferCapacity = 32)
+
+    fun calibrate(signal: CalibrationSignal?) {
+        clear?.cancel()
+        showing = signal != null
+        if (signal == null) extras.endShow() else extras.broadcast(NearbyExtras.calibration, signal.encode())
+    }
+
+    // Keep the cancellation on air briefly after the dialog closes. The next
+    // calibration or movie cancels this job before publishing its own packets.
+    fun abortCalibration(signal: CalibrationSignal) {
+        clear?.cancel()
+        showing = true
+        val data = signal.encode()
+        clear = scope.launch(Dispatchers.Main) {
+            repeat(10) {
+                extras.broadcast(NearbyExtras.calibration, data)
+                delay(120)
+            }
+            showing = false
+            extras.endShow()
+        }
+    }
 
     fun show(signal: LogoSignal?) {
         clear?.cancel()
         showing = signal != null
-        if (signal != null) extras.show(signal) else extras.publish(null, true)
+        if (signal != null) extras.show(signal, advertiser) else extras.endShow()
     }
 
     fun rotate(angle: Float, released: Boolean) {
@@ -125,9 +148,17 @@ internal class OpenYjtnpTransport(
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 if (scan !== this) return
                 val record = result.scanRecord ?: return
+                if (calibration.subscriptionCount.value > 0) {
+                    record.getServiceData(NearbyExtras.calibration)?.let { data ->
+                        val scanned = result.timestampNanos / 1_000_000
+                        if (SystemClock.elapsedRealtime() - scanned in 0..500) {
+                            calibration.tryEmit((CalibrationSignal.decode(data) ?: return) to scanned)
+                        }
+                        return
+                    }
+                }
                 record.getServiceData(NearbyExtras.playback)?.let { data ->
-                    val (source, signal) = LogoSignal.decode(data) ?: return
-                    if (source !in logoPeers) return
+                    val signal = LogoSignal.fromPeer(data, logoPeers) ?: return
                     val scanned = result.timestampNanos / 1_000_000
                     if (SystemClock.elapsedRealtime() - scanned in 0..500) playback(signal, scanned)
                     return
@@ -190,10 +221,11 @@ internal class OpenYjtnpTransport(
         }
         scan = callback
         val filter = ScanFilter.Builder().setServiceData(service, byteArrayOf()).build()
-        val filters = mutableListOf(filter)
+        val filters = mutableListOf(filter,
+            ScanFilter.Builder().setServiceData(NearbyExtras.playback, byteArrayOf()).build())
         if (extended) {
             filters += ScanFilter.Builder().setServiceData(NearbyExtras.service, byteArrayOf()).build()
-            filters += ScanFilter.Builder().setServiceData(NearbyExtras.playback, byteArrayOf()).build()
+            filters += ScanFilter.Builder().setServiceData(NearbyExtras.calibration, byteArrayOf()).build()
         }
         ble.startScan(filters, ScanSettings.Builder().setLegacy(!extended)
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)

@@ -31,6 +31,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.drawWithContent
 import jp.linkserver.yajudrop.BuildConfig
 import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
+import jp.linkserver.yajudrop.transfer.quickshare.OpenYjtnpTransport
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -143,7 +144,10 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val logo by app.logo.collectAsStateWithLifecycle()
     val seekLogo = page == Page.HOME && tab == Tab.SEND &&
         frame == null && selection.sources.isEmpty() && incoming == null
-    val listenRoutes = if (seekLogo) setOf(Route.NEARBY) else searchRoutes
+    val calibrationUnlocked by app.prefs.calibrationUnlocked.collectAsStateWithLifecycle()
+    var calibration by remember { mutableStateOf<CalibrationRequest?>(null) }
+    val dismissedInvites = remember { linkedSetOf<Int>() }
+    val listenRoutes = if (seekLogo || calibration != null) setOf(Route.NEARBY) else searchRoutes
     LaunchedEffect(seekLogo, reduced, nearby.peers.isNotEmpty()) {
         if (seekLogo && !reduced && !logo.synced && nearby.peers.any { it.direct }) {
             val fix = withContext(Dispatchers.IO) {
@@ -355,7 +359,9 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                         }, convertFiles = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
                         search = { syncReceivers(refresh = true) }, changeRoute = { app.prefs.update(options.copy(route = it)) })
                     Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back,
-                        prompt(Route.QUICK_SHARE)) { page = Page.ABOUT }
+                        prompt(Route.QUICK_SHARE), calibrate = if (calibrationUnlocked) {
+                            { calibration = CalibrationRequest() }
+                        } else null) { page = Page.ABOUT }
                     Page.UPDATES -> Updates(updateState.availableUpdate, activity.updateDownload,
                         foreground = page == Page.UPDATES && incoming == null, back = back)
                     Page.LICENSES -> OssLicensesScreen(back)
@@ -382,6 +388,20 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                     Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                     strings = labels
                 )
+            }
+        }
+        val request = calibration
+        if (request != null) {
+            val onScreen = if (request.invitedBy == null) page == Page.SETTINGS else seekLogo
+            if (current == null && incoming == null && onScreen) {
+                CalibrationDialog(app, activity, request, prompt(Route.NEARBY), issue ?: nearby.warning, nearby.ready) {
+                    calibration = null
+                }
+            } else LaunchedEffect(request) { calibration = null }
+        } else if (calibrationUnlocked && seekLogo && nearby.ready && !selection.loading && !choosing && tapped == null &&
+            !showUpdatePrompt && pin == null && !needsBluetooth && issue == null) {
+            (app.hub.connection(Route.NEARBY) as? OpenYjtnpTransport)?.let { link ->
+                CalibrationInvitations(link.calibration, dismissedInvites) { calibration = it }
             }
         }
         incoming?.let { offer ->
