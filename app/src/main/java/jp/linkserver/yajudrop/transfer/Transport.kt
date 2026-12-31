@@ -111,7 +111,6 @@ interface TransferEvents {
     /** Only after the transport has reported success for every file. */
     fun verifying(done: Long, total: Long) {}
     fun preset(id: String)
-    fun useLocalCover() {}
     fun items(first: String, count: Int) {}
     suspend fun confirm(alias: String, digits: String): Boolean
     suspend fun pin(alias: String, incorrect: Boolean): String = throw PinRequired()

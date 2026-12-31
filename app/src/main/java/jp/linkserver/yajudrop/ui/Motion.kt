@@ -175,6 +175,7 @@ fun MotionStage(frame: Frame, reduced: Boolean, modifier: Modifier = Modifier) {
                 @Composable
                 fun Layer(preview: FilePreview, modifier: Modifier) {
                     when (preview) {
+                        is FilePreview.Collage -> PreviewCollage(preview, modifier, frame.count)
                         is FilePreview.Clipboard -> ClipboardPreview(preview.text, modifier.padding(16.dp))
                         FilePreview.Generic -> FileTypePreview(frame.title, modifier.padding(horizontal = 16.dp))
                         is FilePreview.Image -> Photo(preview.bitmap, null, modifier, cover = preview === cover)

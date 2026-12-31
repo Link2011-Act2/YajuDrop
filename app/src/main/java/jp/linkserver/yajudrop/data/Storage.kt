@@ -18,7 +18,8 @@ internal fun downloadFolder(encoded: Boolean) =
 
 const val BINARY = "application/octet-stream"
 data class Source(val uri: Uri, val name: String, val mime: String, val size: Long?, val pastedText: ByteArray? = null)
-data class Output(val file: File, val name: String, val mime: String, val encoded: Boolean)
+data class Output(val file: File, val name: String, val mime: String, val encoded: Boolean,
+    val expectedSha256: ByteArray? = null)
 data class Saved(val uri: Uri, val name: String, val mime: String)
 
 // Count only space already free to applications on this volume. A remote offer or a
@@ -148,12 +149,16 @@ class Storage(private val context: Context) {
                 val descriptor = resolver.openFileDescriptor(uri, "w") ?: throw IOException("Open failed")
                 android.os.ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { out ->
                     item.file.inputStream().use { source ->
+                        val digest = item.expectedSha256?.let { sha() }
                         val n = source.pump(length) { b, size, _ ->
+                            digest?.update(b, 0, size)
                             out.write(b, 0, size)
                             done += size
                             progress(done, total)
                         }
                         if (n != length) throw EOFException()
+                        if (digest != null && !digest.digest().contentEquals(item.expectedSha256))
+                            throw InvalidContainer()
                     }
                     out.fd.sync()
                 }

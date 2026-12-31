@@ -85,6 +85,18 @@ class MotionScreenTest {
         }
     }
 
+    @Test fun collageShowsBothPhotosAndCountsRemainingFiles() {
+        val collage = FilePreview.Collage(listOf(
+            FilePreview.Collage.Tile("red.png", FilePreview.Image(source)),
+            FilePreview.Collage.Tile("blue.png", FilePreview.Image(cover))
+        ))
+        render(initial(Action.SEND, Phase.CONNECT, 0).copy(original = collage, cover = null, count = 5))
+        val pixels = rule.onNodeWithTag("stage").captureToImage().toPixelMap()
+        assertEquals(androidx.compose.ui.graphics.Color.Red, pixels[pixels.width / 4, pixels.height / 2])
+        assertEquals(androidx.compose.ui.graphics.Color.Blue, pixels[3 * pixels.width / 4, pixels.height / 2])
+        rule.onNodeWithText("+3").assertIsDisplayed()
+    }
+
     @Test fun clipboardOfferHidesTransportNameButKeepsPinAndNormalFiles() {
         var clipboard by mutableStateOf(true)
         rule.setContent {

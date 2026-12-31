@@ -103,7 +103,7 @@ class YajuDrop : Application() {
                 // Keep startup cleanup from deleting a new APK preview mid-copy.
                 recovery.join()
                 val preview = withContext(Dispatchers.IO) {
-                    Previews(this@YajuDrop) { ensureActive() }.source(sources.first())
+                    Previews(this@YajuDrop) { ensureActive() }.sources(sources)
                 }
                 files.update { it.copy(preview = preview) }
             } catch (e: Exception) {
@@ -228,7 +228,7 @@ class YajuDrop : Application() {
     private fun errorText(e: Exception, phase: Phase): String = when {
         e is NoSpace || e.message?.contains("ENOSPC") == true -> getString(R.string.no_space)
         e is InvalidContainer && phase == Phase.PREPARE -> getString(R.string.invalid_file)
-        e is InvalidContainer && phase == Phase.TRANSFER -> getString(R.string.corrupt_transfer)
+        e is InvalidContainer && (phase == Phase.TRANSFER || phase == Phase.SAVE) -> getString(R.string.corrupt_transfer)
         e is InvalidContainer -> getString(R.string.invalid_png)
         e is Rejected -> getString(R.string.rejected)
         e is UnsupportedShare -> getString(R.string.unsupported_share)

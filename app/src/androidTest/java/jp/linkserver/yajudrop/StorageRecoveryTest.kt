@@ -64,6 +64,17 @@ class StorageRecoveryTest {
     private fun pending() = journal.getStringSet("uris", emptySet()).orEmpty()
     private fun output() = Output(File(dir, "data").apply { writeText(token) }, "$token.bin", BINARY, false)
 
+    @Test fun incorrectReceivedDigestRollsBackTheEntireBatch() {
+        val valid = output().copy(expectedSha256 = sha().digest(token.toByteArray()))
+        val broken = valid.copy(name = "$token-second.bin", expectedSha256 = ByteArray(32))
+        assertThrows(InvalidContainer::class.java) {
+            storage().save(listOf(valid, broken), { _, _ -> }, { fail("Published a damaged batch") })
+        }
+        assertTrue(pending().isEmpty())
+        media.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(_ID),
+            "$DISPLAY_NAME LIKE ?", arrayOf("$token%"), null)!!.use { assertEquals(0, it.count) }
+    }
+
     @Test fun downloadRootAndContainerFolderKeepCollisionsSeparate() {
         val store = storage()
         fun publish(outputs: List<Output>) = store.save(outputs, { _, _ -> }, {}).also { rows ->

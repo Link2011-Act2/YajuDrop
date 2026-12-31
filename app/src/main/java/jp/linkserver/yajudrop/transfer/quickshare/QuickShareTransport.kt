@@ -269,9 +269,7 @@ internal class QuickShareTransport(
 
         override fun cover(session: Long, preset: String?) = dispatch {
             val listener = active?.takeIf { it.id == session }?.events ?: return@dispatch
-            scope.launch(Dispatchers.IO) {
-                if (preset == null) listener.useLocalCover() else listener.preset(preset)
-            }
+            if (preset != null) scope.launch(Dispatchers.IO) { listener.preset(preset) }
         }
 
         override fun progress(session: Long, bytes: Long, total: Long, quality: Int) = dispatch {

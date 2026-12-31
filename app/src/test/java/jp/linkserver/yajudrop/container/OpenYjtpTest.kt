@@ -1,5 +1,7 @@
 package jp.linkserver.yajudrop.container
 
+import jp.linkserver.yajudrop.session.Action
+import jp.linkserver.yajudrop.session.resolveInputs
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +33,36 @@ class OpenYjtpTest {
         val dir = File(temp.newFolder(), "out")
         assertThrows(IOException::class.java) { OpenYjtp.decode(data.inputStream(), dir) }
         assertFalse(dir.exists())
+    }
+
+    @Test fun ordinaryReceiptsPassThroughAndMixedOffersExpandInOrder() {
+        val plain = file("normal.png", base, "image/png")
+        val empty = file("empty.txt")
+        val wrapped = file("unknown.bin", encode(file("one"), file("two")))
+        val direct = resolveInputs(listOf(plain, empty), Action.RECEIVE, {}, {}) { _, _, _ ->
+            error("An ordinary receipt must not enter the PNG pipeline")
+        }
+        assertSame(plain, direct[0])
+        assertSame(empty, direct[1])
+        val mixed = resolveInputs(listOf(plain, wrapped, empty), Action.RECEIVE, {}, {}) { index, png, remaining ->
+            assertEquals(1, index)
+            assertEquals(MAX_FILES - 1, remaining)
+            png.inputStream().use { OpenYjtp.decode(it, File(temp.newFolder(), "out")) }
+        }
+        assertEquals(listOf("normal.png", "one", "two", "empty.txt"), mixed.map { it.entry.name })
+        assertArrayEquals(base, mixed[0].file.readBytes())
+    }
+
+    @Test fun damagedContainerAndManualExtractionNeverFallBackToPlainFiles() {
+        val data = encode(file("one"))
+        val truncated = file("broken", data.copyOf(data.size - 1))
+        for ((part, action) in listOf(truncated to Action.RECEIVE, file("plain.png", base) to Action.EXTRACT)) {
+            assertThrows(IOException::class.java) {
+                resolveInputs(listOf(part), action, {}, { fail("Unexpected pass-through") }) { _, png, _ ->
+                    png.inputStream().use { OpenYjtp.decode(it, File(temp.newFolder(), "out")) }
+                }
+            }
+        }
     }
 
     @Test fun offeredLengthMatchesActualContainer() {

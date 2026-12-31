@@ -280,6 +280,7 @@ private fun Selected(selection: Selection, restore: Boolean, pick: () -> Unit, r
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (val preview = selection.preview) {
+                is FilePreview.Collage -> SelectionCollage(sources, preview)
                 is FilePreview.Clipboard -> ClipboardPreview(preview.text,
                     Modifier.fillMaxWidth().heightIn(max = 154.dp).padding(vertical = 16.dp))
                 FilePreview.Generic -> FileTypePreview(sources.first().name,

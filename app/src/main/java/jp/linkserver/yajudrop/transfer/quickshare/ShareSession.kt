@@ -359,7 +359,7 @@ internal class ShareSession(
         } catch (_: IOException) {
             return // Keep the neutral preview. Full validation will reject the damaged PNG.
         }
-        events.cover(token, preset)
+        if (preset != null) events.cover(token, preset)
         coverReported = true
     }
 

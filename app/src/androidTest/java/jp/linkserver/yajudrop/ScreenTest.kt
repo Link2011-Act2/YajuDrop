@@ -190,7 +190,10 @@ class ScreenTest {
         try {
             rule.runOnUiThread { application.select(rows.map { it.uri }) }
             rule.waitUntil(6000) { application.files.value.preview != null }
-            assertSame(FilePreview.Generic, application.files.value.preview)
+            val collage = application.files.value.preview as FilePreview.Collage
+            assertEquals(rows.map { it.name }, collage.tiles.map { it.name })
+            assertTrue(collage.tiles.all { it.preview == FilePreview.Generic })
+            rule.onNodeWithText("TXT ファイル").performScrollTo().assertIsDisplayed()
             rule.onNodeWithText("XLSX ファイル").performScrollTo().assertIsDisplayed()
             rule.onNodeWithContentDescription("プレビュー").assertDoesNotExist()
             rule.onNodeWithText(rows[0].name).performScrollTo().assertIsDisplayed()

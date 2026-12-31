@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Size
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.scale
 import jp.linkserver.yajudrop.container.OpenYjtp
 import jp.linkserver.yajudrop.container.Part
 import jp.linkserver.yajudrop.container.pump
@@ -14,15 +15,64 @@ import kotlinx.coroutines.CancellationException
 import java.io.*
 
 internal const val PREVIEW_EDGE = 640
+internal const val COLLAGE_PAGE_SIZE = 6
+private const val TILE_EDGE = PREVIEW_EDGE / 2
+
+internal fun collagePageCount(count: Int) = (count + COLLAGE_PAGE_SIZE - 1) / COLLAGE_PAGE_SIZE
+
+internal fun collageRange(count: Int, page: Int): IntRange {
+    require(page in 0 until collagePageCount(count))
+    val start = page * COLLAGE_PAGE_SIZE
+    return start until minOf(start + COLLAGE_PAGE_SIZE, count)
+}
 
 sealed interface FilePreview {
     data class Image(val bitmap: Bitmap) : FilePreview
     class Clipboard(val text: String) : FilePreview
     data object Generic : FilePreview
+    class Collage(val tiles: List<Tile>) : FilePreview {
+        data class Tile(val name: String, val preview: FilePreview)
+    }
 }
 
 class Previews(private val context: Context, private val checkActive: () -> Unit = {}) {
     private val resolver = context.contentResolver
+
+    internal fun sources(items: List<Source>): FilePreview =
+        if (items.size == 1) source(items.single()) else sourcePage(items, 0)
+
+    internal fun sourcePage(items: List<Source>, page: Int): FilePreview.Collage =
+        collage(items, page, Source::name, ::source)
+
+    internal fun parts(items: List<Part>): FilePreview =
+        if (items.size == 1) part(items.single())
+        else collage(items, 0, { it.entry.name }, ::part)
+
+    // Decode one item at a time. Only retain small thumbnails, including for PDF and video.
+    private fun <T> collage(items: List<T>, page: Int, name: (T) -> String, load: (T) -> FilePreview) =
+        FilePreview.Collage(collageRange(items.size, page).map { i ->
+            checkActive()
+            val item = items[i]
+            val preview = try {
+                val raw = load(item)
+                if (raw is FilePreview.Image) thumbnail(raw) else raw
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                FilePreview.Generic
+            } catch (_: OutOfMemoryError) {
+                FilePreview.Generic
+            }
+            FilePreview.Collage.Tile(name(item), preview)
+        })
+
+    private fun thumbnail(image: FilePreview.Image): FilePreview.Image {
+        val bitmap = image.bitmap
+        val edge = maxOf(bitmap.width, bitmap.height)
+        if (edge <= TILE_EDGE) return image
+        return FilePreview.Image(bitmap.scale(
+            maxOf(1, bitmap.width * TILE_EDGE / edge), maxOf(1, bitmap.height * TILE_EDGE / edge), true))
+    }
 
     fun source(src: Source): FilePreview = src.pastedText?.let { FilePreview.Clipboard(it.decodeToString()) }
         ?: generate(src.name, src.mime, src.uri, null, src.size)

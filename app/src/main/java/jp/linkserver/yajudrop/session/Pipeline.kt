@@ -27,7 +27,7 @@ internal class Pipeline(
     private val commit: () -> Unit,
 ) : TransferEvents {
     private val meter = Meter(frame)
-    private val previews = Previews(context)
+    private val previews = Previews(context) { job.ensureActive() }
     private val options = prefs.options.value
     private val motion = !options.reduced && android.animation.ValueAnimator.areAnimatorsEnabled()
     private val dir = File(storage.work, UUID.randomUUID().toString())
@@ -54,8 +54,6 @@ internal class Pipeline(
         val cover = preset.image(context)
         frame.update { if (job.isActive && it?.phase in listOf(Phase.TRANSFER, Phase.CONNECT)) it?.copy(cover = cover) else it }
     }
-
-    override fun useLocalCover() = preset(request.preset.id)
 
     override suspend fun confirm(alias: String, digits: String): Boolean {
         // Selecting the destination authorizes this side. The transport still waits for the receiver.
@@ -86,7 +84,7 @@ internal class Pipeline(
                 Action.SEND, Action.ENCODE -> outgoing()
                 Action.EXTRACT -> {
                     val input = storage.stage(request.sources, dir, progress).single()
-                    restore(listOf(input.file))
+                    restore(listOf(input))
                 }
                 Action.RECEIVE -> incoming()
             }
@@ -128,7 +126,7 @@ internal class Pipeline(
 
     private suspend fun outgoing(): List<Output> {
         val parts = storage.stage(request.sources, dir, progress)
-        val preview = request.preview ?: previews.part(parts.first())
+        val preview = request.preview ?: previews.parts(parts)
         if (request.action == Action.ENCODE) return listOf(encode(parts, preview))
         val peer = checkNotNull(request.peer)
         val pasted = request.sources.singleOrNull()?.pastedText != null
@@ -217,35 +215,21 @@ internal class Pipeline(
             settle(0)
             meter.phase(Phase.VERIFY)
         }
-        val pngs = mutableListOf<File>()
-        val ordinary = mutableListOf<Part>()
-        for (part in files) {
-            job.ensureActive()
-            if (part.file.inputStream().buffered().use(OpenYjtp::marked)) pngs += part.file
-            else ordinary += part
-        }
-        if (ordinary.isNotEmpty()) {
-            originalOnWire = true
-            frame.update { it?.copy(title = ordinary.first().entry.name.displayFileName(), count = ordinary.size) }
-            // Keep the new PNG paired with the preview that just transformed into it.
-            pngs.add(0, encode(ordinary, previews.part(ordinary.first())).file)
-        }
-        return restore(pngs)
+        return restore(files)
     }
 
-    private suspend fun restore(pngs: List<File>): List<Output> {
-        val restored = mutableListOf<Part>()
+    private suspend fun restore(files: List<Part>): List<Output> {
         var firstCover: Bitmap? = null
-        pngs.forEachIndexed { i, file ->
+        val restored = resolveInputs(files, request.action, { job.ensureActive() }, { originalOnWire = true }) { i, file, remaining ->
             val actual = try { previews.actual(file) } catch (_: Exception) { throw InvalidContainer() }
-            if (i == 0) firstCover = actual
+            if (firstCover == null) firstCover = actual
             val entries = file.inputStream().buffered().use(OpenYjtp::peekEntries)
             // A bundle temporarily holds both the STORED archive and its extracted files.
             // Its manifest cannot legitimately describe more content than the PNG contains.
             val content = entries.sumOf { it.size }
             if (content > file.length()) throw InvalidContainer()
             storage.checkSpace(if (entries.size > 1) 2 * content else content)
-            if (restored.size + entries.size > MAX_FILES) throw InvalidContainer()
+            if (entries.size > remaining) throw InvalidContainer()
             meter.phase(Phase.VERIFY) {
                 it.copy(cover = actual, title = entries.first().name.displayFileName(), count = entries.size)
             }
@@ -255,17 +239,35 @@ internal class Pipeline(
                     progress(bytes, total)
                 }
             }
-            restored.addAll(parts)
             if (options.retainPng && request.action == Action.RECEIVE)
                 retained += Output(file, pngName(), "image/png", true)
             else file.delete()
+            parts
         }
-        val preview = previews.part(restored.first())
-        meter.phase(Phase.DECODE) {
+        val preview = previews.parts(restored)
+        val decoded = firstCover != null
+        meter.phase(if (decoded) Phase.DECODE else Phase.VERIFY) {
             it.copy(original = preview, cover = firstCover, title = restored.first().entry.name.displayFileName(),
                 count = restored.size)
         }
-        // Read the staged files back from disk before publishing; the first pass checked the wire bytes.
+        // A plain transfer is checked while writing pending downloads, without a second disk pass.
+        if (decoded) verifyDecoded(restored)
+        val message = restored.singleOrNull()?.takeIf { it.entry.mime == CLIP_MIME &&
+            it.entry.size in 1L..CLIP_LIMIT.toLong() && request.action == Action.RECEIVE }
+        if (message != null) {
+            if (message.file.length() != message.entry.size) throw InvalidContainer()
+            val bytes = message.file.readBytes()
+            if (!sha().digest(bytes).contentEquals(message.entry.sha256)) throw InvalidContainer()
+            val text = bytes.decodeToString(throwOnInvalidSequence = true)
+            frame.update { it?.copy(title = context.getString(R.string.message), messageText = text) }
+            return emptyList()
+        }
+        return restored.map { Output(it.file, it.entry.name,
+            if (it.entry.mime == CLIP_MIME) "text/plain" else it.entry.mime, false,
+            expectedSha256 = if (decoded) null else it.entry.sha256) }
+    }
+
+    private suspend fun verifyDecoded(restored: List<Part>) {
         val total = restored.sumOf { it.entry.size }
         var done = 0L
         restored.forEach { (file, entry) ->
@@ -280,14 +282,31 @@ internal class Pipeline(
             if (!digest.digest().contentEquals(entry.sha256)) throw InvalidContainer()
         }
         settle(MORPH_MS)
-        val message = restored.singleOrNull()?.takeIf { it.entry.mime == CLIP_MIME &&
-            it.entry.size in 1L..CLIP_LIMIT.toLong() && request.action == Action.RECEIVE }
-        if (message != null) {
-            val text = message.file.readBytes().decodeToString(throwOnInvalidSequence = true)
-            frame.update { it?.copy(title = context.getString(R.string.message), messageText = text) }
-            return emptyList()
-        }
-        return restored.map { Output(it.file, it.entry.name,
-            if (it.entry.mime == CLIP_MIME) "text/plain" else it.entry.mime, false) }
     }
+}
+
+/** Expand only marked files in place, preserving order and applying one file limit to the whole batch. */
+internal inline fun resolveInputs(
+    files: List<Part>,
+    action: Action,
+    checkActive: () -> Unit,
+    onOrdinary: () -> Unit,
+    extract: (index: Int, file: File, remaining: Int) -> List<Part>,
+): List<Part> {
+    if (files.size !in 1..MAX_FILES) throw InvalidContainer()
+    val restored = mutableListOf<Part>()
+    files.forEachIndexed { i, part ->
+        checkActive()
+        val remaining = MAX_FILES - restored.size
+        if (remaining <= 0) throw InvalidContainer()
+        if (action == Action.RECEIVE && !part.file.inputStream().buffered().use(OpenYjtp::marked)) {
+            restored += part
+            onOrdinary()
+        } else {
+            val parts = extract(i, part.file, remaining)
+            if (parts.size !in 1..remaining) throw InvalidContainer()
+            restored.addAll(parts)
+        }
+    }
+    return restored
 }

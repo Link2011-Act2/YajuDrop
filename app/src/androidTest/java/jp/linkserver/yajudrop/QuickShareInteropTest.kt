@@ -778,7 +778,8 @@ class QuickShareInteropTest {
                 return
             }
             assertEquals(if (send) Action.SEND else Action.RECEIVE, result.action)
-            assertNotNull(result.cover)
+            val plain = !send && args.getString("ordinary") == "true"
+            if (plain) assertNull(result.cover) else assertNotNull(result.cover)
             rule.runOnUiThread {
                 val motion = android.animation.ValueAnimator.areAnimatorsEnabled() && !options.reduced
                 samples.check(sizes.sum(), motion)
@@ -789,9 +790,8 @@ class QuickShareInteropTest {
                     assertTrue("No private copy progress after FILE success", samples.copyUpdates > 0)
                     status("private copy ${samples.copyUpdates} updates")
                 }
-                args.getString("ordinary")?.let {
-                    assertEquals(it.toBooleanStrict(), samples.encoded)
-                }
+                if (!send) assertFalse("Receiving must not generate a PNG", samples.encoded)
+                if (plain) assertNull(samples.firstCover)
                 args.getString("expectedCover")?.let {
                     val expectedCover = Preset.valueOf(it).image(app)
                     assertTrue("Wrong PNG after receipt", expectedCover.sameAs(result.cover))

@@ -87,8 +87,6 @@ internal class Upload(
                     val entries = OpenYjtp.peekEntries(stream)
                     stream.reset()
                     if (files.size == 1) events.items(entries.first().name, entries.size)
-                } else {
-                    events.useLocalCover()
                 }
             }
             var previous = 0L

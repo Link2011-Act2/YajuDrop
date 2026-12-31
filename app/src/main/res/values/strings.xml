@@ -30,6 +30,8 @@
     <string name="message">メッセージ</string>
     <string name="file">ファイル</string>
     <string name="preview">プレビュー</string>
+    <string name="preview_page">%1$d / %2$d</string>
+    <string name="preview_more">+%1$d</string>
     <string name="actor">男優</string>
     <string name="preset_yaju">野獣先輩</string>
     <string name="preset_ikisugi">イキスギィ！</string>
