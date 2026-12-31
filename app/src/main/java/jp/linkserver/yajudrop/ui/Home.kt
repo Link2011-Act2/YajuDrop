@@ -62,7 +62,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
             Box(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 .widthIn(max = 620.dp).fillMaxWidth()) {
                 state.SaveableStateProvider(tab.name) {
-                    if (tab == Tab.HISTORY) History(app.prefs)
+                    if (tab == Tab.HISTORY) History(app.prefs, options)
                     else {
                         val convert = tab == Tab.CONVERT
                         val restore = convert && extract
@@ -92,7 +92,9 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                         val receivers = listOf(lan, nearby, quick)
                                         ReceiverMark(receivers.any { it.ready } && !reduced, options.dynamic,
                                             Modifier.size(markSize).testTag("receiver-mark"), app.logo.collectAsStateWithLifecycle().value, app)
-                                        DeviceName(options.alias, receivers, search)
+                                        DeviceName(options.alias, receivers, search) { name ->
+                                            app.prefs.update(options.copy(alias = name))
+                                        }
                                     }
                                     if (!convert && access != null) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -120,6 +122,9 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                         }, app::clearSelection)
                                     }
                                     selection.message?.let { Hint(it) }
+                                    if (!convert && !empty && (access == null || states.any { it.ready })) {
+                                        Destinations(app, filter, states, destinations(lan, quick, filter, nearby), tap, search)
+                                    }
                                     if (!restore && !selection.loading) {
                                         PresetStrip(options.preset) { app.prefs.update(options.copy(preset = it)) }
                                     }
@@ -133,9 +138,6 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                                                 style = MaterialTheme.typography.titleMedium)
                                         }
                                         if (extract && selection.sources.size != 1) Hint(stringResource(R.string.choose_single_png))
-                                    }
-                                    if (!convert && !empty && (access == null || states.any { it.ready })) {
-                                        Destinations(app, filter, states, destinations(lan, quick, filter, nearby), tap, search)
                                     }
                                 }
                             }
@@ -202,7 +204,7 @@ internal fun PairButtons(labels: List<String>, selected: Int, reduced: Boolean, 
 }
 
 @Composable
-private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit) {
+private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit, rename: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val ready = states.filter { it.ready }
     val status = when {
@@ -214,8 +216,13 @@ private fun DeviceName(alias: String, states: List<Discovery>, retry: () -> Unit
         else -> null
     }
     var details by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    if (editing) DeviceNameDialog(alias, { editing = false }, rename)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(alias, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold,
+        Text(alias, Modifier.clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.edit_device_name)) { editing = true }
+            .heightIn(min = 48.dp).wrapContentHeight().padding(horizontal = 8.dp),
+            style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (status != null) {
             Row(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(onClickLabel = stringResource(R.string.device_info)) { details = true }
@@ -348,7 +355,14 @@ fun PresetPreview(preset: Preset, modifier: Modifier) {
 @Composable
 private fun PresetStrip(selected: Preset, change: (Preset) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (selected.ordinal - 1).coerceAtLeast(0))
+    val start = (selected.ordinal - 1).coerceAtLeast(0)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
+    // The other tab can change the selection while this row keeps its scroll position.
+    LaunchedEffect(selected) {
+        if (list.layoutInfo.visibleItemsInfo.none { it.index == selected.ordinal }) {
+            list.scrollToItem(start)
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.actor), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

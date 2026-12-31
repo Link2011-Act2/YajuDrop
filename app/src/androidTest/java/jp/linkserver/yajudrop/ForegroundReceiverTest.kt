@@ -102,27 +102,20 @@ class ForegroundReceiverTest {
         rule.onNodeWithText("受信待機中").assertIsDisplayed()
     }
 
-    @Test fun automaticDiscoveryAndManualOverrideSurviveRecreation() {
+    @Test fun automaticDiscoveryAndActorOrderSurviveRecreation() {
         val quick = app.hub.connection(Route.QUICK_SHARE) as RadioTransport
         val lan = app.hub.connection(Route.LAN)
-        fun toggle(expected: Boolean) {
-            rule.onNodeWithContentDescription("設定").performClick()
-            rule.onNodeWithText("送信方法を自動で選ぶ").performScrollTo().performClick()
-            rule.waitUntil(4000) { app.prefs.options.value.automatic == expected }
-            assertEquals(expected, Preferences(app).options.value.automatic)
-            rule.onNodeWithContentDescription("戻る").performClick()
-        }
+        rule.runOnUiThread { app.prefs.update(previous) }
+        assertTrue(app.prefs.options.value.automatic)
         selectFile()
-        mode(Route.LAN).assertIsSelected()
-        toggle(true)
         rule.waitUntil(8000) { quick.scanning }
         rule.activityRule.scenario.recreate()
         rule.waitUntil(8000) { quick.scanning }
         Route.entries.forEach { mode(it).assertDoesNotExist() }
         rule.onNodeWithText("IPアドレスで接続").performScrollTo().assertIsDisplayed()
-        toggle(false)
-        mode(Route.LAN).assertIsSelected()
-        rule.waitUntil(3000) { !quick.scanning }
+        val actor = rule.onNodeWithText("男優").performScrollTo().assertIsDisplayed()
+        val destination = rule.onNodeWithText("送信先").fetchSemanticsNode()
+        assertTrue(actor.fetchSemanticsNode().positionInRoot.y > destination.positionInRoot.y)
         assertSame(lan, app.hub.connection(Route.LAN))
         assertSame(quick, app.hub.connection(Route.QUICK_SHARE))
     }
@@ -173,7 +166,7 @@ class ForegroundReceiverTest {
         rule.onNodeWithText("Quick Shareで受信待機中").assertIsDisplayed()
     }
 
-    @Test fun senderChoicePersistsAndBothListenersResume() {
+    @Test fun routeOverrideSurvivesRecreationAndBothListenersResume() {
         val hub = app.hub
         val lan = hub.connection(Route.LAN)
         selectFile()
@@ -182,7 +175,8 @@ class ForegroundReceiverTest {
         mode(Route.QUICK_SHARE).performClick()
         rule.waitUntil(8_000) { quick.scanning }
         assertSame(lan, hub.connection(Route.LAN))
-        assertEquals(Route.QUICK_SHARE, Preferences(app).options.value.route)
+        assertEquals(Route.QUICK_SHARE, app.prefs.options.value.route)
+        assertTrue(Preferences(app).options.value.automatic)
         rule.activityRule.scenario.recreate()
         mode(Route.QUICK_SHARE).assertIsSelected()
         assertSame(quick, hub.connection(Route.QUICK_SHARE))
@@ -216,10 +210,10 @@ class ForegroundReceiverTest {
         mode(Route.LAN).assertIsSelected()
         rule.onNodeWithContentDescription("選択を解除").performScrollTo().performClick()
         val renamed = "Receiver-$nonce"
-        rule.onNodeWithContentDescription("設定").performClick()
-        rule.runOnUiThread { app.prefs.update(app.prefs.options.value.copy(alias = renamed)) }
+        rule.onNodeWithText(previous.alias).performClick()
+        rule.onNode(hasSetTextAction()).performTextReplacement(renamed)
+        rule.onNodeWithText("保存").performClick()
         rule.waitUntil(12000) { app.hub.lanState.value.local?.alias == renamed }
-        rule.onNodeWithContentDescription("戻る").performClick()
         waitForBoth()
         assertNotSame(originalLan, app.hub.connection(Route.LAN))
         assertNotSame(originalQuick, app.hub.connection(Route.QUICK_SHARE))

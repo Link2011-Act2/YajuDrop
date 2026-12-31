@@ -67,6 +67,25 @@ class ScreenTest {
         }
     }
 
+    @Test fun selectedActorFollowsAcrossTabs() {
+        val prefs = app.prefs
+        val old = prefs.options.value
+        fun choose(preset: Preset) {
+            rule.onNode(hasScrollToIndexAction()).performScrollToIndex(preset.ordinal)
+            rule.onNodeWithContentDescription(app.getString(preset.titleRes)).performClick()
+        }
+        try {
+            choose(Preset.AKIRA)
+            rule.onNodeWithText("変換").performClick()
+            choose(Preset.YAJU)
+            rule.onNodeWithText("転送").performClick()
+            rule.onNodeWithContentDescription(app.getString(Preset.YAJU.titleRes))
+                .performScrollTo().assertIsSelected().assertIsDisplayed()
+        } finally {
+            rule.runOnUiThread { prefs.update(old) }
+        }
+    }
+
     @Test fun selectionOffersMediaDocumentsAndClipboard() {
         rule.onNodeWithText("ファイルを選ぶ").performClick()
         rule.onNodeWithText("写真・動画を選ぶ").assertIsDisplayed()
@@ -90,6 +109,50 @@ class ScreenTest {
         }
     }
 
+    @Test fun editDeviceNameFromTransfer() {
+        val prefs = app.prefs
+        val old = prefs.options.value
+        val name = "Test-" + UUID.randomUUID().toString().take(6)
+        try {
+            rule.onNodeWithText(old.alias).performClick()
+            rule.onNode(hasSetTextAction()).performTextReplacement("   ")
+            rule.onNodeWithText("保存").assertIsNotEnabled()
+            rule.onNodeWithText("キャンセル").performClick()
+            rule.onNodeWithText(old.alias).performClick()
+            rule.onNode(hasSetTextAction()).performTextReplacement(" $name ")
+            rule.onNodeWithText("保存").performClick()
+            rule.onNodeWithText(name).assertIsDisplayed()
+            assertEquals(name, Preferences(app).options.value.alias)
+            rule.onNodeWithContentDescription("設定").performClick()
+            rule.onNodeWithText("端末名").performScrollTo().performClick()
+            rule.onNode(hasSetTextAction()).assertTextEquals(name)
+        } finally {
+            rule.runOnUiThread { prefs.update(old) }
+        }
+    }
+
+    @Test fun historySwitchIsSharedAndPreservesEntries() {
+        val prefs = app.prefs
+        val old = prefs.options.value
+        val entries = prefs.records.value
+        try {
+            rule.onNodeWithText("履歴").performClick()
+            rule.onNodeWithText("履歴を残す").assertIsDisplayed().performClick()
+            assertEquals(!old.history, Preferences(app).options.value.history)
+            rule.onNodeWithContentDescription("設定").performClick()
+            val toggle = rule.onNodeWithText("履歴を残す").performScrollTo()
+            if (old.history) toggle.assertIsOff() else toggle.assertIsOn()
+            toggle.performClick()
+            rule.onNodeWithContentDescription("戻る").performClick()
+            val inTab = rule.onNodeWithText("履歴を残す")
+            if (old.history) inTab.assertIsOn() else inTab.assertIsOff()
+            assertEquals(old.history, Preferences(app).options.value.history)
+            assertEquals(entries, prefs.records.value)
+        } finally {
+            rule.runOnUiThread { prefs.update(old) }
+        }
+    }
+
     @Test fun tabsSettingsAndBack() {
         rule.onNodeWithText("ファイルを選ぶ").assertIsDisplayed()
         rule.onNodeWithText("変換").performClick()
@@ -97,9 +160,11 @@ class ScreenTest {
         rule.onNodeWithText("PNGを選ぶ").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("履歴").performClick()
         rule.onNodeWithContentDescription("設定").performClick()
-        rule.onNodeWithText("男優").performScrollTo().performClick()
-        rule.onNodeWithText("男優").assertIsDisplayed()
-        rule.onNodeWithContentDescription("戻る").performClick()
+        for (title in listOf("送信方法を自動で選ぶ", "男優", "受信ファイルの保存先", "Nearby・Quick Share",
+            "テーマ", "ダイナミックカラー", "動きを減らす", "外観")) {
+            rule.onNodeWithText(title).assertDoesNotExist()
+        }
+        rule.onNodeWithText("受信した男優も保存").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("YajuDropについて").performScrollTo().performClick()
         rule.onNodeWithText("チャネル").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText(BuildConfig.VERSION_NAME.substringAfter('-', "Stable")).assertIsDisplayed()

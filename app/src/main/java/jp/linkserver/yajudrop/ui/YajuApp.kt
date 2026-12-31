@@ -51,7 +51,7 @@ import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
 import kotlinx.coroutines.*
 
-enum class Page { HOME, SETTINGS, PRESETS, ABOUT }
+enum class Page { HOME, SETTINGS, ABOUT }
 class AccessPrompt(val message: String, val label: String, val open: () -> Unit)
 enum class Tab(@get:StringRes val labelRes: Int, val symbol: Symbol) {
     SEND(R.string.transfer, Symbol.YAJUDROP), CONVERT(R.string.convert, Symbol.CONVERT), HISTORY(R.string.history, Symbol.HISTORY)
@@ -323,9 +323,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                             else choosing = true
                         }, convertFiles = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
                         search = { syncReceivers(refresh = true) }, changeRoute = { app.prefs.update(options.copy(route = it)) })
-                    Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back, issue,
-                        prompt(Route.QUICK_SHARE)) { page = it }
-                    Page.PRESETS -> PresetScreen(options, app.prefs::update, back)
+                    Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back,
+                        prompt(Route.QUICK_SHARE)) { page = Page.ABOUT }
                     Page.ABOUT -> About(back)
                 }
             }

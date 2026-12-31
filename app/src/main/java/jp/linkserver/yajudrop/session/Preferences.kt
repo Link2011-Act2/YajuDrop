@@ -1,6 +1,5 @@
 package jp.linkserver.yajudrop.session
 
-import androidx.annotation.StringRes
 import jp.linkserver.yajudrop.R
 import android.content.Context
 import android.os.Build
@@ -15,19 +14,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class Appearance(@get:StringRes val labelRes: Int) { SYSTEM(R.string.theme_system), LIGHT(R.string.theme_light), DARK(R.string.theme_dark) }
+enum class Appearance { SYSTEM, LIGHT, DARK }
 
 data class Options(
     val preset: Preset = Preset.YAJU,
-    val theme: Appearance = Appearance.SYSTEM,
-    val dynamic: Boolean = true,
-    val reduced: Boolean = false,
     val alias: String = Build.MODEL.aliasInput().displayName(),
-    val route: Route = Route.LAN,
-    val automatic: Boolean = true,
     val history: Boolean = true,
     val saveReceivedPng: Boolean = false,
     val plainExternal: Boolean = false,
+
+    // In-memory overrides for UI and transport tests. Never restore hidden choices.
+    val theme: Appearance = Appearance.SYSTEM,
+    val dynamic: Boolean = true,
+    val reduced: Boolean = false,
+    val route: Route = Route.LAN,
+    val automatic: Boolean = true,
 )
 
 data class Record(
@@ -39,17 +40,8 @@ class Preferences(context: Context) {
     private val prefs = context.getSharedPreferences("yajudrop", Context.MODE_PRIVATE)
     val options = MutableStateFlow(Options(
         preset = Preset.find(prefs.getString("preset", null)) ?: Preset.YAJU,
-        theme = Appearance.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: Appearance.SYSTEM,
-        dynamic = prefs.getBoolean("dynamic", true),
-        reduced = prefs.getBoolean("reduced", false),
         alias = (prefs.getString("alias", null) ?: Build.MODEL).aliasInput().displayName()
             .ifEmpty { context.getString(R.string.device_unnamed) },
-        route = when (prefs.getString("route", null)) {
-            null, Route.LAN.name -> Route.LAN
-            Route.NEARBY.name -> Route.NEARBY
-            else -> Route.QUICK_SHARE
-        },
-        automatic = prefs.getBoolean("automatic", true),
         history = prefs.getBoolean("history", true),
         plainExternal = prefs.getBoolean("plainExternal", false),
         saveReceivedPng = prefs.getBoolean("saveReceivedPng", false),
@@ -73,13 +65,8 @@ class Preferences(context: Context) {
         options.value = value
         prefs.edit {
             putString("preset", value.preset.id)
-            putString("theme", value.theme.name)
-            putBoolean("dynamic", value.dynamic)
             putBoolean("plainExternal", value.plainExternal)
-            putBoolean("reduced", value.reduced)
             putString("alias", value.alias)
-            putString("route", value.route.name)
-            putBoolean("automatic", value.automatic)
             putBoolean("history", value.history)
             putBoolean("saveReceivedPng", value.saveReceivedPng)
             remove("retain")

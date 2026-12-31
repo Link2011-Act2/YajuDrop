@@ -19,7 +19,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import jp.linkserver.pyrite.about.*
-import jp.linkserver.pyrite.dialog.SettingsChoice
 import jp.linkserver.pyrite.screen.PyriteBackButton
 import jp.linkserver.pyrite.settings.*
 import jp.linkserver.yajudrop.*
@@ -33,81 +32,50 @@ import java.util.Date
 
 @Composable
 fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> Unit,
-    quickIssue: String?, access: AccessPrompt?, go: (Page) -> Unit) {
+    access: AccessPrompt?, about: () -> Unit) {
     val resources = LocalResources.current
     var editing by rememberSaveable { mutableStateOf(false) }
     SettingsScreen(stringResource(R.string.settings), navigationIcon = { PyriteBackButton(back, stringResource(R.string.back)) }) {
         SettingsGroup(title = resources.getString(R.string.transfer)) {
             item("alias") { SettingsActionItem(stringResource(R.string.device_name), { editing = true }, summary = options.alias) }
-            item("automatic") {
-                SettingsSwitchItem(stringResource(R.string.auto_route), options.automatic, { update(options.copy(automatic = it)) },
-                    summary = if (options.automatic) stringResource(R.string.auto_route_summary) else stringResource(R.string.manual_route_summary))
-            }
             item("plainExternal") {
                 SettingsSwitchItem(stringResource(R.string.plain_external), options.plainExternal, { update(options.copy(plainExternal = it)) },
                     summary = stringResource(R.string.plain_external_summary))
-            }
-            item("cover") {
-                SettingsNavigationItem(stringResource(R.string.actor), { go(Page.PRESETS) }, summary = stringResource(options.preset.titleRes),
-                    leadingContent = { PresetPreview(options.preset, Modifier.height(44.dp).clip(MaterialTheme.shapes.small)) })
             }
             item("receivedPng") {
                 SettingsSwitchItem(stringResource(R.string.save_received_png), options.saveReceivedPng,
                     { update(options.copy(saveReceivedPng = it)) },
                     summary = downloadFolder(true))
             }
-            item("dir") { SettingsInfoItem(stringResource(R.string.received_folder), summary = downloadFolder(false)) }
-            item("history") { SettingsSwitchItem(stringResource(R.string.record_history), options.history, { update(options.copy(history = it)) }) }
+            item("history") { HistorySwitch(options, update) }
             if (access != null) item("permission") {
                 SettingsActionItem(access.label, access.open, summary = access.message)
-            } else item("visibility") {
-                SettingsInfoItem(stringResource(R.string.nearby_and_quick), summary = quickIssue ?: stringResource(R.string.visibility_summary))
-            }
-        }
-        SettingsGroup(title = resources.getString(R.string.appearance)) {
-            item("theme") {
-                SettingsRadioGroupItem(stringResource(R.string.theme), Appearance.entries.map { SettingsChoice(it.name, it, stringResource(it.labelRes)) },
-                    options.theme, { update(options.copy(theme = it)) })
-            }
-            if (android.os.Build.VERSION.SDK_INT >= 31) item("color") {
-                SettingsSwitchItem(stringResource(R.string.dynamic_color), options.dynamic, { update(options.copy(dynamic = it)) })
-            }
-            item("motion") {
-                SettingsSwitchItem(stringResource(R.string.reduce_motion), options.reduced, { update(options.copy(reduced = it)) })
             }
         }
         SettingsGroup {
-            item("about") { SettingsNavigationItem(stringResource(R.string.about_app), { go(Page.ABOUT) },
+            item("about") { SettingsNavigationItem(stringResource(R.string.about_app), about,
                 summary = BuildConfig.VERSION_NAME, leadingContent = { Icon(Icons.Default.Info, null) }) }
         }
     }
-    if (editing) {
-        var draft by rememberSaveable { mutableStateOf(options.alias) }
-        AlertDialog(onDismissRequest = { editing = false }, title = { Text(stringResource(R.string.device_name)) },
-            text = { OutlinedTextField(draft, { draft = it.aliasInput() }, singleLine = true) },
-            confirmButton = { TextButton({
-                update(options.copy(alias = draft.displayName())); editing = false
-            }, enabled = draft.displayName().isNotBlank()) { Text(stringResource(R.string.save)) } },
-            dismissButton = { TextButton({ editing = false }) { Text(stringResource(R.string.cancel)) } })
-    }
+    if (editing) DeviceNameDialog(options.alias, { editing = false }) { update(options.copy(alias = it)) }
 }
 
 @Composable
-fun PresetScreen(options: Options, update: (Options) -> Unit, back: () -> Unit) {
-    SettingsScreen(stringResource(R.string.actor), navigationIcon = { PyriteBackButton(back, stringResource(R.string.back)) }) {
-        SettingsGroup {
-            Preset.entries.forEach { preset ->
-                item(preset.id) {
-                    SettingsActionItem(stringResource(preset.titleRes), { update(options.copy(preset = preset)) },
-                        leadingContent = {
-                            PresetPreview(preset, Modifier.height(66.dp).clip(MaterialTheme.shapes.small))
-                        }, trailingContent = {
-                            RadioButton(selected = preset == options.preset, onClick = null)
-                        })
-                }
-            }
-        }
-    }
+internal fun DeviceNameDialog(alias: String, dismiss: () -> Unit, save: (String) -> Unit) {
+    var draft by rememberSaveable { mutableStateOf(alias) }
+    val name = draft.displayName()
+    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.device_name)) },
+        text = { OutlinedTextField(draft, { draft = it.aliasInput() }, singleLine = true) },
+        confirmButton = { TextButton({
+            save(name)
+            dismiss()
+        }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.cancel)) } })
+}
+
+@Composable
+private fun HistorySwitch(options: Options, update: (Options) -> Unit) {
+    SettingsSwitchItem(stringResource(R.string.record_history), options.history, { update(options.copy(history = it)) })
 }
 
 @Composable
@@ -148,7 +116,18 @@ fun About(back: () -> Unit) {
 }
 
 @Composable
-fun History(prefs: Preferences) {
+fun History(prefs: Preferences, options: Options) {
+    Column(Modifier.fillMaxSize()) {
+        Surface(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer) {
+            HistorySwitch(options, prefs::update)
+        }
+        HistoryEntries(prefs)
+    }
+}
+
+@Composable
+private fun HistoryEntries(prefs: Preferences) {
     var opening by remember { mutableStateOf<List<Saved>>(emptyList()) }
     if (opening.isNotEmpty()) OpenSaved(opening) { opening = emptyList() }
     val list by prefs.records.collectAsStateWithLifecycle()
