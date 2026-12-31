@@ -3,7 +3,7 @@ package jp.linkserver.yajudrop.ui
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -125,7 +125,7 @@ fun About(back: () -> Unit, updates: GoldyState, hasSavedUpdate: Boolean,
 
 @Composable
 fun History(prefs: Preferences, options: Options) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.widthIn(max = 1140.dp).fillMaxSize()) {
         Surface(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer) {
             HistorySwitch(options, prefs::update)
@@ -151,9 +151,10 @@ private fun HistoryEntries(prefs: Preferences) {
     } else {
         val locale = LocalConfiguration.current.locales[0]
         val dates = remember(locale) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale) }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+        LazyVerticalGrid(columns = GridCells.Adaptive(384.dp), modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton({ prefs.record(null) }) { Text(stringResource(R.string.clear_history)) }
                 }

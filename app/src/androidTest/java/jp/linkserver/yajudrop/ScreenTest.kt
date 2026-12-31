@@ -56,7 +56,9 @@ class ScreenTest {
         val old = prefs.options.value
         try {
             for (preset in Preset.entries) {
-                rule.onNode(hasScrollToIndexAction()).performScrollToIndex(preset.ordinal)
+                if (rule.onAllNodesWithContentDescription(app.getString(preset.titleRes)).fetchSemanticsNodes().isEmpty()) {
+                    rule.onNode(hasScrollToIndexAction()).performScrollToIndex(preset.ordinal)
+                }
                 val button = rule.onNodeWithContentDescription(app.getString(preset.titleRes))
                 button.performClick().assertIsSelected()
                 val size = button.fetchSemanticsNode().size
@@ -71,7 +73,9 @@ class ScreenTest {
         val prefs = app.prefs
         val old = prefs.options.value
         fun choose(preset: Preset) {
-            rule.onNode(hasScrollToIndexAction()).performScrollToIndex(preset.ordinal)
+            if (rule.onAllNodesWithContentDescription(app.getString(preset.titleRes)).fetchSemanticsNodes().isEmpty()) {
+                rule.onNode(hasScrollToIndexAction()).performScrollToIndex(preset.ordinal)
+            }
             rule.onNodeWithContentDescription(app.getString(preset.titleRes)).performClick()
         }
         try {

@@ -47,109 +47,180 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
     extract: Boolean, access: AccessPrompt?, tap: Boolean, reduced: Boolean,
     updateAction: @Composable () -> Unit, openSettings: () -> Unit, onTab: (Tab) -> Unit, onExtract: (Boolean) -> Unit,
     pick: () -> Unit, convertFiles: () -> Unit, search: () -> Unit, changeRoute: (Route) -> Unit) {
-    val colors = MaterialTheme.colorScheme
+    val convert = tab == Tab.CONVERT
+    val restore = convert && extract
+    val empty = selection.sources.isEmpty()
+    val receivers = listOf(lan, nearby, quick)
     val filter = options.route.takeUnless { options.automatic }
-    val states = listOf(lan, nearby, quick).filter { filter == null || it.route == filter }
+    val states = receivers.filter { filter == null || it.route == filter }
     val warning = states.firstOrNull { it.ready && it.warning != null }?.warning
         ?: states.takeIf { it.none { route -> route.ready || route.starting } }
             ?.mapNotNull { it.warning }?.joinToString("\n")?.ifEmpty { null }
-    val state = rememberSaveableStateHolder()
-    PyriteScreenScaffold(if (tab == Tab.SEND) stringResource(R.string.app_name) else stringResource(tab.labelRes), actions = {
-        updateAction()
-        IconButton(openSettings) { Icon(Icons.Default.Settings, stringResource(R.string.settings)) }
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .widthIn(max = 620.dp).fillMaxWidth()) {
-                state.SaveableStateProvider(tab.name) {
-                    if (tab == Tab.HISTORY) History(app.prefs, options)
-                    else {
-                        val convert = tab == Tab.CONVERT
-                        val restore = convert && extract
-                        val empty = selection.sources.isEmpty()
-                        val scroll = rememberScrollState()
-                        LaunchedEffect(selection.sources, restore) { scroll.scrollTo(0) }
-                        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-                            if (convert || !empty && filter != null) Spacer(Modifier.height(16.dp))
-                            if (convert) {
-                                PairButtons(listOf(stringResource(R.string.encode), stringResource(R.string.restore)), if (extract) 1 else 0, reduced) {
-                                    onExtract(it == 1)
-                                }
-                            } else if (!empty && filter != null) {
-                                val routes = Route.entries
-                                PairButtons(routes.map { stringResource(it.titleRes) }, routes.indexOf(options.route), reduced, network = true) {
-                                    changeRoute(routes[it])
-                                }
-                            }
-                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                                val markSize = minOf((maxHeight - 392.dp).coerceIn(96.dp, 208.dp), maxWidth * .64f)
-                                Column(Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = maxHeight)
-                                    .padding(vertical = 24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(if (empty) 28.dp else 16.dp,
-                                        if (empty) Alignment.CenterVertically else Alignment.Top)) {
-                                    if (!convert && empty) {
-                                        val receivers = listOf(lan, nearby, quick)
-                                        ReceiverMark(receivers.any { it.ready } && !reduced, options.dynamic,
-                                            Modifier.size(markSize).testTag("receiver-mark"), app.logo.collectAsStateWithLifecycle().value, app)
-                                        DeviceName(options.alias, receivers, search) { name ->
-                                            app.prefs.update(options.copy(alias = name))
-                                        }
-                                    }
-                                    if (!convert && access != null) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Hint(access.message)
-                                            TextButton(access.open) { Text(access.label) }
-                                        }
-                                    } else if (!convert && (empty || filter == Route.QUICK_SHARE) &&
-                                        !quick.ready && quick.warning != null &&
-                                        androidx.activity.compose.LocalActivity.current?.isInMultiWindowMode == true) {
-                                        Hint(stringResource(R.string.close_quick_share))
-                                    } else if (!convert && !empty && warning != null) {
-                                        Hint(warning)
-                                    }
-                                    when {
-                                        selection.loading -> LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-                                        empty -> Button(pick, shapes = ButtonDefaults.shapes(),
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
-                                            Glyph(if (restore) Symbol.FILE else Symbol.PLUS)
-                                            Spacer(Modifier.width(10.dp))
-                                            Text(if (restore) stringResource(R.string.choose_png) else stringResource(R.string.choose_file),
-                                                style = MaterialTheme.typography.titleMedium)
-                                        }
-                                        else -> Selected(selection, restore, pick, { index ->
-                                            app.removeSelected(index)
-                                        }, app::clearSelection)
-                                    }
-                                    selection.message?.let { Hint(it) }
-                                    if (!convert && !empty && (access == null || states.any { it.ready })) {
-                                        Destinations(app, filter, states, destinations(lan, quick, filter, nearby), tap, search)
-                                    }
-                                    if (!restore && !selection.loading) {
-                                        PresetStrip(options.preset) { app.prefs.update(options.copy(preset = it)) }
-                                    }
-                                    if (convert && !empty) {
-                                        Button(onClick = convertFiles, shapes = ButtonDefaults.shapes(),
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
-                                            enabled = !extract || selection.sources.size == 1) {
-                                            Glyph(Symbol.CONVERT)
-                                            Spacer(Modifier.width(10.dp))
-                                            Text(if (extract) stringResource(R.string.restore_save) else stringResource(R.string.encode_save),
-                                                style = MaterialTheme.typography.titleMedium)
-                                        }
-                                        if (extract && selection.sources.size != 1) Hint(stringResource(R.string.choose_single_png))
-                                    }
-                                }
-                            }
+    HomeScaffold(tab, onTab, openSettings, updateAction) { rail ->
+        if (tab == Tab.HISTORY) {
+            History(app.prefs, options)
+            return@HomeScaffold
+        }
+        val idle = !convert && empty
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (convert || !empty && filter != null) {
+                Box(Modifier.widthIn(max = if (rail) 744.dp else 620.dp).fillMaxWidth()
+                    .padding(horizontal = if (rail) 28.dp else 20.dp).padding(top = 16.dp)) {
+                    if (convert) {
+                        PairButtons(listOf(stringResource(R.string.encode), stringResource(R.string.restore)),
+                            if (extract) 1 else 0, reduced) { onExtract(it == 1) }
+                    } else {
+                        val routes = Route.entries
+                        PairButtons(routes.map { stringResource(it.titleRes) }, routes.indexOf(options.route),
+                            reduced, network = true) { changeRoute(routes[it]) }
+                    }
+                }
+            }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val split = rail && maxWidth >= 752.dp && !(restore && empty)
+                val markSize = when {
+                    split -> minOf(maxWidth * .29f, maxHeight * .48f, 320.dp)
+                    rail -> minOf(maxWidth * .48f, maxHeight * .32f, 288.dp)
+                    else -> minOf((maxHeight - 392.dp).coerceIn(96.dp, 208.dp), (maxWidth - 40.dp) * .64f)
+                }
+                val device: @Composable () -> Unit = {
+                    ReceiverMark(receivers.any { it.ready } && !reduced, options.dynamic,
+                        Modifier.size(markSize).testTag("receiver-mark"), app.logo.collectAsStateWithLifecycle().value, app)
+                    DeviceName(options.alias, receivers, search) { name -> app.prefs.update(options.copy(alias = name)) }
+                }
+                val notices: @Composable () -> Unit = {
+                    if (!convert && access != null) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Hint(access.message)
+                            TextButton(access.open) { Text(access.label) }
+                        }
+                    } else if (!convert && (empty || filter == Route.QUICK_SHARE) &&
+                        !quick.ready && quick.warning != null &&
+                        androidx.activity.compose.LocalActivity.current?.isInMultiWindowMode == true) {
+                        Hint(stringResource(R.string.close_quick_share))
+                    } else if (!convert && !empty && warning != null) {
+                        Hint(warning)
+                    }
+                }
+                val files: @Composable () -> Unit = {
+                    when {
+                        selection.loading -> LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                        empty -> Button(pick, shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
+                            Glyph(if (restore) Symbol.FILE else Symbol.PLUS)
+                            Spacer(Modifier.width(10.dp))
+                            Text(if (restore) stringResource(R.string.choose_png) else stringResource(R.string.choose_file),
+                                style = MaterialTheme.typography.titleMedium)
+                        }
+                        else -> Selected(selection, restore, pick, app::removeSelected, app::clearSelection, rail)
+                    }
+                    selection.message?.let { Hint(it) }
+                }
+                val actions: @Composable () -> Unit = {
+                    if (!convert && !empty && (access == null || states.any { it.ready })) {
+                        Destinations(app, filter, states, destinations(lan, quick, filter, nearby), tap, search)
+                    }
+                    if (!restore && !selection.loading) {
+                        PresetStrip(options.preset, rail, split) { app.prefs.update(options.copy(preset = it)) }
+                    }
+                    if (convert && !empty) {
+                        Button(onClick = convertFiles, shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                            enabled = !extract || selection.sources.size == 1) {
+                            Glyph(Symbol.CONVERT)
+                            Spacer(Modifier.width(10.dp))
+                            Text(if (extract) stringResource(R.string.restore_save) else stringResource(R.string.encode_save),
+                                style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (extract && selection.sources.size != 1) Hint(stringResource(R.string.choose_single_png))
+                    }
+                }
+                // Keep the file visible while the list of receivers grows or scrolls.
+                val scroll = key(selection.sources, restore) { rememberScrollState() }
+                if (split) {
+                    Row(Modifier.widthIn(max = 1200.dp).fillMaxSize().padding(horizontal = 32.dp, vertical = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(36.dp)) {
+                        val left = Modifier.weight(1f).fillMaxHeight().testTag("source-pane")
+                        val panel = idle || convert && empty
+                        WorkspaceColumn(if (panel) left.background(MaterialTheme.colorScheme.surfaceContainer,
+                            MaterialTheme.shapes.extraLarge).padding(horizontal = 24.dp) else left,
+                            rememberScrollState(), centered = true, spacing = 24.dp) {
+                            if (idle) device() else files()
+                        }
+                        WorkspaceColumn(Modifier.weight(1.1f).fillMaxHeight().testTag("actions-pane"), scroll,
+                            centered = empty || convert, spacing = 24.dp) {
+                            notices()
+                            if (idle) files()
+                            actions()
+                        }
+                    }
+                } else {
+                    Column(Modifier.widthIn(max = if (rail) 744.dp else 620.dp).fillMaxSize()
+                        .padding(horizontal = if (rail) 28.dp else 20.dp)) {
+                        WorkspaceColumn(Modifier.weight(1f).fillMaxWidth(), scroll, centered = empty,
+                            spacing = if (empty) 28.dp else 16.dp) {
+                            if (idle) device()
+                            notices()
+                            files()
+                            actions()
                         }
                     }
                 }
             }
-            NavigationBar(containerColor = colors.surfaceContainer, tonalElevation = 0.dp) {
-                Tab.entries.forEach { item ->
-                    NavigationBarItem(selected = tab == item, onClick = { onTab(item) },
-                        icon = { Glyph(item.symbol) }, label = { Text(stringResource(item.labelRes)) })
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceColumn(modifier: Modifier, scroll: ScrollState, centered: Boolean, spacing: Dp,
+    content: @Composable () -> Unit) {
+    BoxWithConstraints(modifier) {
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = maxHeight).padding(vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(spacing,
+                if (centered) Alignment.CenterVertically else Alignment.Top)) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun HomeScaffold(tab: Tab, onTab: (Tab) -> Unit, openSettings: () -> Unit,
+    updateAction: @Composable () -> Unit, content: @Composable (Boolean) -> Unit) {
+    val state = rememberSaveableStateHolder()
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val rail = maxWidth >= 600.dp && maxHeight >= 480.dp
+        Row(Modifier.fillMaxSize()) {
+            if (rail) {
+                NavigationRail(containerColor = colors.surfaceContainer, modifier = Modifier.testTag("navigation-rail")) {
+                    Spacer(Modifier.height(64.dp))
+                    Tab.entries.forEach { item ->
+                        NavigationRailItem(selected = tab == item, onClick = { onTab(item) },
+                            icon = { Glyph(item.symbol) }, label = { Text(stringResource(item.labelRes)) })
+                    }
+                }
+            }
+            PyriteScreenScaffold(if (tab == Tab.SEND) stringResource(R.string.app_name) else stringResource(tab.labelRes),
+                modifier = Modifier.weight(1f), actions = {
+                    updateAction()
+                    IconButton(openSettings) { Icon(Icons.Default.Settings, stringResource(R.string.settings)) }
+                }) { padding ->
+                Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding(),
+                    bottom = if (rail) padding.calculateBottomPadding() else 0.dp)) {
+                    Box(Modifier.weight(1f).fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+                        contentAlignment = Alignment.TopCenter) {
+                        state.SaveableStateProvider(tab.name) { content(rail) }
+                    }
+                    if (!rail) {
+                        NavigationBar(containerColor = colors.surfaceContainer, tonalElevation = 0.dp) {
+                            Tab.entries.forEach { item ->
+                                NavigationBarItem(selected = tab == item, onClick = { onTab(item) },
+                                    icon = { Glyph(item.symbol) }, label = { Text(stringResource(item.labelRes)) })
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -282,13 +353,13 @@ fun Hint(text: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Selected(selection: Selection, restore: Boolean, pick: () -> Unit, remove: (Int) -> Unit, clear: () -> Unit) {
+private fun Selected(selection: Selection, restore: Boolean, pick: () -> Unit, remove: (Int) -> Unit, clear: () -> Unit, large: Boolean) {
     val sources = selection.sources
     var review by rememberSaveable { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (val preview = selection.preview) {
-                is FilePreview.Collage -> SelectionCollage(sources, preview)
+                is FilePreview.Collage -> SelectionCollage(sources, preview, large)
                 is FilePreview.Clipboard -> ClipboardPreview(preview.text,
                     Modifier.fillMaxWidth().heightIn(max = 154.dp).padding(vertical = 16.dp))
                 FilePreview.Generic -> FileTypePreview(sources.first().name,
@@ -297,10 +368,10 @@ private fun Selected(selection: Selection, restore: Boolean, pick: () -> Unit, r
                     val image = preview.bitmap
                     if (restore) {
                         Image(image.asImageBitmap(), stringResource(R.string.preview), Modifier.align(Alignment.CenterHorizontally)
-                            .heightIn(max = 240.dp).aspectRatio(image.width.toFloat() / image.height)
+                            .heightIn(max = if (large) 320.dp else 240.dp).aspectRatio(image.width.toFloat() / image.height)
                             .clip(MaterialTheme.shapes.medium), contentScale = ContentScale.Fit)
                     } else Photo(image, stringResource(R.string.preview),
-                        Modifier.fillMaxWidth().height(154.dp).clip(MaterialTheme.shapes.medium))
+                        Modifier.fillMaxWidth().height(if (large) 248.dp else 154.dp).clip(MaterialTheme.shapes.medium))
                 }
                 null -> Unit
             }
@@ -354,34 +425,56 @@ fun PresetPreview(preset: Preset, modifier: Modifier) {
 }
 
 @Composable
-private fun PresetStrip(selected: Preset, change: (Preset) -> Unit) {
+private fun PresetStrip(selected: Preset, rail: Boolean, split: Boolean, change: (Preset) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val start = (selected.ordinal - 1).coerceAtLeast(0)
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
-    // The other tab can change the selection while this row keeps its scroll position.
-    LaunchedEffect(selected) {
-        if (list.layoutInfo.visibleItemsInfo.none { it.index == selected.ordinal }) {
-            list.scrollToItem(start)
-        }
-    }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.actor), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(12.dp))
             Text(stringResource(selected.titleRes), color = colors.primary, style = MaterialTheme.typography.labelLarge)
         }
-        LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(Preset.entries, key = { it.id }) { preset ->
-                val title = stringResource(preset.titleRes)
-                val isSelected = preset == selected
-                val shape = RoundedCornerShape(19.dp)
-                Surface(selected = isSelected, onClick = { change(preset) }, shape = shape,
-                    border = if (isSelected) BorderStroke(3.dp, colors.primary) else null,
-                    modifier = Modifier.semantics { contentDescription = title }) {
-                    PresetPreview(preset, Modifier.height(70.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val presets = Preset.entries
+            val gap = 8.dp
+            fun rowHeight(row: List<Preset>): Dp {
+                val ratios = row.sumOf { it.aspectRatio.toDouble() }.toFloat()
+                return (maxWidth - gap * (row.size - 1) - 2.dp) / ratios
+            }
+            if (rail && (split || rowHeight(presets) < 54.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                    presets.chunked(4).forEach { row ->
+                        val height = rowHeight(row).coerceAtMost(148.dp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally)) {
+                            row.forEach { preset -> PresetButton(preset, selected, height, change) }
+                        }
+                    }
+                }
+            } else {
+                val start = (selected.ordinal - 1).coerceAtLeast(0)
+                val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
+                // The other tab can change the selection while this row keeps its scroll position.
+                LaunchedEffect(selected) {
+                    if (list.layoutInfo.visibleItemsInfo.none { it.index == selected.ordinal }) {
+                        list.scrollToItem(start)
+                    }
+                }
+                val height = if (rail) rowHeight(presets) else 70.dp
+                LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    items(presets, key = { it.id }) { preset -> PresetButton(preset, selected, height, change) }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PresetButton(preset: Preset, selected: Preset, height: Dp, change: (Preset) -> Unit) {
+    val title = stringResource(preset.titleRes)
+    val isSelected = preset == selected
+    Surface(selected = isSelected, onClick = { change(preset) }, shape = RoundedCornerShape(19.dp),
+        border = if (isSelected) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier.semantics { contentDescription = title }) {
+        PresetPreview(preset, Modifier.height(height))
     }
 }
 

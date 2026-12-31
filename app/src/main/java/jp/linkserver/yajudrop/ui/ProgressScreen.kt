@@ -102,7 +102,7 @@ fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
     }) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp),
             contentAlignment = Alignment.Center) {
-            val landscape = maxWidth >= 520.dp && maxWidth > maxHeight
+            val landscape = maxWidth >= 796.dp || (maxWidth >= 520.dp && maxWidth > maxHeight)
             val compact = maxHeight < 720.dp
             // Budget for two filename lines, speed, ETA and a peer before the transfer
             // starts. These rows can appear later without resizing the cover mid-flight.
@@ -134,13 +134,13 @@ fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
                 }
             }
             if (landscape) {
-                Row(Modifier.widthIn(max = 1000.dp).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(26.dp),
+                Row(Modifier.widthIn(max = 1140.dp).heightIn(max = 660.dp).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(26.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { stage() }
                     Box(Modifier.weight(1f)) { details() }
                 }
             } else {
-                Box(Modifier.widthIn(max = 470.dp)) { details() }
+                Box(Modifier.widthIn(max = if (maxWidth >= 556.dp) 584.dp else 470.dp)) { details() }
             }
         }
     }

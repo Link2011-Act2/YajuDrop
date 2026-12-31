@@ -123,7 +123,9 @@ class InteropTest {
             rule.waitUntil(12000) { app.files.value.preview != null }
             mode(Route.LAN).assertIsSelected()
             // Use a nearly square preset so a fixed landscape frame cannot pass this check.
-            rule.onNode(hasScrollToIndexAction()).performScrollToIndex(Preset.MUR.ordinal)
+            if (rule.onAllNodesWithContentDescription(app.getString(Preset.MUR.titleRes)).fetchSemanticsNodes().isEmpty()) {
+                rule.onNode(hasScrollToIndexAction()).performScrollToIndex(Preset.MUR.ordinal)
+            }
             rule.onNodeWithContentDescription(app.getString(Preset.MUR.titleRes)).performClick().assertIsSelected()
             fun receiver() = app.hub.lanState.value.peers.firstOrNull { it.address == host && it.port == port }
             if (args.getString("discovery") == "true") {

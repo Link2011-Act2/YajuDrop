@@ -25,9 +25,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun SelectionCollage(sources: List<Source>, first: FilePreview.Collage) {
+internal fun SelectionCollage(sources: List<Source>, first: FilePreview.Collage, large: Boolean) {
     val pages = collagePageCount(sources.size)
-    val frame = Modifier.fillMaxWidth().height(if (sources.size <= 3) 154.dp else 188.dp)
+    val frame = Modifier.fillMaxWidth().height(if (large) 268.dp else if (sources.size <= 3) 154.dp else 188.dp)
         .clip(MaterialTheme.shapes.medium)
     if (pages == 1) {
         PreviewCollage(first, frame)
