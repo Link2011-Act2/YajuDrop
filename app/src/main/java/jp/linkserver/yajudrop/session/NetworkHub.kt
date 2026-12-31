@@ -46,6 +46,12 @@ class NetworkHub(
         (connection(Route.NEARBY) as? OpenYjtnpTransport)?.rotate(angle, released)
     }
 
+    internal val playback = MutableSharedFlow<Pair<LogoSignal, Long>>(extraBufferCapacity = 32)
+
+    internal fun show(signal: LogoSignal?) {
+        (connection(Route.NEARBY) as? OpenYjtnpTransport)?.show(signal)
+    }
+
     private val pendingOffer = MutableStateFlow<Incoming?>(null)
     val incoming = pendingOffer.asStateFlow()
     private val receivers = Route.entries.associateWith { Receiver(it) }
@@ -333,7 +339,10 @@ class NetworkHub(
                         }
                         val stopped = { if (token == generation.get()) quickShareStopped() }
                         val listener: RadioTransport = if (route == Route.NEARBY) {
-                            OpenYjtnpTransport(context, name, info, ::found, ::lost, ::pending, { claim(it) }, stopped) {
+                            OpenYjtnpTransport(context, name, info, ::found, ::lost, ::pending, { claim(it) }, stopped,
+                                playback = { signal, scanned ->
+                                    if (token == generation.get() && visible() && !busy()) playback.tryEmit(signal to scanned)
+                                }) {
                                 if (token == generation.get() && visible() && !busy()) rotations.tryEmit(it)
                             }
                         } else {

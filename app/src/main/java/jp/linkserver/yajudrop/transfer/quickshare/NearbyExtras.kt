@@ -52,6 +52,7 @@ internal data class NearbyExtra(
 internal class NearbyExtras(private val id: String, private val alias: String) {
     companion object {
         val service = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba702")
+        val playback = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba703")
     }
 
     @Volatile private var active: AdvertisingSet? = null
@@ -82,6 +83,12 @@ internal class NearbyExtras(private val id: String, private val alias: String) {
         last = now
         sequence++
         runCatching { set.setAdvertisingData(data(angle, force)) }
+    }
+
+    fun show(signal: LogoSignal) {
+        val set = active ?: return
+        val packet = AdvertiseData.Builder().addServiceData(playback, signal.encode(id)).build()
+        runCatching { set.setAdvertisingData(packet) }
     }
 
     fun stop(ble: BluetoothLeAdvertiser) {

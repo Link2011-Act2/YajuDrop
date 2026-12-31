@@ -85,7 +85,8 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                 }
                 val device: @Composable () -> Unit = {
                     ReceiverMark(receivers.any { it.ready } && !reduced, options.dynamic,
-                        Modifier.size(markSize).testTag("receiver-mark"), app.logo.collectAsStateWithLifecycle().value, app)
+                        Modifier.size(markSize).testTag("receiver-mark").then(logoTaps(app, reduced)),
+                        app.logo.collectAsStateWithLifecycle().value, app)
                     DeviceName(options.alias, receivers, search) { name -> app.prefs.update(options.copy(alias = name)) }
                 }
                 val notices: @Composable () -> Unit = {

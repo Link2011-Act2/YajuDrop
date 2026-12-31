@@ -139,11 +139,11 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val idle = frame?.phase?.ended != false
     val reduced = options.reduced || !ValueAnimator.areAnimatorsEnabled()
     val logo by app.logo.collectAsStateWithLifecycle()
-    val seekLogo = !reduced && page == Page.HOME && tab == Tab.SEND &&
+    val seekLogo = page == Page.HOME && tab == Tab.SEND &&
         frame == null && selection.sources.isEmpty() && incoming == null
     val listenRoutes = if (seekLogo) setOf(Route.NEARBY) else searchRoutes
-    LaunchedEffect(seekLogo, nearby.peers.isNotEmpty()) {
-        if (seekLogo && !logo.synced && nearby.peers.any { it.direct }) {
+    LaunchedEffect(seekLogo, reduced, nearby.peers.isNotEmpty()) {
+        if (seekLogo && !reduced && !logo.synced && nearby.peers.any { it.direct }) {
             val fix = withContext(Dispatchers.IO) {
                 // This clock reads Android's cached time fix and makes no network request.
                 val reference = if (Build.VERSION.SDK_INT >= 33) runCatching {

@@ -19,6 +19,7 @@ internal class OpenYjtnpTransport(
     private val found: (Peer) -> Unit, private val lost: (String) -> Unit,
     private val offer: (Incoming) -> Boolean, private val withdraw: (Incoming) -> Unit,
     private val failed: () -> Unit,
+    private val playback: (LogoSignal, Long) -> Unit = { _, _ -> },
     private val rotation: (NearbyExtra) -> Unit = {},
 ) : RadioTransport {
     private val service = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba701")
@@ -88,8 +89,16 @@ internal class OpenYjtnpTransport(
 
     private data class Target(val device: BluetoothDevice, val psm: Int, val seen: Long, val short: String, var label: String)
     private var clear: Job? = null
+    private var showing = false
+
+    fun show(signal: LogoSignal?) {
+        clear?.cancel()
+        showing = signal != null
+        if (signal != null) extras.show(signal) else extras.publish(null, true)
+    }
 
     fun rotate(angle: Float, released: Boolean) {
+        if (showing) return
         clear?.cancel()
         extras.publish(angle, released)
         clear = scope.launch(Dispatchers.Main) {
@@ -109,10 +118,20 @@ internal class OpenYjtnpTransport(
         scanner = ble
         targets.clear()
         val hints = linkedMapOf<String, NearbyExtra>()
+        // A controller may suppress duplicate legacy packets for longer than the
+        // transfer target timeout. Keep only the IDs seen during this scan for playback.
+        val logoPeers = linkedSetOf<String>()
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 if (scan !== this) return
                 val record = result.scanRecord ?: return
+                record.getServiceData(NearbyExtras.playback)?.let { data ->
+                    val (source, signal) = LogoSignal.decode(data) ?: return
+                    if (source !in logoPeers) return
+                    val scanned = result.timestampNanos / 1_000_000
+                    if (SystemClock.elapsedRealtime() - scanned in 0..500) playback(signal, scanned)
+                    return
+                }
                 record.getServiceData(NearbyExtras.service)?.let { data ->
                     val extra = NearbyExtra.decode(data) ?: return
                     val key = "ble-${extra.id}"
@@ -144,6 +163,7 @@ internal class OpenYjtnpTransport(
                 first.copyInto(bytes, 0, 1, 10)
                 val target = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
                 if (target == id) return
+                if (logoPeers.add(target) && logoPeers.size > 64) logoPeers.remove(logoPeers.first())
                 val key = "ble-$target"
                 val label = second.decodeToString().displayName()
                 if (targets.size >= 64 && key !in targets) return
@@ -171,7 +191,10 @@ internal class OpenYjtnpTransport(
         scan = callback
         val filter = ScanFilter.Builder().setServiceData(service, byteArrayOf()).build()
         val filters = mutableListOf(filter)
-        if (extended) filters += ScanFilter.Builder().setServiceData(NearbyExtras.service, byteArrayOf()).build()
+        if (extended) {
+            filters += ScanFilter.Builder().setServiceData(NearbyExtras.service, byteArrayOf()).build()
+            filters += ScanFilter.Builder().setServiceData(NearbyExtras.playback, byteArrayOf()).build()
+        }
         ble.startScan(filters, ScanSettings.Builder().setLegacy(!extended)
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
         linkTrace { "discovery started private=true ble" }

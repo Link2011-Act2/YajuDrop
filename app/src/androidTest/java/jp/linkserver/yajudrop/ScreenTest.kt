@@ -18,6 +18,50 @@ class ScreenTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val app get() = rule.activity.application as YajuDrop
 
+    @Test fun pairedLogoMovie() {
+        val side = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("movieSide")
+        Assume.assumeTrue(side == "drive" || side == "follow")
+        rule.waitUntil(20_000) { app.hub.nearbyState.value.peers.any { it.direct } }
+        if (side == "drive") {
+            Thread.sleep(2_000)
+            val mark = rule.onNodeWithTag("receiver-mark").assertIsDisplayed()
+            mark.performTouchInput {
+                fun point(id: Int) = center.copy(x = width * if (id == 0) .32f else .68f)
+                down(0, point(0))
+                repeat(17) {
+                    val other = (it + 1) % 2
+                    advanceEventTime(40)
+                    down(other, point(other))
+                    advanceEventTime(20)
+                    up(it % 2)
+                }
+                advanceEventTime(40)
+                up(1)
+            }
+            rule.onNodeWithTag("logo-movie").assertDoesNotExist()
+            mark.performTouchInput { click() }
+        }
+        rule.waitUntil(12_000) { rule.onAllNodesWithTag("logo-movie").fetchSemanticsNodes().isNotEmpty() }
+        if (side == "drive") {
+            rule.onNodeWithTag("logo-movie").performTouchInput {
+                repeat(5) {
+                    click()
+                    advanceEventTime(80)
+                }
+            }
+            rule.onNodeWithTag("logo-movie").assertIsDisplayed()
+        }
+        // Keep advancing Compose while the actual BLE and playback clocks run.
+        val start = android.os.SystemClock.elapsedRealtime()
+        rule.waitUntil(8_000) { android.os.SystemClock.elapsedRealtime() - start > 6_000 }
+        rule.onNodeWithTag("logo-movie").assertIsDisplayed().performTouchInput { click() }
+        androidx.test.espresso.Espresso.pressBack()
+        rule.onNodeWithTag("logo-movie").assertIsDisplayed()
+        rule.waitUntil(30_000) { rule.onAllNodesWithTag("logo-movie").fetchSemanticsNodes().isEmpty() }
+        assertTrue(android.os.SystemClock.elapsedRealtime() - start > 26_000)
+        rule.onNodeWithTag("receiver-mark").assertIsDisplayed()
+    }
+
     @Test fun pairedLogoGesture() {
         val registry = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
         val side = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("logoSide")
