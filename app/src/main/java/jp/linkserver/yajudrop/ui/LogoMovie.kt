@@ -5,6 +5,8 @@ import android.media.PlaybackParams
 import android.os.SystemClock.elapsedRealtime
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND
 import android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -31,9 +33,6 @@ import jp.linkserver.yajudrop.session.LogoTaps
 import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
 import kotlinx.coroutines.delay
 import kotlin.math.abs
-
-// The bundled clip starts with 36 silent black frames at 24 fps.
-private const val PREROLL = 1500L
 
 @Composable
 internal fun logoTaps(app: YajuDrop, reduced: Boolean): Modifier {
@@ -105,7 +104,7 @@ private fun LogoMovie(sync: LogoSync, app: YajuDrop, close: () -> Unit) {
             while (true) {
                 val signal = sync.signal(elapsedRealtime()) ?: break
                 app.hub.show(signal)
-                delay(73)
+                delay(37)
             }
         } finally {
             app.hub.show(null)
@@ -122,7 +121,11 @@ private fun LogoMovie(sync: LogoSync, app: YajuDrop, close: () -> Unit) {
         var playing by remember { mutableStateOf(false) }
         val visible = sync.leader || playing
         LaunchedEffect(visible) {
-            window.setDimAmount(0f)
+            // Older floating dialog windows can leave space outside the Compose root.
+            window.setLayout(MATCH_PARENT, MATCH_PARENT)
+            window.setBackgroundDrawableResource(android.R.color.black)
+            window.addFlags(FLAG_DIM_BEHIND)
+            window.setDimAmount(if (visible) 1f else 0f)
             window.attributes = window.attributes.apply { alpha = if (visible) 1f else 0f }
             if (visible) {
                 window.clearFlags(FLAG_NOT_TOUCHABLE)
@@ -141,12 +144,23 @@ private fun LogoMovie(sync: LogoSync, app: YajuDrop, close: () -> Unit) {
             surface.holder.addCallback(callback)
             if (surface.holder.surface.isValid) player.setDisplay(surface.holder)
             runCatching {
+                player.setVolume(0f, 0f)
                 app.resources.openRawResourceFd(R.raw.inmu_king).use { player.setDataSource(it) }
                 player.prepareAsync()
             }.onFailure { close() }
             onDispose {
                 surface.holder.removeCallback(callback)
                 player.release()
+            }
+        }
+        LaunchedEffect(player) {
+            try {
+                playLogoAudio(context, sync)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                linkTrace { "logo speaker fallback type=${e.javaClass.simpleName}" }
+                player.setVolume(1f, 1f)
             }
         }
         LaunchedEffect(sync) {
@@ -183,7 +197,7 @@ private fun LogoMovie(sync: LogoSync, app: YajuDrop, close: () -> Unit) {
                         player.seekTo(target, MediaPlayer.SEEK_CLOSEST)
                     } else {
                         val next = when {
-                            abs(error) <= 12 -> 1f
+                            abs(error) <= 5 -> 1f
                             warming -> 1f + (error / 320f).coerceIn(-.4f, .8f)
                             else -> 1f + (error / 1000f).coerceIn(-.05f, .05f)
                         }

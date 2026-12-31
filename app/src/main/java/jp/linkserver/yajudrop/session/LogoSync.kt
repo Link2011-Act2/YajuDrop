@@ -24,9 +24,9 @@ internal class LogoSync private constructor(
     val token: Int,
     private val origin: Long,
     private val probe: Int,
-    private var upper: Long,
+    @Volatile private var upper: Long,
 ) {
-    private var lower: Long? = null
+    @Volatile private var lower: Long? = null
     private val replies = mutableMapOf<Int, Int>()
     val leader get() = probe == 0
     val roundTrip get() = lower?.let { upper - it }
