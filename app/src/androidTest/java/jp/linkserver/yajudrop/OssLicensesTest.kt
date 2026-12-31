@@ -14,14 +14,16 @@ class OssLicensesTest {
         assertEquals(entries.sortedBy { it.title.lowercase() }, entries)
         val samples = mapOf(
             "com.squareup.okhttp3:okhttp:" to "END OF TERMS AND CONDITIONS",
-            "com.github.Link2011-Act2:Pyrite:" to "Copyright (c) 2026 Azul1nk",
             "com.atlassian.commonmark:commonmark:" to "Atlassian Pty Ltd",
             "com.google.protobuf:protobuf-javalite:" to "Copyright 2008 Google Inc."
         )
         for ((prefix, notice) in samples) {
             assertTrue(entries.single { it.coordinate.startsWith(prefix) }.body.contains(notice))
         }
-        val excluded = Preset.entries.map { context.getString(it.titleRes) }
+        val motion = entries.single { it.url == "https://android.googlesource.com/platform/frameworks/base/" }
+        assertEquals("Apache-2.0", motion.license)
+        val excluded = Preset.entries.map { context.getString(it.titleRes) } +
+            listOf("Goldy", "Pyrite", "Trickuild", "NITTC Scheduler")
         for (entry in entries) {
             assertTrue(entry.title.isNotBlank() && entry.url.startsWith("https://"))
             assertTrue(entry.body.length > 1000)

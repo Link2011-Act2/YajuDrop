@@ -114,12 +114,9 @@ abstract class GenerateOssLicenses : DefaultTask() {
                 group == "org.jetbrains" && module == "annotations" ->
                     library("JetBrains Annotations", github + "JetBrains/java-annotations")
                 group == "org.jspecify" -> library("JSpecify", github + "jspecify/jspecify")
-                group == "com.github.Link2011-Act2.Goldy" ->
-                    library("Goldy · " + module.replaceFirstChar { it.uppercase() }, github + "Link2011-Act2/Goldy", "MIT")
-                group == "com.github.Link2011-Act2" && module == "Pyrite" -> {
-                    library("Pyrite", github + "Link2011-Act2/Pyrite", "MIT")
-                    add("Pyrite · Android motion", "https://android.googlesource.com/platform/frameworks/base/")
-                }
+                group == "com.github.Link2011-Act2.Goldy" -> continue
+                group == "com.github.Link2011-Act2" && module == "Pyrite" ->
+                    add("Android Back Motion", "https://android.googlesource.com/platform/frameworks/base/")
                 group == "com.google.protobuf" && module == "protobuf-javalite" ->
                     library("Protocol Buffers Java Lite", github + "protocolbuffers/protobuf", "BSD-3-Clause")
                 group == "com.atlassian.commonmark" ->
@@ -128,7 +125,6 @@ abstract class GenerateOssLicenses : DefaultTask() {
             }
         }
         add("Material Symbols", "https://github.com/google/material-design-icons")
-        add("NITTC Scheduler", "https://github.com/Link2011-Act2/NITTC_Scheduler", "MIT")
         val index = outputDir.file("licenses/index.json").get().asFile
         index.parentFile.mkdirs()
         index.writeText(JsonOutput.toJson(entries.sortedBy { it.getValue("title").lowercase() }))
