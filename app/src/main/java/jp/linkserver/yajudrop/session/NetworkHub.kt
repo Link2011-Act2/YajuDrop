@@ -8,6 +8,7 @@ import jp.linkserver.yajudrop.data.utf8Prefix
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
 import jp.linkserver.yajudrop.transfer.quickshare.*
+import jp.linkserver.yajudrop.transfer.quickshare.independent.IndependentTransport
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.concurrent.atomic.AtomicLong
@@ -214,6 +215,7 @@ class NetworkHub(
         private var startingRadio: RadioTransport? = null
         private var search: Job? = null
         private var alias: String? = null
+        private var backend = QuickBackend.AUTO
         private var lastRadioRestart: Long? = null
 
         fun stopScan() {
@@ -242,6 +244,7 @@ class NetworkHub(
         }
 
         fun needsStart() = alias != prefs.options.value.alias || restartRequired ||
+            (route == Route.QUICK_SHARE && backend != prefs.options.value.quickBackend) ||
             (connection == null && !state.value.starting)
 
         fun stop(next: Discovery = Discovery(route)) {
@@ -274,7 +277,7 @@ class NetworkHub(
             }
         }
 
-        fun start(recovering: Boolean = false) {
+        fun start(recovering: Boolean = false, fallback: Boolean = false) {
             // A permission change or Activity recreation can call listen() again
             // while a different route's dialog is still on screen.
             val offered = incoming.value?.peer?.route
@@ -288,6 +291,7 @@ class NetworkHub(
             val token = generation.get()
             val name = prefs.options.value.alias
             alias = name
+            backend = prefs.options.value.quickBackend
             val info = advertisement(name)
             state.value = Discovery(route, starting = true)
 
@@ -346,17 +350,33 @@ class NetworkHub(
                                 if (token == generation.get() && visible() && !busy()) rotations.tryEmit(it)
                             }
                         } else {
-                            if (com.google.android.gms.common.GoogleApiAvailabilityLight.getInstance()
-                                    .isGooglePlayServicesAvailable(context) != com.google.android.gms.common.ConnectionResult.SUCCESS) {
-                                state.value = Discovery(route, warning = context.getString(R.string.play_services_required), retryable = false)
-                                return@launch
+                            val google = !fallback && backend != QuickBackend.INDEPENDENT && googleAvailable(context)
+                            when {
+                                google -> QuickShareTransport(context, name, { if (!it.yaju) found(it) }, ::lost, ::pending,
+                                    { claim(it) }, {
+                                        if (token == generation.get() && backend == QuickBackend.AUTO &&
+                                            !busy() && incoming.value == null && visible()) start(fallback = true)
+                                        else warn(context.getString(R.string.discovery_failed))
+                                    }, stopped, local = info)
+                                backend == QuickBackend.GOOGLE -> {
+                                    state.value = Discovery(route, warning = context.getString(R.string.play_services_required), retryable = false)
+                                    return@launch
+                                }
+                                else -> IndependentTransport(context, name, ::found, ::lost, ::pending,
+                                    { claim(it) }, { warn(context.getString(R.string.discovery_failed)) }, stopped)
                             }
-                            QuickShareTransport(context, name, { if (!it.yaju) found(it) }, ::lost, ::pending,
-                                { claim(it) }, { warn(context.getString(R.string.discovery_failed)) }, stopped, local = info)
                         }
                         transport = listener
                         startingRadio = listener
-                        listener.start()
+                        try {
+                            listener.start()
+                        } catch (e: Exception) {
+                            ensureActive()
+                            if (listener !is QuickShareTransport || backend != QuickBackend.AUTO) throw e
+                            // stop() releases the binding before opening independent listeners.
+                            if (token == generation.get()) start(fallback = true)
+                            return@launch
+                        }
                         startingRadio = null
                         null
                     }

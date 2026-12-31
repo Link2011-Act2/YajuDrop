@@ -53,6 +53,47 @@ ZIP64を含める場合は空き容量を17 GiB以上確保し、上のコマン
 
 ## Android標準Quick Shareとの往復
 
+`QuickShareInteropTest#sendToQuickShare` と `#receiveFromQuickShare` には
+`-e quickBackend INDEPENDENT`（独立版）、`GOOGLE`（Google Play開発者サービス版）、
+`AUTO`（自動）を指定できる。手動指定では起動した方式も検査する。省略時は端末の設定を使う。
+Wi-Fi Directの試験ではWi-Fiを有効にしたまま片方だけアクセスポイントから切断し、
+両端末のPINを照合する。Bluetoothだけで完了した場合と区別するため、転送中の回線変更と
+Wi-Fi Directインターフェースを確認する。
+
+`QuickShareInteropTest#automaticBackendAndSwitch` は、Google Play開発者サービスのない
+AOSPでは `-e expectBackend INDEPENDENT`、利用可能な端末では `-e expectBackend GOOGLE` を指定する。
+`transfer.quickshare.independent.IndependentConnectionTest` は同一端末のTCPループバックで
+暗号化・取り消し・拒否・再接続を検査する。これらと純正端末への実転送は別々に記録する。
+
+`DirectGroupTest#hostBands` に `-e hostBands true` を渡すと、単体でWi-Fi Directのグループ作成を試す。
+他のWi-Fi Direct接続がない状態で、AP接続中と未接続の両方で実行する。出力の `requested=0` は
+5 GHz自動、`requested=null` は2.4 GHz自動、数値は指定したMHzを示す。成功した周波数は `actual` で確認する。
+実転送時は両端の `ip -4 -o addr show` と `dumpsys wifip2p` でグループの所有者と周波数を記録し、
+`dumpsys wifi` のAP周波数と区別する。単体のグループ作成だけでは相互運用の確認にならない。
+
+GMSのない端末で独立版の起動だけを検査するには `#independentWithoutPlayServices` に
+`-e noGms true` を渡す。パッケージの有無は端末側の `pm list packages` でも確認する。
+`transfer.quickshare.independent.BulkBenchmark` に `-e bench true` を渡すと、128 MiBの試験データで
+読み書き、ハッシュ計算、暗号化したTCPループバックを計測する。`YajuBench` の各チャンクサイズの
+初回は除外し、残る3回の中央値を比較する。送受信は並行するため各処理時間は加算しない。
+ARTの割り当て統計はOSによって減少する場合がある。実際の割り当て量とみなさない。
+
+両方式の比較には同じ送受信端末・ネットワーク・ファイルを使う。以下は
+`QuickShareInteropTest` の実機試験用の追加引数。いずれもPINは双方の画面で照合する。
+
+- `rediscoverStockPeer` に `-e scanRounds 5 -e holdMs 45000` を指定すると、5回探索し、
+  最後は45秒間、同じ端末が3秒以上連続して消えないことを確認する。相手の受信画面は開いたままにする。
+- 送受信ともに `-e ordinary true -e sizes 33554432,16842752,16711680 -e reportPhases true`
+  で計64 MiBの通常ファイル3件、`-e ordinary true -e sizes 1073741824` で1 GiBの
+  通常ファイル1件を指定できる。受信側の照合には各ファイルの先頭から0〜255を繰り返す試験データを使う。
+  送信元の `fixture` 表示を控え、純正側で受信した全件のサイズとSHA-256を検証する。
+- 送信に `-e expect cancel -e cancelAt 15 -e reconnect true` を追加すると、転送中に
+  アプリで取り消し、同じ選択内容のまま再探索・再送する。通信断は `-e expect disconnect -e reconnect true`
+  を指定し、LAN転送の途中で相手のWi-Fiを一度切ってから元に戻す。受信画面を開き直し、再度PINを確認する。
+  途中のファイルが相手側に残る場合があるので、再送後は実際に完了したファイルを照合する。
+- 速度は同じ区間で比較する。`phase TRANSFER` から `phase DONE` までには切断処理や
+  受信後の検証・保存も含まれる。`first to last byte sample` は進捗通知に基づく近似値。
+
 ### 別々のネットワークからの試験
 
 1. Android実機2台のBluetoothとWi-Fiをオンにする。片方だけをアクセスポイントに接続し、

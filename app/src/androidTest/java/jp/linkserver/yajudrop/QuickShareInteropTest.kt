@@ -17,6 +17,8 @@ import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.RadioTransport
 import jp.linkserver.yajudrop.transfer.Route
+import jp.linkserver.yajudrop.transfer.quickshare.QuickShareTransport
+import jp.linkserver.yajudrop.transfer.quickshare.independent.IndependentTransport
 import jp.linkserver.yajudrop.transfer.lan.LocalClient
 import jp.linkserver.yajudrop.transfer.lan.androidIdentity
 import kotlinx.coroutines.flow.first
@@ -47,6 +49,56 @@ class QuickShareInteropTest {
 
     private fun targetName(): String? = args.getString("quickPeer") ?: args.getString("quickPeer64")?.let {
         Base64.decode(it, Base64.URL_SAFE or Base64.NO_WRAP).decodeToString()
+    }
+
+    /** Isolate Quick Share startup on AOSP images without a second radio listener. */
+    @Test fun independentWithoutPlayServices() {
+        if (args.getString("noGms") != "true") return
+        assertTrue(app.packageManager.getLaunchIntentForPackage("com.google.android.gms") == null &&
+            runCatching { app.packageManager.getApplicationInfo("com.google.android.gms", 0) }
+                .exceptionOrNull() is android.content.pm.PackageManager.NameNotFoundException)
+        val original = app.prefs.options.value
+        try {
+            rule.runOnUiThread { app.prefs.update(original.copy(quickBackend = QuickBackend.AUTO)) }
+            rule.waitUntil(35000) {
+                app.hub.quickState.value.ready && app.hub.connection(Route.QUICK_SHARE) is IndependentTransport
+            }
+        } finally {
+            rule.runOnUiThread { app.prefs.update(original) }
+        }
+    }
+
+    /** Run on a clean AOSP image with -e expectBackend INDEPENDENT, or GOOGLE on a GMS phone. */
+    @Test fun automaticBackendAndSwitch() {
+        val expected = args.getString("expectBackend") ?: return
+        val original = app.prefs.options.value
+        val hub = app.hub
+        val google = expected == QuickBackend.GOOGLE.name
+        fun select(choice: QuickBackend) {
+            rule.runOnUiThread { app.prefs.update(original.copy(quickBackend = choice)) }
+            rule.waitUntil(35000) {
+                val radio = hub.connection(Route.QUICK_SHARE)
+                when (choice) {
+                    QuickBackend.AUTO -> hub.quickState.value.ready &&
+                        if (google) radio is QuickShareTransport else radio is IndependentTransport
+                    QuickBackend.GOOGLE -> if (google) radio is QuickShareTransport
+                        else radio == null && hub.quickState.value.warning != null
+                    QuickBackend.INDEPENDENT -> radio is IndependentTransport
+                }
+            }
+            assertEquals(choice, Preferences(app).options.value.quickBackend)
+        }
+        try {
+            select(QuickBackend.AUTO)
+            // Nearby starts concurrently with Quick Share on a cold launch.
+            rule.waitUntil(35000) { hub.nearbyState.value.ready }
+            val other = checkNotNull(hub.connection(Route.NEARBY))
+            select(if (google) QuickBackend.INDEPENDENT else QuickBackend.GOOGLE)
+            select(QuickBackend.AUTO)
+            assertSame(other, hub.connection(Route.NEARBY))
+        } finally {
+            rule.runOnUiThread { app.prefs.update(original) }
+        }
     }
 
     @Test fun clipboardToStockQuickShare() {
@@ -87,6 +139,19 @@ class QuickShareInteropTest {
                 val elapsed = android.os.SystemClock.elapsedRealtime() - start
                 val found = hub.quickState.value.peers.any { it.alias == partner }
                 if (!found) misses += round
+                if (round == rounds && found) args.getString("holdMs")?.let { value ->
+                    val duration = value.toLong().also { require(it in 1..120_000) }
+                    val until = android.os.SystemClock.elapsedRealtime() + duration
+                    var missingSince: Long? = null
+                    rule.waitUntil(duration + 5000) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (hub.quickState.value.peers.any { it.alias == partner }) missingSince = null
+                        else if (missingSince == null) missingSince = now
+                        assertTrue("Peer disappeared while visible", now - (missingSince ?: now) < 3000)
+                        now >= until
+                    }
+                    status("visible for ${duration}ms")
+                }
                 status("scan $round found=$found in ${elapsed}ms")
                 assertTrue(hub.quickState.value.peers.all { it.route == Route.QUICK_SHARE })
                 rule.onNode(hasText(app.getString(Route.LAN.titleRes)) and isSelectable()).performClick()
@@ -271,12 +336,18 @@ class QuickShareInteropTest {
             val file = Storage(app).save(listOf(Output(input, input.name, "text/plain", false)), { _, _ -> }, {}).single()
             fixture = file
             rule.runOnUiThread {
-                app.prefs.update(options.copy(alias = "YajuDrop-QA", automatic = false, route = Route.LAN))
+                app.prefs.update(options.copy(alias = "YajuDrop-QA", automatic = false, route = Route.LAN,
+                    quickBackend = args.getString("quickBackend")?.let(QuickBackend::valueOf) ?: options.quickBackend))
                 app.select(listOf(file.uri))
             }
             rule.waitUntil(30_000) { app.files.value.preview != null &&
                 hub.quickState.value.ready }
-            check(hub, hub.connection(Route.QUICK_SHARE) as RadioTransport)
+            val radio = hub.connection(Route.QUICK_SHARE) as RadioTransport
+            when (args.getString("quickBackend")) {
+                "GOOGLE" -> assertTrue(radio is QuickShareTransport)
+                "INDEPENDENT" -> assertTrue(radio is IndependentTransport)
+            }
+            check(hub, radio)
         } finally {
             rule.runOnUiThread {
                 app.hub.dismiss()
@@ -381,12 +452,14 @@ class QuickShareInteropTest {
                 assertTrue(output.name.endsWith("-資料 ${index + 1}.bin"))
             }
             val digest = MessageDigest.getInstance("SHA-256")
+            val crc = java.util.zip.CRC32()
             var length = 0L
             app.contentResolver.openInputStream(output.uri)!!.use { input ->
                 while (true) {
                     val n = input.read(buffer)
                     if (n < 0) break
                     digest.update(buffer, 0, n)
+                    crc.update(buffer, 0, n)
                     length += n
                 }
             }
@@ -394,8 +467,14 @@ class QuickShareInteropTest {
             published.size?.let { assertEquals(it, length) }
             assertTrue("Unexpected file length $length", remaining.remove(length))
             val expectedDigest = MessageDigest.getInstance("SHA-256")
-            repeat((length / pattern.size).toInt()) { expectedDigest.update(pattern) }
+            val expectedCrc = java.util.zip.CRC32()
+            repeat((length / pattern.size).toInt()) {
+                expectedDigest.update(pattern)
+                expectedCrc.update(pattern)
+            }
             expectedDigest.update(pattern, 0, (length % pattern.size).toInt())
+            expectedCrc.update(pattern, 0, (length % pattern.size).toInt())
+            assertEquals(expectedCrc.value, crc.value)
             assertArrayEquals(expectedDigest.digest(), digest.digest())
         }
         status("digest verified for ${sizes.size} file(s)")
@@ -423,6 +502,11 @@ class QuickShareInteropTest {
         val timeout = args.getString("transferTimeoutMs")?.toLong() ?: 300_000L
         require(expected in setOf("done", "cancel", "reject", "disconnect", "timeout", "damaged"))
         require(!send || expected != "damaged")
+        val plain = args.getString("ordinary") == "true"
+        val reconnect = args.getString("reconnect") == "true"
+        if (reconnect) require(send && !automatic && route == Route.QUICK_SHARE && expected in listOf("cancel", "disconnect"))
+        val cancelAt = args.getString("cancelAt")?.toInt()
+        if (cancelAt != null) require(expected == "cancel" && cancelAt in 1..90)
         val cancelDuring = args.getString("cancelDuring")?.let(Phase::valueOf)
         if (cancelDuring != null) {
             require(!send && expected == "cancel" && !args.containsKey("notificationAt"))
@@ -438,9 +522,24 @@ class QuickShareInteropTest {
             var lastDecile = -1
             var firstByteAt = 0L
             var measured = false
+            var cpu = 0L
+            var allocated = 0L
+            var gc = 0L
+            fun runtime(name: String) = android.os.Debug.getRuntimeStat("art.gc.$name")?.toLongOrNull() ?: 0L
             app.frame.collect { frame ->
                 if (frame != null && (frame.route == route || racing)) {
+                    if (frame.phase == Phase.PREPARE && previous != Phase.PREPARE) {
+                        firstByteAt = 0
+                        lastDecile = -1
+                        measured = false
+                    }
                     samples.see(frame)
+                    if (cancelAt != null && cancelledDuring == null && frame.phase == Phase.TRANSFER &&
+                        frame.percent >= cancelAt && frame.bytes < frame.total) {
+                        cancelledDuring = frame.phase
+                        status("cancel at ${frame.bytes}/${frame.total}")
+                        app.cancel()
+                    }
                     if (frame.phase == cancelDuring && cancelledDuring == null &&
                         frame.bytes > 0 && frame.bytes < frame.total && !frame.finished) {
                         cancelledDuring = frame.phase
@@ -449,6 +548,16 @@ class QuickShareInteropTest {
                     }
                     if (reportPhases && previous != frame.phase) {
                         status("phase ${frame.phase.name} at ${android.os.SystemClock.elapsedRealtime()}")
+                        // Only the app process. GMS and its worker process are not included.
+                        if (frame.phase == Phase.TRANSFER) {
+                            cpu = android.os.Process.getElapsedCpuTime()
+                            allocated = runtime("bytes-allocated")
+                            gc = runtime("gc-count")
+                        } else if (previous == Phase.TRANSFER) {
+                            status("main cpuMs=${android.os.Process.getElapsedCpuTime() - cpu} " +
+                                "artAllocatedDeltaKiB=${(runtime("bytes-allocated") - allocated) / 1024} " +
+                                "gc=${runtime("gc-count") - gc}")
+                        }
                         previous = frame.phase
                     }
                     if (reportPhases && frame.phase == Phase.TRANSFER && frame.bytes > 0 && !measured) {
@@ -474,6 +583,8 @@ class QuickShareInteropTest {
         try {
             rule.runOnUiThread {
                 app.prefs.update(options.copy(alias = alias, automatic = automatic, route = Route.LAN,
+                    plainExternal = plain,
+                    quickBackend = args.getString("quickBackend")?.let(QuickBackend::valueOf) ?: options.quickBackend,
                     preset = args.getString("preset")?.let(Preset::valueOf) ?: Preset.MUR,
                     history = false, saveReceivedPng = false))
             }
@@ -481,6 +592,12 @@ class QuickShareInteropTest {
             rule.waitUntil(30_000) {
                 selected.value.ready && hub.quickState.value.ready &&
                     (route != Route.LAN || hub.lanState.value.local?.alias == alias)
+            }
+            args.getString("quickBackend")?.let { backend ->
+                if (backend != QuickBackend.AUTO.name) {
+                    assertEquals(backend == QuickBackend.INDEPENDENT.name, hub.connection(Route.QUICK_SHARE)
+                        is IndependentTransport)
+                }
             }
             val originalLan = if (args.getString("checkLanRecovery") == "true") {
                 rule.waitUntil(15_000) { hub.lanState.value.ready && hub.lanState.value.local?.alias == alias }
@@ -521,8 +638,10 @@ class QuickShareInteropTest {
                     status("inputs ready")
                     rule.waitUntil(60_000) { app.visible && selected.value.ready }
                 }
+                if (plain) status("fixture ${generated.name}")
                 rule.runOnUiThread { app.select(saved.map { it.uri }) }
                 rule.waitUntil(12000) { app.files.value.preview != null }
+                val scanStart = android.os.SystemClock.elapsedRealtime()
                 if (automatic) {
                     Route.entries.forEach { rule.onNode(hasText(app.getString(it.titleRes)) and isSelectable()).assertDoesNotExist() }
                     rule.waitUntil(15_000) { (hub.connection(Route.QUICK_SHARE) as? RadioTransport)?.scanning == true }
@@ -542,7 +661,7 @@ class QuickShareInteropTest {
                     rule.onAllNodesWithText(partner!!).assertCountEquals(1)
                     status("merged")
                 }
-                status("discovered")
+                status("discovered in ${android.os.SystemClock.elapsedRealtime() - scanStart}ms")
                 // Exercise the same list item after one or more advertising refreshes.
                 args.getString("discoveryDelayMs")?.let {
                     Thread.sleep(it.toLong().also { delay -> require(delay in 0..60_000L) })
@@ -775,10 +894,26 @@ class QuickShareInteropTest {
                     }
                 }
                 status(expected)
+                if (cancelAt != null) assertEquals(Phase.TRANSFER, cancelledDuring)
+                if (reconnect) {
+                    assertTrue(result.interruptedTransfer)
+                    if (app.frame.value != null) rule.runOnUiThread { app.dismiss() }
+                    rule.waitUntil(75_000) {
+                        selected.value.ready && selected.value.peers.count { it.alias == partner } == 1
+                    }
+                    assertEquals(saved.map { it.uri }, app.files.value.sources.map { it.uri })
+                    status("reconnecting")
+                    rule.onNodeWithText(checkNotNull(partner)).performScrollTo().performClick()
+                    rule.waitUntil(90_000) { app.frame.value?.pairingCode != null || app.frame.value?.phase?.ended == true }
+                    assertNotNull(app.frame.value?.error, app.frame.value?.pairingCode)
+                    status("compare PIN again")
+                    val retry = waitForResult(timeout)
+                    assertEquals(retry.error, Phase.DONE, retry.phase)
+                    status("reconnected and sent")
+                }
                 return
             }
             assertEquals(if (send) Action.SEND else Action.RECEIVE, result.action)
-            val plain = !send && args.getString("ordinary") == "true"
             if (plain) assertNull(result.cover) else assertNotNull(result.cover)
             rule.runOnUiThread {
                 val motion = android.animation.ValueAnimator.areAnimatorsEnabled() && !options.reduced

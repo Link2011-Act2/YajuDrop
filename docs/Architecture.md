@@ -197,6 +197,75 @@ TLS開始後の自動再接続は行わない。
 
 ## Quick Share
 
+設定の「Quick Shareの通信方式」は、LocalSend・Nearby・Quick Share間の自動選択とは独立している。
+「自動」ではGoogle Play開発者サービスを優先する。利用不可、広告の初期登録失敗・タイムアウト、
+待機中の探索開始失敗では、既存の登録を閉じて独立版を起動する。手動指定時はその方式だけを使う。
+選択済みの転送や承認中の依頼を別方式で自動再送しない。
+
+### 独立版（試験中）
+
+`transfer/quickshare/independent` の `IndependentTransport` はメインプロセスで動作する。
+Googleのクライアントを呼ばず、既存の `RadioTransport`、`Incoming`、`ShareProtocol`、
+PIN表示、承認後のPNG生成、保存処理を利用する。
+
+- 同じネットワークではAndroid NSDによるmDNS探索とTCPを使う。近距離ではBLEの
+  Fast Initiation、FEF3広告とGATT、Bluetooth Classicの端末名探索とRFCOMM接続を使う。
+  独立版の受信側はBluetoothのシステム名を変更せず、GATTで待ち受ける。
+  拡張広告を受信できる端末では、同一アドレスからの短い広告と端末情報を含む広告を区別する。
+  短時間に送信先の一覧を開き直した場合は、Androidのスキャン頻度制限を避けるため
+  2.5秒以内ならスキャナーだけを再利用する。前回の候補やGATTの読み取り結果は引き継がない。
+  Bluetoothの候補を選んだ時点でLANの宛先が未確定なら、接続前に最大3.5秒間だけ再探索する。
+  探索中に開始した同じサービスの名前解決は、端末の選択後も結果を共有する。
+  エンドポイントIDと端末情報の両方が一致した場合に限り、LANの接続を先に試みる。
+  同一端末で複数のFEF3サービスを検出した場合、選択した広告との一致を接続前に確認する。
+  純正側が送信元の場合、接続先の選択は純正側が行うため、同居する純正の受信画面に届くことがある。
+- UKEY2（P-256/SHA-512）の認証値から照合番号を生成する。最初の経路は
+  SecureMessage（AES-256-CBC、HMAC-SHA256）で保護し、方向ごとに連番を検証する。
+  公開名と広告は本人確認に使わない。連絡先限定の共有や自動承認には対応しない。
+- 同一LAN上で8 MiB以上のファイルを転送するとき、承認後に接続中の相手に対して
+  [TDLS](https://developer.android.com/reference/android/net/wifi/WifiManager#setTdlsEnabled(java.net.InetAddress,%20boolean))
+  を要求する。OSが直接通信を確立しない場合も同じTCP接続と暗号化を維持する。終了時に解除を要求する。
+- Bluetoothからの切り替えでは、双方が5 GHzに対応するときに独立版は5 GHzのグループ作成を優先する。
+  接続中のAPと同じ周波数を優先し、相手が通知した参加可能な周波数とAndroidの
+  [グループ作成候補](https://developer.android.com/reference/android/net/wifi/WifiManager#getUsableChannels(int,%20int))
+  も照合する。候補が空でもAPと同じ周波数で作成できる場合があり、成否はAndroidに従う。
+  5 GHzのAPに未接続で作成候補が空なら、5 GHzの作成要求を省く。候補を取得できない機種では
+  Androidの自動選択を使う。作成担当を交代するときにも参加候補を交換し、Androidが選び直した
+  5 GHzの周波数が相手の候補から外れていれば接続情報を送らずに別の経路を試す。
+  作成できず相手に5 GHzのAP接続とグループ作成能力がある場合は、接続情報を送る前に
+  [UPGRADE_PATH_REQUEST](https://github.com/google/nearby/blob/b46d324467981d89ec4fe2b0d680614c0778dbe0/connections/implementation/bwu_manager.cc)
+  で相手に作成を依頼する。応答がない場合は2.4 GHzに戻す。逆に相手から作成を依頼された場合も、
+  承認を待ってからグループを作成する。接続情報の送信後は別のグループを再提案しない。
+  グループに参加するときは相手から通知された[周波数](https://developer.android.com/reference/android/net/wifi/p2p/WifiP2pConfig.Builder#setGroupOperatingFrequency(int))
+  を先に探索する。周波数が不明な場合や参加できなかった場合は、残り時間で全帯域を探索する。
+  グループ作成直後に端末が周波数を変更しても、Androidが変更前の値を返す場合がある。
+  相手の参加候補からAPの周波数が外れた場合は、双方の候補が一致する別の周波数を探す。
+  5 GHzグループの作成期限は通常2.4秒とし、端末が作成候補に挙げていないAPの周波数を
+  試す場合だけ1秒に短縮する。これは同一周波数で短時間に作成できる場合を優先するための
+  アプリ側の目安で、周波数変更を検出できる保証はない。期限を過ぎたグループは接続情報を
+  送る前に解放する。期限には作成要求の応答待ちを含め、形成後のIP取得は別に待つ。
+  切り替えに合意した後は、GATTを解放する前に旧BLEソケットの
+  [切断通知](https://github.com/google/nearby/blob/b46d324467981d89ec4fe2b0d680614c0778dbe0/proto/mediums/ble_frames.proto)
+  を送る。
+  Wi-Fi Directの接続情報は暗号化した制御経路で交換し、Androidが返すグループ内の
+  アドレスを使う。独立版がグループを作る場合は切り替え後もSecureMessageを使う。
+  純正側が作るグループでリンク層の暗号化を使う設定が交渉された場合は、
+  Wi-Fi Directの暗号化で保護し、データをSecureMessageで二重に包まない。
+  接続失敗後もAndroidが前のグループを返す場合は、接続状態が失敗でグループが未形成のときだけ
+  古い情報を無視して次の接続を試す。転送中断後の再送は新しい接続で先頭から行う。
+- ファイルは承認したID・サイズ・オフセットと照合し、アプリの作業領域に番号で格納する。
+  受信中にSHA-256とCRCを計算する。通常のファイルには送信元ハッシュが付くとは限らない。
+  OpenYJTPの復元時は従来どおり格納済みのハッシュと比較する。
+
+通信形式はGoogleの[Nearby Connections](https://github.com/google/nearby/tree/b46d324467981d89ec4fe2b0d680614c0778dbe0/connections/implementation)
+と[UKEY2](https://github.com/google/ukey2/tree/428e5c534a0fbd45fcfa1914f402b7cfd5c872f5)
+（ともにApache-2.0）、[NearDropのプロトコル資料](https://github.com/grishka/NearDrop/blob/add655c6c5a40b9ba03c0329b598f2817185f5a9/PROTOCOL.md)
+（Unlicense）を参照した。[Bada](https://github.com/kyujin-cho/Bada/tree/a7124af6319d116f7b2563e9e1a7276e87aa92c7)
+（GPL-3.0-or-later）はAndroidの探索、GATTの識別子、経路切り替え時の相互運用条件を照合するために参照した。
+外部プロジェクトのコードや生成物は取り込まず、Androidの暗号APIと既存のProtobuf Java Liteを使用する。
+
+### Google Play開発者サービス版
+
 Google Play開発者サービスの公開
 [Connections API](https://developers.google.com/nearby/connections/overview) を使い、
 その上で[共有プロトコル](https://github.com/google/nearby/blob/6b32ce8a7484d7f1f9fb9625576287e04f4b7179/sharing/proto/wire_format.proto)

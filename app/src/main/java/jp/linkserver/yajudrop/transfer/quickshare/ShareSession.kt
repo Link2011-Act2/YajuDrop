@@ -2,8 +2,6 @@ package jp.linkserver.yajudrop.transfer.quickshare
 
 import android.content.Context
 import android.net.Uri
-import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.system.Os
@@ -198,24 +196,6 @@ internal class ShareSession(
         withTimeoutOrNull(5_000) { ended.await() }
     }
 
-    // Limit the performance lock to bulk reception on platforms that still
-    // implement it. From API 34 this mode becomes a low-latency lock instead.
-    @Suppress("DEPRECATION")
-    private fun receptionLock(bytes: Long): WifiManager.WifiLock? {
-        if (bytes < 8L * 1024 * 1024 || Build.VERSION.SDK_INT >= 34) return null
-        return try {
-            context.applicationContext.getSystemService(WifiManager::class.java)
-                ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "YajuDrop:receive")
-                ?.apply { acquire() }
-        } catch (_: SecurityException) {
-            null // The radio may still be usable without the optional lock.
-        } catch (_: UnsupportedOperationException) {
-            null
-        } catch (_: IllegalStateException) {
-            null
-        }
-    }
-
     suspend fun receive(pin: String) {
         pair()
         val intro = try {
@@ -268,7 +248,7 @@ internal class ShareSession(
         events.progress(token, 0, intro.size, quality)
         coroutineScope {
             val preview = launch(Dispatchers.IO) { probe(headerUri.await()) }
-            val lock = receptionLock(intro.size)
+            val lock = context.bulkWifiLock(intro.size)
             try {
                 write(ShareProtocol.response(ShareProtocol.ACCEPT))
                 if (bulk) {
@@ -280,7 +260,7 @@ internal class ShareSession(
                 }
                 watch()
             } finally {
-                lock?.release()
+                lock?.close()
                 preview.cancel()
             }
         }

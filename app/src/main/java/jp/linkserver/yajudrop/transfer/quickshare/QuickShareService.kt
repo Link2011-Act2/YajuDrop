@@ -48,7 +48,13 @@ class QuickShareService : Service() {
         override fun open(owner: Long, local: ByteArray, callback: IQuickEvents) {
             scope.launch {
                 release()
-                val radio = QuickRadio(this@QuickShareService, local, callback, direct = false)
+                val radio = try {
+                    QuickRadio(this@QuickShareService, local, callback, direct = false)
+                } catch (_: RuntimeException) {
+                    // The Google client can fail before advertising starts.
+                    runCatching { callback.unavailable() }
+                    return@launch
+                }
                 val client = Binding(owner, callback, radio)
                 binding = client
                 try {

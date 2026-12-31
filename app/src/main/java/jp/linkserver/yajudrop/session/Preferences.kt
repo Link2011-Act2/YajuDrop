@@ -17,6 +17,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class Appearance { SYSTEM, LIGHT, DARK }
+enum class QuickBackend { AUTO, GOOGLE, INDEPENDENT }
 
 internal fun deviceAlias(saved: String?, model: String, readDeviceName: () -> String?): String {
     val custom = saved.orEmpty().aliasInput().displayName()
@@ -35,6 +36,7 @@ data class Options(
     val history: Boolean = true,
     val saveReceivedPng: Boolean = false,
     val plainExternal: Boolean = false,
+    val quickBackend: QuickBackend = QuickBackend.AUTO,
 
     // In-memory overrides for UI and transport tests. Never restore hidden choices.
     val theme: Appearance = Appearance.SYSTEM,
@@ -76,6 +78,8 @@ class Preferences(private val context: Context) {
     val options = MutableStateFlow(Options(
         preset = Preset.find(prefs.getString("preset", null)) ?: Preset.YAJU,
         alias = readAlias(),
+        quickBackend = QuickBackend.entries.firstOrNull { it.name == prefs.getString("quickBackend", null) }
+            ?: QuickBackend.AUTO,
         history = prefs.getBoolean("history", true),
         plainExternal = prefs.getBoolean("plainExternal", false),
         saveReceivedPng = prefs.getBoolean("saveReceivedPng", false),
@@ -107,6 +111,7 @@ class Preferences(private val context: Context) {
             putBoolean("plainExternal", value.plainExternal)
             if (renamed) putString("alias", value.alias)
             putBoolean("history", value.history)
+            putString("quickBackend", value.quickBackend.name)
             putBoolean("saveReceivedPng", value.saveReceivedPng)
             remove("retain")
             remove("quickShare")

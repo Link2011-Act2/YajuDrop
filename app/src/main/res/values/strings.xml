@@ -146,6 +146,11 @@
     <string name="channel">チャネル</string>
     <string name="build_number">ビルド</string>
     <string name="version">バージョン</string>
+    <string name="pyrite_version_details_title">バージョン詳細</string>
+    <string name="pyrite_version_details_version">@string/version</string>
+    <string name="pyrite_version_details_codename">コードネーム</string>
+    <string name="pyrite_version_details_internal_code">内部バージョン番号</string>
+    <string name="pyrite_version_details_build_number">ビルド番号</string>
     <string name="about_information_title">関連情報</string>
     <string name="about_oss_title">オープンソースライセンス</string>
     <string name="about_oss_help">使用ライブラリのライセンス情報</string>
@@ -322,4 +327,8 @@
     <plurals name="remaining_seconds">
         <item quantity="other">残り約%1$d秒</item>
     </plurals>
+    <string name="quick_backend">Quick Shareの通信方式</string>
+    <string name="quick_auto">自動（Google Play 開発者サービスを優先）</string>
+    <string name="quick_google">Google Play 開発者サービス</string>
+    <string name="quick_independent">独立版（試験中）</string>
 </resources>

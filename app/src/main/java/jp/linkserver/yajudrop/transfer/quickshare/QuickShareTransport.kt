@@ -13,6 +13,13 @@ import kotlinx.coroutines.*
 import java.io.File
 import java.util.UUID
 
+internal fun googleAvailable(context: Context): Boolean = try {
+    com.google.android.gms.common.GoogleApiAvailabilityLight.getInstance()
+        .isGooglePlayServicesAvailable(context) == com.google.android.gms.common.ConnectionResult.SUCCESS
+} catch (_: RuntimeException) {
+    false
+}
+
 /** Main-process adapter. Only descriptors, decisions and counters cross the private binding. */
 internal class QuickShareTransport(
     private val context: Context,

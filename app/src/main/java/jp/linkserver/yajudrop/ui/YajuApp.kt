@@ -228,7 +228,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         activity.addOnMultiWindowModeChangedListener(listener)
         onDispose { activity.removeOnMultiWindowModeChangedListener(listener) }
     }
-    LifecycleResumeEffect(listenRoutes, options.alias, idle to page) {
+    LifecycleResumeEffect(listenRoutes, options.alias to options.quickBackend, idle to page) {
         issue = quickShareIssue(activity)
         if (idle) {
             syncReceivers()

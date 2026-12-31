@@ -3,7 +3,9 @@ package jp.linkserver.yajudrop.transfer.quickshare
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.NetworkInfo
+import android.net.wifi.WifiManager
 import android.net.wifi.p2p.*
+import android.os.Build
 import android.os.Looper
 import kotlinx.coroutines.*
 import java.io.IOException
@@ -12,16 +14,34 @@ import java.net.NetworkInterface
 import java.net.InetSocketAddress
 import java.net.Socket
 
+// Limit the performance lock to bulk transfers on platforms that still
+// implement it. From API 34 this mode becomes a low-latency lock instead.
+@Suppress("DEPRECATION")
+internal fun Context.bulkWifiLock(bytes: Long): AutoCloseable? {
+    if (bytes < 8L * 1024 * 1024 || Build.VERSION.SDK_INT >= 34) return null
+    return try {
+        applicationContext.getSystemService(WifiManager::class.java)
+            ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "YajuDrop:bulk")
+            ?.apply { acquire() }?.let { lock -> AutoCloseable { lock.release() } }
+    } catch (_: SecurityException) {
+        null // The radio may still be usable without the optional lock.
+    } catch (_: UnsupportedOperationException) {
+        null
+    } catch (_: IllegalStateException) {
+        null
+    }
+}
+
 internal class DirectGroup(val owner: Inet4Address, val local: Inet4Address, val frequency: Int) {
     // DHCP can publish an address before Android installs the route. Retry
     // connect only, never the authenticated transfer inside the block.
-    suspend fun withOwnerSocket(port: Int, block: suspend (Socket) -> Unit) {
+    suspend fun withOwnerSocket(port: Int, timeoutMs: Int = 600, block: suspend (Socket) -> Unit) {
         for (attempt in 0..2) {
             Socket().use { socket ->
                 try {
                     withContext(Dispatchers.IO) {
                         socket.bind(InetSocketAddress(local, 0))
-                        socket.connect(InetSocketAddress(owner, port), 600)
+                        socket.connect(InetSocketAddress(owner, port), timeoutMs)
                     }
                 } catch (e: IOException) {
                     if (attempt == 2) throw e
@@ -75,7 +95,8 @@ internal fun Context.prepareRadio(scope: CoroutineScope): AutoCloseable? {
 @SuppressLint("MissingPermission") // Same Wi-Fi runtime permissions as Quick Share.
 internal suspend fun <T> Context.withDirectGroup(
     name: String, password: String, host: Boolean, frequency: Int = 0,
-    fallback: Boolean = false, scanAll: Boolean = false,
+    fallback: Boolean = false, scanAll: Boolean = false, joinTimeoutMs: Long = 1800,
+    retryBand: Boolean = true, opportunistic: Boolean = false,
     block: suspend (DirectGroup) -> T
 ): T {
     val manager = getSystemService(WifiP2pManager::class.java) ?: throw IOException("No P2P service")
@@ -91,6 +112,11 @@ internal suspend fun <T> Context.withDirectGroup(
     suspend fun networkState(): NetworkInfo.DetailedState? {
         val result = CompletableDeferred<NetworkInfo.DetailedState?>()
         manager.requestNetworkInfo(channel) { result.complete(it?.detailedState) }
+        return result.await()
+    }
+    suspend fun connectionInfo(): WifiP2pInfo {
+        val result = CompletableDeferred<WifiP2pInfo>()
+        manager.requestConnectionInfo(channel) { result.complete(it) }
         return result.await()
     }
     suspend fun action(call: (WifiP2pManager.ActionListener) -> Unit) {
@@ -111,8 +137,15 @@ internal suspend fun <T> Context.withDirectGroup(
         linkTrace { "group start host=$host frequency=$frequency fallback=$fallback scanAll=$scanAll" }
         // Avoid spending the entire setup budget waiting for a 5 GHz
         // group that Android already removed. Allow DHCP time once formed.
-        val link = withTimeout(3800) {
-            if (group() != null) throw IOException("P2P busy")
+        val link = withTimeout(if (host) 3800 else joinTimeoutMs + 2000) {
+            // Some devices keep returning the abandoned group after a failed join.
+            // Never remove it or replace a live group belonging to another app.
+            val stale = group()?.let {
+                if (networkState() != NetworkInfo.DetailedState.FAILED || connectionInfo().groupFormed)
+                    throw IOException("P2P busy")
+                linkTrace { "ignoring failed P2P negotiation" }
+                it.networkName
+            }
             var requestedFrequency = frequency
             fun config() = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password)
                 .enablePersistentMode(false).apply {
@@ -125,31 +158,49 @@ internal suspend fun <T> Context.withDirectGroup(
                 }.build()
             // Wait for the action result before releasing the channel, even if
             // cancellation arrives between the binder request and its callback.
+            val requestedAt = android.os.SystemClock.elapsedRealtime()
+            val limit = when {
+                !host -> joinTimeoutMs
+                // For a channel absent from the GO list, allow only a quick
+                // same-channel start. Slow starts can involve a firmware retune.
+                opportunistic -> 1000L
+                else -> 2400L
+            }
+            fun hostExpired() = android.os.SystemClock.elapsedRealtime() - requestedAt >= limit
             withContext(NonCancellable) {
                 withTimeout(1500) {
                     if (host) {
                         try {
                             action { manager.createGroup(channel, config(), it) }
                         } catch (e: IOException) {
-                            if (requestedFrequency == 0 || group() != null) throw e
+                            if (!retryBand || requestedFrequency == 0 || group() != null) throw e
                             // Some chipsets reject a fixed channel while accepting
                             // the same band. Let Android select another 5 GHz channel.
+                            // Never start another group that cannot be offered within
+                            // the remaining setup budget, including the retry delay.
+                            if (hostExpired()) throw e
+                            delay(150)
+                            if (hostExpired() || group() != null) throw e
                             linkTrace { "group retry automatic 5GHz" }
                             requestedFrequency = 0
-                            delay(150)
                             action { manager.createGroup(channel, config(), it) }
                         }
                     } else action { manager.connect(channel, config(), it) }
                     requested = true
                 }
             }
-            val started = android.os.SystemClock.elapsedRealtime()
+            val started = if (host) requestedAt else android.os.SystemClock.elapsedRealtime()
             var ready: DirectGroup? = null
             var connectedAddress: Inet4Address? = null
             var joining = false
             while (ready == null) {
                 delay(100)
-                val current = group()
+                val current = group()?.takeUnless { it.networkName == stale && stale != name }
+                // A late GO can report the requested 5 GHz channel even after
+                // firmware has moved it to 2.4 GHz. Enforce the formation budget
+                // across createGroup and polling, before sending any credentials.
+                val overdue = !fallback && android.os.SystemClock.elapsedRealtime() - started >= limit
+                if (host && !formed && overdue) throw IOException("P2P group creation timed out")
                 if (current == null) {
                     // A failed negotiation can leave requestGroupInfo() null for
                     // the entire timeout. Ignore stale FAILED from an older group.
@@ -164,8 +215,7 @@ internal suspend fun <T> Context.withDirectGroup(
                             else -> Unit
                         }
                     }
-                    val limit = if (host) 2400L else 1800L
-                    if (formed || (!fallback && android.os.SystemClock.elapsedRealtime() - started >= limit)) {
+                    if (formed || overdue) {
                         linkTrace { "group unavailable host=$host formed=$formed" }
                         throw IOException("P2P group unavailable")
                     }
@@ -183,9 +233,7 @@ internal suspend fun <T> Context.withDirectGroup(
                 }
                 if (!formed) linkTrace { "group formed frequency=${current.frequency}, waiting for IP" }
                 formed = true
-                val result = CompletableDeferred<WifiP2pInfo>()
-                manager.requestConnectionInfo(channel) { result.complete(it) }
-                val owner = result.await().groupOwnerAddress as? Inet4Address ?: continue
+                val owner = connectionInfo().groupOwnerAddress as? Inet4Address ?: continue
                 val iface = NetworkInterface.getByName(current.getInterface()) ?: continue
                 val local = iface.inetAddresses.toList().filterIsInstance<Inet4Address>().firstOrNull() ?: continue
                 if ((owner == local) != host) continue
@@ -212,7 +260,7 @@ internal suspend fun <T> Context.withDirectGroup(
         try {
             if (requested) withContext(NonCancellable) {
                 withTimeoutOrNull(1500) {
-                    if (!formed && group() == null) runCatching { action { manager.cancelConnect(channel, it) } }
+                    if (!formed && !connectionInfo().groupFormed) runCatching { action { manager.cancelConnect(channel, it) } }
                     repeat(6) {
                         delay(120)
                         if (group()?.networkName != name) return@withTimeoutOrNull

@@ -11,6 +11,44 @@ import java.net.*
 
 /** Opt-in paired throughput check using synthetic bytes and a fresh shared test key. */
 class DirectGroupTest {
+    /** Test the OS/driver's ability to create a GO independently of Nearby and the peer. */
+    @Test fun hostBands() {
+        val args = InstrumentationRegistry.getArguments()
+        Assume.assumeTrue(args.getString("hostBands") == "true")
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val wifi = context.getSystemService(android.net.wifi.WifiManager::class.java)
+        fun report(value: String) = inst.sendStatus(0, Bundle().apply { putString("p2p", value) })
+        @Suppress("DEPRECATION")
+        val associated = wifi.connectionInfo.frequency
+        report("station=$associated supports5GHz=${wifi.is5GHzBandSupported}")
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            for (role in listOf(android.net.wifi.WifiAvailableChannel.OP_MODE_WIFI_DIRECT_GO,
+                android.net.wifi.WifiAvailableChannel.OP_MODE_WIFI_DIRECT_CLI)) {
+                val channels = runCatching { wifi.getUsableChannels(6, role).map { it.frequencyMhz } }
+                report("role=$role usable=${channels.getOrNull() ?: channels.exceptionOrNull()?.javaClass?.simpleName}")
+            }
+        }
+        runBlocking {
+            for (frequency in listOf(0, 5180, 5200, 5220, 5240, 2412, null)) {
+                val name = "DIRECT-" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                val start = SystemClock.elapsedRealtime()
+                try {
+                    context.withDirectGroup(name, java.util.UUID.randomUUID().toString(), true,
+                        frequency ?: 0, fallback = frequency == null || frequency == 2412,
+                        retryBand = false) { group ->
+                        report("requested=$frequency actual=${group.frequency} ms=${SystemClock.elapsedRealtime()-start}")
+                    }
+                } catch (e: java.io.IOException) {
+                    report("requested=$frequency failed=${e.message} ms=${SystemClock.elapsedRealtime()-start}")
+                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                    report("requested=$frequency timeout")
+                }
+                kotlinx.coroutines.delay(700)
+            }
+        }
+    }
+
     @Test fun benchmark() {
         val args = InstrumentationRegistry.getArguments()
         val key = args.getString("groupKey")
