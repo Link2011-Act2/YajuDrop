@@ -15,6 +15,7 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 trickuild = { id = "dev.trickuild", version.ref = "trickuild" }
 
 [libraries]
+work = { module = "androidx.work:work-runtime-ktx", version = "2.9.1" }
 goldy-core = { module = "com.github.Link2011-Act2.Goldy:gold", version.ref = "goldy" }
 goldy-compose = { module = "com.github.Link2011-Act2.Goldy:elief", version.ref = "goldy" }
 pyrite = { module = "com.github.Link2011-Act2:Pyrite", version.ref = "pyrite" }

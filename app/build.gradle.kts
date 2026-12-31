@@ -41,6 +41,7 @@ dependencies {
     implementation(libs.pyrite)
     implementation(libs.goldy.core)
     implementation(libs.goldy.compose)
+    implementation(libs.work)
     implementation(libs.activity)
     implementation(libs.core)
     implementation(libs.lifecycle)

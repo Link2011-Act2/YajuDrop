@@ -45,7 +45,7 @@ import kotlin.math.roundToInt
 @Composable
 fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: Discovery, quick: Discovery, nearby: Discovery,
     extract: Boolean, access: AccessPrompt?, tap: Boolean, reduced: Boolean,
-    openSettings: () -> Unit, onTab: (Tab) -> Unit, onExtract: (Boolean) -> Unit,
+    updateAction: @Composable () -> Unit, openSettings: () -> Unit, onTab: (Tab) -> Unit, onExtract: (Boolean) -> Unit,
     pick: () -> Unit, convertFiles: () -> Unit, search: () -> Unit, changeRoute: (Route) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val filter = options.route.takeUnless { options.automatic }
@@ -55,6 +55,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
             ?.mapNotNull { it.warning }?.joinToString("\n")?.ifEmpty { null }
     val state = rememberSaveableStateHolder()
     PyriteScreenScaffold(if (tab == Tab.SEND) stringResource(R.string.app_name) else stringResource(tab.labelRes), actions = {
+        updateAction()
         IconButton(openSettings) { Icon(Icons.Default.Settings, stringResource(R.string.settings)) }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),

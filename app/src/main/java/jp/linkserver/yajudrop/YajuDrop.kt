@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.edit
+import androidx.work.Configuration
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.session.*
@@ -19,7 +20,11 @@ data class Selection(val sources: List<Source> = emptyList(), val preview: FileP
     val loading: Boolean = false, val message: String? = null)
 data class PinPrompt(val device: String, val incorrect: Boolean, val result: CompletableDeferred<String>)
 
-class YajuDrop : Application() {
+class YajuDrop : Application(), Configuration.Provider {
+    // Only the pre-Android 14 update path needs WorkManager. Initialize it on demand.
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().setJobSchedulerJobIdRange(10_000, 19_999).build()
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val prefs by lazy { Preferences(this) }
     private val storage by lazy { Storage(this) }

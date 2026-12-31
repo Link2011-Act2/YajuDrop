@@ -153,23 +153,38 @@ class ScreenTest {
         }
     }
 
-    @Test fun checkUpdatesFromSettings() {
+    @Test fun updateNotificationOpensOverviewAndReturnsHome() {
+        val activity = rule.activity
+        rule.runOnUiThread {
+            activity.startActivity(android.content.Intent(activity, MainActivity::class.java)
+                .setAction(jp.linkserver.yajudrop.update.ApkUpdateProfile.ACTION_VIEW_TRANSFER)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }
+        rule.waitUntil(5000) { rule.onAllNodesWithText("アプリの更新").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("アプリの更新").assertIsDisplayed()
+        rule.onNodeWithContentDescription(activity.getString(R.string.goldy_update_back)).performClick()
+        rule.onNodeWithText("ファイルを選ぶ").assertIsDisplayed()
+    }
+
+    @Test fun checkUpdatesInsideAbout() {
         rule.onNodeWithContentDescription("設定").performClick()
-        rule.onNodeWithText("アップデート").performScrollTo().performClick()
-        rule.onNodeWithText(BuildConfig.VERSION_NAME, substring = true).assertIsDisplayed()
+        rule.onNodeWithText("YajuDropについて").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("アップデート").assertDoesNotExist()
+        rule.onNodeWithText("YajuDropについて").performClick()
         val model = rule.activity.updates
+        val download = rule.activity.updateDownload
+        rule.waitUntil(40_000) {
+            !download.state.value.restoring && !model.state.value.checking && model.state.value.lastOutcome != null
+        }
+        rule.onNodeWithText("アップデート").performScrollTo().assertIsDisplayed()
+        if (model.state.value.availableUpdate == null && !download.state.value.hasTransfer) {
+            rule.onNodeWithText("アップデートを確認").performScrollTo().performClick()
+        }
         rule.activityRule.scenario.recreate()
         rule.waitForIdle()
         assertSame(model, rule.activity.updates)
-        rule.waitUntil(40_000) { !model.ui.value.checking }
-        val result = model.ui.value
-        if (result.update == null) {
-            rule.onNodeWithText(checkNotNull(result.message)).performScrollTo().assertIsDisplayed()
-            rule.onNodeWithText("更新を確認").assertHasClickAction()
-            rule.onNodeWithText("ダウンロード").assertDoesNotExist()
-        } else {
-            rule.onNodeWithText(checkNotNull(result.update).release.tag).performScrollTo().assertIsDisplayed()
-        }
+        rule.waitUntil(40_000) { !model.state.value.checking }
+        rule.onNodeWithText("アップデート").performScrollTo().assertIsDisplayed()
         rule.onNodeWithContentDescription("戻る").performClick()
         rule.onNodeWithText("YajuDropについて").performScrollTo().assertIsDisplayed()
     }

@@ -11,16 +11,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import jp.linkserver.goldy.CheckTrigger
+import jp.linkserver.yajudrop.update.ApkUpdateProfile
+import jp.linkserver.yajudrop.update.UpdateDownloadViewModel
 import jp.linkserver.yajudrop.update.UpdateViewModel
 import jp.linkserver.yajudrop.ui.YajuApp
 
 class MainActivity : ComponentActivity() {
     internal val updates by viewModels<UpdateViewModel>()
+    internal val updateDownload by viewModels<UpdateDownloadViewModel>()
+    internal val openUpdate = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) receiveShare(intent)
+        if (savedInstanceState == null) handleIntent(intent)
         setContent { YajuApp(application as YajuDrop, this) }
     }
 
@@ -28,10 +33,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        receiveShare(intent)
+        handleIntent(intent)
     }
 
-    private fun receiveShare(intent: Intent) {
+    private fun handleIntent(intent: Intent) {
+        if (intent.action == ApkUpdateProfile.ACTION_VIEW_TRANSFER) {
+            openUpdate.value = true
+            return
+        }
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
         val app = application as YajuDrop
         if (app.active || app.hub.incoming.value != null) {
@@ -46,12 +55,14 @@ class MainActivity : ComponentActivity() {
         app.dismiss()
         app.clearSelection()
         app.paste(clip, getString(R.string.share_unreadable))
+        openUpdate.value = false
         openSend.value = true
     }
 
     override fun onStart() {
         super.onStart()
         (application as YajuDrop).visible = true
+        updates.check(CheckTrigger.Automatic)
         getSystemService(android.app.NotificationManager::class.java).cancel(TransferService.RESULT_ID)
     }
 

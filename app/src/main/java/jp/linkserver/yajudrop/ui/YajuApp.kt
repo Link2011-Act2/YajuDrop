@@ -41,6 +41,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
+import jp.linkserver.goldy.compose.UpdateCheckDialog
+import jp.linkserver.goldy.compose.UpdateNotificationBanner
+import jp.linkserver.goldy.compose.UpdateNotificationIcon
 import jp.linkserver.pyrite.screen.*
 import jp.linkserver.pyrite.theme.*
 import jp.linkserver.yajudrop.*
@@ -108,6 +111,21 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val pin by app.pin.collectAsStateWithLifecycle()
     val selection by app.files.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    val updates = activity.updates
+    val updateState by updates.state.collectAsStateWithLifecycle()
+    var showUpdatePrompt by rememberSaveable { mutableStateOf(false) }
+
+    fun openUpdates() {
+        showUpdatePrompt = false
+        updates.hideBanner()
+        page = Page.UPDATES
+    }
+
+    fun showUpdate() {
+        updates.hideBanner()
+        showUpdatePrompt = true
+    }
+
     var tab by rememberSaveable { mutableStateOf(Tab.SEND) }
     var extract by rememberSaveable { mutableStateOf(false) }
     var missing by remember { mutableStateOf(emptyList<String>()) }
@@ -242,7 +260,13 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val tapActive = idle && incoming == null && lan.local != null && tap?.isEnabled == true
     val canRead = tapActive && Route.LAN in searchRoutes
     var tapError by remember { mutableStateOf(false) }
+    if (activity.openUpdate.value && frame == null && incoming == null) LaunchedEffect(Unit) {
+        activity.openUpdate.value = false
+        choosing = false
+        openUpdates()
+    }
     if (activity.openSend.value) LaunchedEffect(Unit) {
+        showUpdatePrompt = false
         page = Page.HOME
         tab = Tab.SEND
         extract = false
@@ -303,8 +327,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         } else {
             val parent = when (page) {
                 Page.HOME -> null
-                Page.SETTINGS -> Page.HOME
-                else -> Page.SETTINGS
+                Page.SETTINGS, Page.UPDATES -> Page.HOME
+                Page.ABOUT -> Page.SETTINGS
             }
             val back = { page = parent ?: Page.HOME }
             PyriteScreenTransition(targetState = page, direction = { from, to ->
@@ -316,7 +340,10 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                             warning = issue ?: stringResource(R.string.bluetooth_off), retryable = false),
                         if (issue == null && !needsBluetooth) nearby else Discovery(Route.NEARBY,
                             warning = issue ?: stringResource(R.string.bluetooth_off), retryable = false), extract, prompt(searchRoutes.singleOrNull()),
-                        canRead && !tapError, reduced, openSettings = { page = Page.SETTINGS },
+                        canRead && !tapError, reduced,
+                        updateAction = {
+                            UpdateNotificationIcon(updateState, { showUpdate() }, strings = goldyNotificationStrings())
+                        }, openSettings = { page = Page.SETTINGS },
                         onTab = { tab = it }, onExtract = { extract = it; app.clearSelection() },
                         pick = {
                             if (tab == Tab.CONVERT && extract) pngPicker.launch(arrayOf("*/*"))
@@ -324,13 +351,30 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                         }, convertFiles = { app.begin(if (extract) Action.EXTRACT else Action.ENCODE) },
                         search = { syncReceivers(refresh = true) }, changeRoute = { app.prefs.update(options.copy(route = it)) })
                     Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back,
-                        prompt(Route.QUICK_SHARE)) {
-                        if (it == Page.UPDATES) activity.updates.check()
-                        page = it
+                        prompt(Route.QUICK_SHARE)) { page = Page.ABOUT }
+                    Page.UPDATES -> Updates(updateState.availableUpdate, activity.updateDownload,
+                        foreground = page == Page.UPDATES && incoming == null, back = back)
+                    Page.ABOUT -> {
+                        val saved by activity.updateDownload.state.collectAsStateWithLifecycle()
+                        About(back, updateState, saved.hasTransfer || saved.restoring, { updates.check() }, ::openUpdates)
                     }
-                    Page.UPDATES -> Updates(activity.updates, back)
-                    Page.ABOUT -> About(back)
                 }
+            }
+        }
+        if (current == null && page == Page.HOME && incoming == null && !choosing && tapped == null) {
+            val labels = goldyNotificationStrings()
+            if (showUpdatePrompt) {
+                UpdateCheckDialog(updateState, { updates.check() }, { openUpdates() },
+                    { tag -> updates.ignoreVersion(tag); showUpdatePrompt = false },
+                    { showUpdatePrompt = false }, strings = labels)
+            }
+            Box(Modifier.fillMaxWidth()) {
+                UpdateNotificationBanner(
+                    updateState.copy(showBanner = updateState.showBanner && !showUpdatePrompt),
+                    { showUpdate() }, updates::hideBanner,
+                    Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                    strings = labels
+                )
             }
         }
         incoming?.let { offer ->

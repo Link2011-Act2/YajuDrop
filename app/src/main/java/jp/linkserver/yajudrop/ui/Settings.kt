@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import jp.linkserver.goldy.GoldyState
 import jp.linkserver.pyrite.about.*
 import jp.linkserver.pyrite.screen.PyriteBackButton
 import jp.linkserver.pyrite.settings.*
@@ -32,7 +33,7 @@ import java.util.Date
 
 @Composable
 fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> Unit,
-    access: AccessPrompt?, navigate: (Page) -> Unit) {
+    access: AccessPrompt?, about: () -> Unit) {
     val resources = LocalResources.current
     var editing by rememberSaveable { mutableStateOf(false) }
     SettingsScreen(stringResource(R.string.settings), navigationIcon = { PyriteBackButton(back, stringResource(R.string.back)) }) {
@@ -53,9 +54,7 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             }
         }
         SettingsGroup {
-            item("updates") { SettingsNavigationItem(stringResource(R.string.updates), { navigate(Page.UPDATES) },
-                leadingContent = { Icon(Icons.Default.Refresh, null) }) }
-            item("about") { SettingsNavigationItem(stringResource(R.string.about_app), { navigate(Page.ABOUT) },
+            item("about") { SettingsNavigationItem(stringResource(R.string.about_app), about,
                 summary = BuildConfig.VERSION_NAME, leadingContent = { Icon(Icons.Default.Info, null) }) }
         }
     }
@@ -81,7 +80,8 @@ private fun HistorySwitch(options: Options, update: (Options) -> Unit) {
 }
 
 @Composable
-fun About(back: () -> Unit) {
+fun About(back: () -> Unit, updates: GoldyState, hasSavedUpdate: Boolean,
+    check: () -> Unit, openUpdate: () -> Unit) {
     val handler = LocalUriHandler.current
     var details by rememberSaveable { mutableStateOf(false) }
     val version = BuildConfig.VERSION_NAME
@@ -110,7 +110,9 @@ fun About(back: () -> Unit) {
         links = listOf(
             AboutLink("localsend", stringResource(R.string.route_lan), "https://localsend.org")
         ), linksTitle = stringResource(R.string.related_projects),
-        onLinkClick = { runCatching { handler.openUri(it.url) } }, onVersionClick = { details = true })
+        onLinkClick = { runCatching { handler.openUri(it.url) } }, onVersionClick = { details = true }) {
+        UpdateSection(updates, hasSavedUpdate, check, openUpdate)
+    }
     if (details) VersionDetailsDialog(BuildConfig.VERSION_NAME, TrickuildMetadata.CODE_NAME, BuildConfig.VERSION_CODE,
         TrickuildMetadata.BUILD_NUMBER, { details = false })
 }
