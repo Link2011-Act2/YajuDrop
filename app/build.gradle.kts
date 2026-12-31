@@ -63,6 +63,7 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.android.junit)
     androidTestImplementation(libs.ui.test)
+    androidTestImplementation(libs.espresso)
     debugImplementation(libs.test.manifest)
 }
 
