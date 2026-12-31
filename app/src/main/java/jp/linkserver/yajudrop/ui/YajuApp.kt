@@ -54,7 +54,7 @@ import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
 import kotlinx.coroutines.*
 
-enum class Page { HOME, SETTINGS, ABOUT, UPDATES }
+enum class Page { HOME, SETTINGS, ABOUT, UPDATES, LICENSES }
 class AccessPrompt(val message: String, val label: String, val open: () -> Unit)
 enum class Tab(@get:StringRes val labelRes: Int, val symbol: Symbol) {
     SEND(R.string.transfer, Symbol.YAJUDROP), CONVERT(R.string.convert, Symbol.CONVERT), HISTORY(R.string.history, Symbol.HISTORY)
@@ -329,6 +329,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 Page.HOME -> null
                 Page.SETTINGS, Page.UPDATES -> Page.HOME
                 Page.ABOUT -> Page.SETTINGS
+                Page.LICENSES -> Page.ABOUT
             }
             val back = { page = parent ?: Page.HOME }
             PyriteScreenTransition(targetState = page, direction = { from, to ->
@@ -354,9 +355,12 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                         prompt(Route.QUICK_SHARE)) { page = Page.ABOUT }
                     Page.UPDATES -> Updates(updateState.availableUpdate, activity.updateDownload,
                         foreground = page == Page.UPDATES && incoming == null, back = back)
+                    Page.LICENSES -> OssLicensesScreen(back)
                     Page.ABOUT -> {
                         val saved by activity.updateDownload.state.collectAsStateWithLifecycle()
-                        About(back, updateState, saved.hasTransfer || saved.restoring, { updates.check() }, ::openUpdates)
+                        About(back, updateState, saved.hasTransfer || saved.restoring, { updates.check() }, ::openUpdates) {
+                            page = Page.LICENSES
+                        }
                     }
                 }
             }

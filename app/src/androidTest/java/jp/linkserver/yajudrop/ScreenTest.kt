@@ -189,6 +189,20 @@ class ScreenTest {
         rule.onNodeWithText("YajuDropについて").performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun openSourceLicensesAndBack() {
+        rule.onNodeWithContentDescription("設定").performClick()
+        rule.onNodeWithText("YajuDropについて").performScrollTo().performClick()
+        rule.onNodeWithText("ライセンス一覧を表示").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("本文を表示").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("URLを開く").onFirst().assertIsEnabled()
+        rule.onAllNodesWithText("本文を表示").onFirst().performClick()
+        rule.onNodeWithText("Apache License", substring = true).assertIsDisplayed()
+            .assert(hasText("END OF TERMS AND CONDITIONS", substring = true))
+        rule.onNodeWithText(app.getString(android.R.string.ok)).performClick()
+        rule.onNodeWithContentDescription("戻る").performClick()
+        rule.onNodeWithText("ライセンス一覧を表示").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun tabsSettingsAndBack() {
         rule.onNodeWithText("ファイルを選ぶ").assertIsDisplayed()
         rule.onNodeWithText("変換").performClick()

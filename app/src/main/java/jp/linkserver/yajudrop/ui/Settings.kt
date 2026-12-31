@@ -81,7 +81,7 @@ private fun HistorySwitch(options: Options, update: (Options) -> Unit) {
 
 @Composable
 fun About(back: () -> Unit, updates: GoldyState, hasSavedUpdate: Boolean,
-    check: () -> Unit, openUpdate: () -> Unit) {
+    check: () -> Unit, openUpdate: () -> Unit, openLicenses: () -> Unit) {
     val handler = LocalUriHandler.current
     var details by rememberSaveable { mutableStateOf(false) }
     val version = BuildConfig.VERSION_NAME
@@ -112,6 +112,12 @@ fun About(back: () -> Unit, updates: GoldyState, hasSavedUpdate: Boolean,
         ), linksTitle = stringResource(R.string.related_projects),
         onLinkClick = { runCatching { handler.openUri(it.url) } }, onVersionClick = { details = true }) {
         UpdateSection(updates, hasSavedUpdate, check, openUpdate)
+        AboutActionGroup(
+            actions = listOf(AboutAction("licenses", stringResource(R.string.about_oss_title),
+                stringResource(R.string.about_oss_help), stringResource(R.string.about_oss_open))),
+            onAction = { openLicenses() },
+            title = stringResource(R.string.about_information_title)
+        )
     }
     if (details) VersionDetailsDialog(BuildConfig.VERSION_NAME, TrickuildMetadata.CODE_NAME, BuildConfig.VERSION_CODE,
         TrickuildMetadata.BUILD_NUMBER, { details = false })

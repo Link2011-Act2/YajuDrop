@@ -1,3 +1,6 @@
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -61,4 +64,85 @@ dependencies {
     androidTestImplementation(libs.android.junit)
     androidTestImplementation(libs.ui.test)
     debugImplementation(libs.test.manifest)
+}
+
+// Use the packaged artifacts for each variant, excluding test tools and dependency constraints.
+abstract class GenerateOssLicenses : DefaultTask() {
+    @get:Input abstract val coordinates: ListProperty<String>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val entries = mutableListOf<Map<String, String>>()
+        fun add(title: String, url: String, license: String = "Apache-2.0", coordinate: String = "") {
+            entries += mapOf("title" to title, "url" to url, "license" to license, "coordinate" to coordinate)
+        }
+        val github = "https://github.com/"
+        val modules = coordinates.get().map { it.substringBeforeLast(':') }.toSet()
+        for (coordinate in coordinates.get()) {
+            val (group, module) = coordinate.split(':')
+            fun library(title: String, url: String, license: String = "Apache-2.0") =
+                add(title, url, license, coordinate)
+
+            when {
+                group == "com.google.android.gms" -> continue // Proprietary Google Play services.
+                group.startsWith("androidx.") -> {
+                    val prefix = if (group.startsWith("androidx.compose")) "Compose" else "AndroidX"
+                    val base = module.removeSuffix("-android")
+                    val name = (if ("$group:$base" in modules) module else base).split('-').joinToString(" ") {
+                        when (it) {
+                            "sqlite" -> "SQLite"
+                            "viewmodel" -> "ViewModel"
+                            "ui", "ktx", "jvm" -> it.uppercase()
+                            else -> it.replaceFirstChar { c -> c.uppercase() }
+                        }
+                    }
+                    library("$prefix $name", "https://android.googlesource.com/platform/frameworks/support/")
+                }
+                group == "com.android.tools.build" && module == "apksig" ->
+                    library("Android apksig", "https://android.googlesource.com/platform/tools/apksig/")
+                group == "com.google.guava" -> library("Guava · $module", github + "google/guava")
+                group == "com.squareup.okhttp3" -> library("OkHttp", github + "square/okhttp")
+                group == "com.squareup.okio" -> library("Okio", github + "square/okio")
+                group == "io.noties.markwon" -> library("Markwon · $module", github + "noties/Markwon")
+                group == "org.jetbrains.kotlin" -> library(module, github + "JetBrains/kotlin")
+                group == "org.jetbrains.kotlinx" && module.startsWith("kotlinx-coroutines") ->
+                    library(module, github + "Kotlin/kotlinx.coroutines")
+                group == "org.jetbrains.kotlinx" && module.startsWith("kotlinx-serialization") ->
+                    library(module, github + "Kotlin/kotlinx.serialization")
+                group == "org.jetbrains" && module == "annotations" ->
+                    library("JetBrains Annotations", github + "JetBrains/java-annotations")
+                group == "org.jspecify" -> library("JSpecify", github + "jspecify/jspecify")
+                group == "com.github.Link2011-Act2.Goldy" ->
+                    library("Goldy · " + module.replaceFirstChar { it.uppercase() }, github + "Link2011-Act2/Goldy", "MIT")
+                group == "com.github.Link2011-Act2" && module == "Pyrite" -> {
+                    library("Pyrite", github + "Link2011-Act2/Pyrite", "MIT")
+                    add("Pyrite · Android motion", "https://android.googlesource.com/platform/frameworks/base/")
+                }
+                group == "com.google.protobuf" && module == "protobuf-javalite" ->
+                    library("Protocol Buffers Java Lite", github + "protocolbuffers/protobuf", "BSD-3-Clause")
+                group == "com.atlassian.commonmark" ->
+                    library(module, github + "commonmark/commonmark-java", "BSD-2-Clause")
+                else -> error("Review the OSS license for $coordinate")
+            }
+        }
+        add("Material Symbols", "https://github.com/google/material-design-icons")
+        add("NITTC Scheduler", "https://github.com/Link2011-Act2/NITTC_Scheduler", "MIT")
+        val index = outputDir.file("licenses/index.json").get().asFile
+        index.parentFile.mkdirs()
+        index.writeText(JsonOutput.toJson(entries.sortedBy { it.getValue("title").lowercase() }))
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val artifacts = variant.runtimeConfiguration.incoming.artifacts.resolvedArtifacts
+    val task = tasks.register<GenerateOssLicenses>("generate${variant.name.replaceFirstChar { it.uppercase() }}OssLicenses") {
+        coordinates.set(artifacts.map { files ->
+            files.mapNotNull { file ->
+                val id = file.id.componentIdentifier as? ModuleComponentIdentifier ?: return@mapNotNull null
+                "${id.group}:${id.module}:${id.version}"
+            }.distinct().sorted()
+        })
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(task, GenerateOssLicenses::outputDir)
 }

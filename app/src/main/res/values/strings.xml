@@ -121,6 +121,14 @@
     <string name="channel">チャネル</string>
     <string name="build_number">ビルド</string>
     <string name="version">バージョン</string>
+    <string name="about_information_title">関連情報</string>
+    <string name="about_oss_title">オープンソースライセンス</string>
+    <string name="about_oss_help">使用ライブラリのライセンス情報</string>
+    <string name="about_oss_open">ライセンス一覧を表示</string>
+    <string name="oss_button_open_url">URLを開く</string>
+    <string name="oss_button_show_text">本文を表示</string>
+    <string name="oss_load_failed">ライセンス情報を読み込めませんでした</string>
+    <string name="oss_open_failed">リンクを開けませんでした</string>
     <string name="related_projects">関連プロジェクト</string>
     <string name="about_update_section_title">アップデート</string>
     <string name="about_update_saved">ダウンロード・インストールの状況を確認できます</string>
