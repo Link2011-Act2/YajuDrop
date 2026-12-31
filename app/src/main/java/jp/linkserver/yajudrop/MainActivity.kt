@@ -10,9 +10,13 @@ import androidx.core.content.IntentCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import jp.linkserver.yajudrop.update.UpdateViewModel
 import jp.linkserver.yajudrop.ui.YajuApp
 
 class MainActivity : ComponentActivity() {
+    internal val updates by viewModels<UpdateViewModel>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

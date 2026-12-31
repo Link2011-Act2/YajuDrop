@@ -153,6 +153,27 @@ class ScreenTest {
         }
     }
 
+    @Test fun checkUpdatesFromSettings() {
+        rule.onNodeWithContentDescription("設定").performClick()
+        rule.onNodeWithText("アップデート").performScrollTo().performClick()
+        rule.onNodeWithText(BuildConfig.VERSION_NAME, substring = true).assertIsDisplayed()
+        val model = rule.activity.updates
+        rule.activityRule.scenario.recreate()
+        rule.waitForIdle()
+        assertSame(model, rule.activity.updates)
+        rule.waitUntil(40_000) { !model.ui.value.checking }
+        val result = model.ui.value
+        if (result.update == null) {
+            rule.onNodeWithText(checkNotNull(result.message)).performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("更新を確認").assertHasClickAction()
+            rule.onNodeWithText("ダウンロード").assertDoesNotExist()
+        } else {
+            rule.onNodeWithText(checkNotNull(result.update).release.tag).performScrollTo().assertIsDisplayed()
+        }
+        rule.onNodeWithContentDescription("戻る").performClick()
+        rule.onNodeWithText("YajuDropについて").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun tabsSettingsAndBack() {
         rule.onNodeWithText("ファイルを選ぶ").assertIsDisplayed()
         rule.onNodeWithText("変換").performClick()
@@ -172,7 +193,10 @@ class ScreenTest {
         rule.onNodeWithText("コードネーム").assertDoesNotExist()
         rule.onNodeWithText("近くの端末へ", substring = true).assertDoesNotExist()
         rule.onNodeWithText("PNGへの格納は", substring = true).assertDoesNotExist()
-        rule.onNode(hasText("Project Pyrite") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        rule.onNode(hasText("LocalSend") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        for (project in listOf("Project Pyrite", "Trickuild", "Goldy")) {
+            rule.onNodeWithText(project, substring = true).assertDoesNotExist()
+        }
         rule.onNodeWithContentDescription("戻る").performClick()
         rule.onNodeWithText("端末名").performScrollTo().assertIsDisplayed()
     }

@@ -20,6 +20,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    packaging.resources.merges += "META-INF/LICENSE.txt"
     buildFeatures {
         aidl = true
         compose = true
@@ -38,6 +39,8 @@ trickuild {
 
 dependencies {
     implementation(libs.pyrite)
+    implementation(libs.goldy.core)
+    implementation(libs.goldy.compose)
     implementation(libs.activity)
     implementation(libs.core)
     implementation(libs.lifecycle)

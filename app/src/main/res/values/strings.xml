@@ -5,8 +5,6 @@
     <string name="route_quick" translatable="false">Quick Share</string>
     <string name="peer_nearby" translatable="false">YajuDrop Nearby</string>
     <string name="peer_lan" translatable="false">YajuDrop LocalSend</string>
-    <string name="project_pyrite" translatable="false">Project Pyrite</string>
-    <string name="project_trickuild" translatable="false">Trickuild</string>
     <string name="endpoint_example" translatable="false">192.168.1.2:53317</string>
     <string name="settings">設定</string>
     <string name="back">戻る</string>
@@ -124,6 +122,38 @@
     <string name="build_number">ビルド</string>
     <string name="version">バージョン</string>
     <string name="related_projects">関連プロジェクト</string>
+    <string name="updates">アップデート</string>
+    <string name="update_current">現在のバージョン　%1$s</string>
+    <string name="update_check">更新を確認</string>
+    <string name="update_checking">更新を確認中…</string>
+    <string name="update_latest">最新のバージョンです</string>
+    <string name="update_no_releases">公開中のアップデートはありません</string>
+    <string name="update_unavailable">現在、更新情報を取得できません</string>
+    <string name="update_network">接続を確認して、もう一度お試しください</string>
+    <string name="update_later">時間をおいてから更新を確認してください</string>
+    <string name="update_failed">更新を確認できませんでした</string>
+    <string name="update_notes">変更内容</string>
+    <string name="update_no_notes">変更内容はありません</string>
+    <string name="update_history">以前のバージョン</string>
+    <string name="update_expand">変更内容を表示</string>
+    <string name="update_release">GitHubで見る</string>
+    <string name="update_no_apk">対応する更新ファイルがありません</string>
+    <string name="update_incomplete">一部のバージョンを表示できません</string>
+    <string name="update_download">ダウンロード</string>
+    <string name="update_downloading">ダウンロード中…</string>
+    <string name="update_verifying">更新ファイルを確認中…</string>
+    <string name="update_invalid">更新ファイルを検証できませんでした</string>
+    <string name="update_storage">更新ファイルを保存できません。空き容量を確認してください</string>
+    <string name="update_download_error">ダウンロードできませんでした</string>
+    <string name="update_cancelled">ダウンロードをキャンセルしました</string>
+    <string name="update_retry">もう一度試す</string>
+    <string name="update_install">インストール</string>
+    <string name="update_ready">インストールの準備ができました</string>
+    <string name="update_permission">設定でYajuDropからのインストールを許可してください</string>
+    <string name="update_preparing">インストールを準備中…</string>
+    <string name="update_opened">インストーラーを開きました</string>
+    <string name="update_install_error">インストーラーを開けませんでした</string>
+    <string name="update_open_error">開けませんでした</string>
     <string name="empty_history">履歴はありません</string>
     <string name="clear_history">履歴を消去</string>
 

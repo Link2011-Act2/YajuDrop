@@ -3,6 +3,7 @@ agp = "9.4.1"
 kotlin = "2.2.10"
 compose = "1.12.0"
 material = "1.5.0"
+goldy = "12aaeb055c4007f446d1aab62deace75b5bbc39c"
 pyrite = "c2cf22da79c430a1475d1e053a42fb4402c1687c"
 trickuild = "2926f49060e58e2701f97de3c92322be26ed9811"
 coroutines = "1.10.2"
@@ -14,6 +15,8 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 trickuild = { id = "dev.trickuild", version.ref = "trickuild" }
 
 [libraries]
+goldy-core = { module = "com.github.Link2011-Act2.Goldy:gold", version.ref = "goldy" }
+goldy-compose = { module = "com.github.Link2011-Act2.Goldy:elief", version.ref = "goldy" }
 pyrite = { module = "com.github.Link2011-Act2:Pyrite", version.ref = "pyrite" }
 core = { module = "androidx.core:core-ktx", version = "1.19.1" }
 activity = { module = "androidx.activity:activity-compose", version = "1.13.0" }

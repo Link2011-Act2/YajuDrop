@@ -32,7 +32,7 @@ import java.util.Date
 
 @Composable
 fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> Unit,
-    access: AccessPrompt?, about: () -> Unit) {
+    access: AccessPrompt?, navigate: (Page) -> Unit) {
     val resources = LocalResources.current
     var editing by rememberSaveable { mutableStateOf(false) }
     SettingsScreen(stringResource(R.string.settings), navigationIcon = { PyriteBackButton(back, stringResource(R.string.back)) }) {
@@ -53,7 +53,9 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             }
         }
         SettingsGroup {
-            item("about") { SettingsNavigationItem(stringResource(R.string.about_app), about,
+            item("updates") { SettingsNavigationItem(stringResource(R.string.updates), { navigate(Page.UPDATES) },
+                leadingContent = { Icon(Icons.Default.Refresh, null) }) }
+            item("about") { SettingsNavigationItem(stringResource(R.string.about_app), { navigate(Page.ABOUT) },
                 summary = BuildConfig.VERSION_NAME, leadingContent = { Icon(Icons.Default.Info, null) }) }
         }
     }
@@ -106,8 +108,6 @@ fun About(back: () -> Unit) {
             build = AboutDetail(stringResource(R.string.build_number), TrickuildMetadata.BUILD_NUMBER),
             version = AboutDetail(stringResource(R.string.version), stringResource(R.string.version_name, version.substringBefore('-')))),
         links = listOf(
-            AboutLink("pyrite", stringResource(R.string.project_pyrite), "https://github.com/Link2011-Act2/Pyrite"),
-            AboutLink("trickuild", stringResource(R.string.project_trickuild), "https://github.com/Link2011-Act2/Trickuild"),
             AboutLink("localsend", stringResource(R.string.route_lan), "https://localsend.org")
         ), linksTitle = stringResource(R.string.related_projects),
         onLinkClick = { runCatching { handler.openUri(it.url) } }, onVersionClick = { details = true })
