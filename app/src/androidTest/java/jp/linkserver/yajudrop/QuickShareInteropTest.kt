@@ -106,13 +106,14 @@ class QuickShareInteropTest {
         try {
             rule.waitUntil(15_000) { hub.lanState.value.ready }
             val lan = checkNotNull(hub.connection(Route.LAN))
-            rule.onNodeWithText("Quick Shareには正確な位置情報の許可が必要です").assertIsDisplayed()
+            val explanation = hasText("周囲の端末を検出", substring = true) and
+                hasText("現在地は取得しません", substring = true)
+            rule.onNode(explanation).assertIsDisplayed()
             rule.onNodeWithContentDescription("設定").performClick()
-            rule.onNodeWithText("Quick Shareには正確な位置情報の許可が必要です")
-                .performScrollTo().assertIsDisplayed()
+            rule.onNode(explanation).performScrollTo().assertIsDisplayed()
             rule.onNodeWithText("設定を開く").assertHasClickAction()
             rule.onNodeWithContentDescription("戻る").performClick()
-            rule.onNodeWithText("Quick Shareには正確な位置情報の許可が必要です").assertIsDisplayed()
+            rule.onNode(explanation).assertIsDisplayed()
             rule.onNodeWithText("LocalSendで受信待機中").assertIsDisplayed()
             assertSame(lan, hub.connection(Route.LAN))
             assertNull(hub.connection(Route.QUICK_SHARE))

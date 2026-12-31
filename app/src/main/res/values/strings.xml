@@ -190,7 +190,7 @@
     <string name="empty_history">履歴はありません</string>
     <string name="clear_history">履歴を消去</string>
 
-    <string name="share_busy">転送が終わってから共有してください</string>
+    <string name="share_busy">転送が終わってからやり直してください</string>
     <string name="share_unreadable">共有された内容を読み込めません</string>
     <string name="receive_interrupted">受信が中断されました。相手にもう一度送ってもらってください</string>
     <string name="send_interrupted">送信が中断されました。相手に届いているか確認してください</string>
@@ -245,7 +245,7 @@
     <string name="file_type">%1$s ファイル</string>
     <string name="pin_display">PIN: %1$s</string>
     <string name="pin_prompt">%1$s に表示されたPINを入力してください</string>
-    <string name="permission_location">%1$sには正確な位置情報の許可が必要です</string>
+    <string name="permission_location">周囲の端末を検出するために「正確な位置情報」を許可してください。現在地の取得には使いません</string>
     <string name="permission_storage">%1$sにはファイルへのアクセス許可が必要です</string>
     <string name="permission_devices">%1$sには「付近のデバイス」の許可が必要です</string>
     <string name="route_stopped">%1$sが停止しました</string>
@@ -274,7 +274,7 @@
 
     <!-- Android selects "other" for Japanese. Add language-specific forms in translations. -->
     <plurals name="selection_limit">
-        <item quantity="other">選べるファイルは最大%1$d個です</item>
+        <item quantity="other">最大%1$d個までです</item>
     </plurals>
     <plurals name="listening_routes">
         <item quantity="other">%1$d方式で受信待機中</item>

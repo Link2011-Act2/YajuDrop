@@ -4,6 +4,7 @@ import jp.linkserver.yajudrop.data.safeName
 import jp.linkserver.yajudrop.data.aliasInput
 import jp.linkserver.yajudrop.data.displayFileName
 import jp.linkserver.yajudrop.session.Action
+import jp.linkserver.yajudrop.session.deviceAlias
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
 import jp.linkserver.yajudrop.ui.fileExtension
@@ -13,6 +14,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SafetyTest {
+    @Test fun deviceNamePrefersSavedAliasThenAndroidNameThenModel() {
+        assertEquals("自分の端末", deviceAlias("自分の端末", "Model") { "Android" })
+        assertEquals("仕事用", deviceAlias(null, "Model") { " 仕事\n用 " })
+        assertEquals("a".repeat(31), deviceAlias(null, "Model") { "a".repeat(31) + "🌐" })
+        assertEquals("Model", deviceAlias(null, "Model") { null })
+        assertEquals("Model", deviceAlias(null, "Model") { " \u200b\n" })
+        assertEquals("Model", deviceAlias(null, "Model") { throw SecurityException() })
+    }
+
     @Test fun deviceNamesKeepOneLineAndWholeEmojiBesideTheVerificationCode() {
         val family = "👨‍👩‍👧"
         assertEquals("端末$family", " \u061c端\u200e末\u2028$family\u2066 ".displayName())

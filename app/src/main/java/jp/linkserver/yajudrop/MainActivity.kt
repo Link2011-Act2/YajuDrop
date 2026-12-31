@@ -61,7 +61,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        (application as YajuDrop).visible = true
+        val app = application as YajuDrop
+        app.prefs.refreshDeviceName()
+        app.visible = true
         updates.check(CheckTrigger.Automatic)
         getSystemService(android.app.NotificationManager::class.java).cancel(TransferService.RESULT_ID)
     }

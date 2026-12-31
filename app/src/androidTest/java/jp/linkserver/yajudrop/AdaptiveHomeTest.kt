@@ -32,7 +32,7 @@ class AdaptiveHomeTest {
         rule.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
                 PyriteTheme {
-                    Home(app, Options(), tab, selection, Discovery(Route.LAN, ready = true),
+                    Home(app, Options(alias = "Test"), tab, selection, Discovery(Route.LAN, ready = true),
                         Discovery(Route.QUICK_SHARE), Discovery(Route.NEARBY),
                         extract = restore, access = null, tap = false, reduced = true,
                         updateAction = {}, openSettings = {}, onTab = { tab = it }, onExtract = { restore = it },

@@ -69,14 +69,16 @@ private fun permissions(route: Route) = buildList {
     }
 }
 
+private fun List<String>.needsLocation() = ACCESS_FINE_LOCATION in this || ACCESS_COARSE_LOCATION in this
+
 private fun accessMessage(activity: MainActivity, missing: List<String>, sendRoute: Route?): String? {
     if (missing.isEmpty() || sendRoute != null && permissions(sendRoute).none { it in missing }) return null
+    if (missing.needsLocation()) return activity.getString(R.string.permission_location)
     val subject = sendRoute?.let { activity.getString(it.titleRes) } ?: when {
         permissions(Route.LAN).any { it in missing } -> activity.getString(R.string.permission_transfer)
         else -> activity.getString(R.string.permission_nearby)
     }
     return when {
-        ACCESS_FINE_LOCATION in missing -> activity.getString(R.string.permission_location, subject)
         READ_EXTERNAL_STORAGE in missing -> activity.getString(R.string.permission_storage, subject)
         else -> activity.getString(R.string.permission_devices, subject)
     }
@@ -178,7 +180,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         missing = requirements.filterKeys { it == Route.LAN || issue == null }.values.flatten().distinct().filter {
             activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
-        blocked = missing.any { !activity.shouldShowRequestPermissionRationale(it) }
+        blocked = missing.any { asked.getBoolean("asked.$it", false) && !activity.shouldShowRequestPermissionRationale(it) }
         needsBluetooth = issue == null && bluetoothOff(activity)
         val allowed = requirements.filter { (route, required) ->
             required.none { it in missing } && (route == Route.LAN || issue == null && !needsBluetooth)
@@ -226,7 +228,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         issue = quickShareIssue(activity)
         if (idle) {
             syncReceivers()
-            if (missing.any { !asked.getBoolean("asked.$it", false) }) requestAccess()
+            // Let users read the location explanation before opening Android's permission dialog.
+            if (!missing.needsLocation() && missing.any { !asked.getBoolean("asked.$it", false) }) requestAccess()
         } else if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             !asked.getBoolean("askedNotification", false)) {
             asked.edit { putBoolean("askedNotification", true) }

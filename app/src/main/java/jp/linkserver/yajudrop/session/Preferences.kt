@@ -3,6 +3,7 @@ package jp.linkserver.yajudrop.session
 import jp.linkserver.yajudrop.R
 import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import jp.linkserver.yajudrop.data.Preset
@@ -16,9 +17,20 @@ import org.json.JSONObject
 
 enum class Appearance { SYSTEM, LIGHT, DARK }
 
+internal fun deviceAlias(saved: String?, model: String, readDeviceName: () -> String?): String {
+    val custom = saved.orEmpty().aliasInput().displayName()
+    if (custom.isNotEmpty()) return custom
+    val systemName = try {
+        readDeviceName()
+    } catch (_: RuntimeException) {
+        null
+    }
+    return systemName.orEmpty().aliasInput().displayName().ifEmpty { model.aliasInput().displayName() }
+}
+
 data class Options(
     val preset: Preset = Preset.YAJU,
-    val alias: String = Build.MODEL.aliasInput().displayName(),
+    val alias: String,
     val history: Boolean = true,
     val saveReceivedPng: Boolean = false,
     val plainExternal: Boolean = false,
@@ -36,12 +48,15 @@ data class Record(
     val route: Route?, val saved: List<Saved>, val originalOnWire: Boolean,
 )
 
-class Preferences(context: Context) {
+class Preferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("yajudrop", Context.MODE_PRIVATE)
+    private fun readAlias() = deviceAlias(prefs.getString("alias", null), Build.MODEL) {
+        Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+    }.ifEmpty { context.getString(R.string.device_unnamed) }
+
     val options = MutableStateFlow(Options(
         preset = Preset.find(prefs.getString("preset", null)) ?: Preset.YAJU,
-        alias = (prefs.getString("alias", null) ?: Build.MODEL).aliasInput().displayName()
-            .ifEmpty { context.getString(R.string.device_unnamed) },
+        alias = readAlias(),
         history = prefs.getBoolean("history", true),
         plainExternal = prefs.getBoolean("plainExternal", false),
         saveReceivedPng = prefs.getBoolean("saveReceivedPng", false),
@@ -61,12 +76,17 @@ class Preferences(context: Context) {
         }
     }.getOrDefault(emptyList()))
 
+    fun refreshDeviceName() {
+        options.value = options.value.copy(alias = readAlias())
+    }
+
     fun update(value: Options) {
+        val renamed = value.alias != options.value.alias
         options.value = value
         prefs.edit {
             putString("preset", value.preset.id)
             putBoolean("plainExternal", value.plainExternal)
-            putString("alias", value.alias)
+            if (renamed) putString("alias", value.alias)
             putBoolean("history", value.history)
             putBoolean("saveReceivedPng", value.saveReceivedPng)
             remove("retain")

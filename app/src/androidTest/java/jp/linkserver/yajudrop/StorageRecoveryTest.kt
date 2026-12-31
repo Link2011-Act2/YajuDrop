@@ -65,6 +65,20 @@ class StorageRecoveryTest {
     private fun pending() = journal.getStringSet("uris", emptySet()).orEmpty()
     private fun output() = Output(File(dir, "data").apply { writeText(token) }, "$token.bin", BINARY, false)
 
+    @Test fun onlyRenamingTheDeviceSavesAnAlias() {
+        val isolated = object : ContextWrapper(app) {
+            override fun getSharedPreferences(name: String, mode: Int) = journal
+        }
+        val prefs = Preferences(isolated)
+        prefs.update(prefs.options.value.copy(history = false))
+        assertFalse(journal.contains("alias"))
+        val custom = token.take(24)
+        prefs.update(prefs.options.value.copy(alias = custom))
+        prefs.refreshDeviceName()
+        assertEquals(custom, prefs.options.value.alias)
+        assertEquals(custom, Preferences(isolated).options.value.alias)
+    }
+
     @Test fun receivedPngSettingStartsOffAndIgnoresOldSendPreference() {
         val isolated = object : ContextWrapper(app) {
             override fun getSharedPreferences(name: String, mode: Int) = journal
