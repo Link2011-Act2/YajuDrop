@@ -87,7 +87,7 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 5. 通常のバイナリでも手順4を繰り返す。1ブロックは0～255のバイト列を256回繰り返した
    65,536バイト。例として `python -c "open('sample.bin','wb').write(bytes(range(256))*8192)"`
    で生成した2 MiBのファイルを `-e blocks 32 -e ordinary true` で受信する。
-   `-e preset AKIRA` の場合は `-e expectedCover AKIRA` で受信後に格納と復元を経ることを確認する。
+   通常ファイルでは `-e expectedCover` を指定せず、PNGを生成せずに保存されることを確認する。
    何件かまとめて送る場合は各ファイルのブロック数を `-e blocks 32,64,96` のように指定する。
    ブロック境界以外は `-e sizes 17,257,65537` のようにバイト数を指定する。`sizes` は
    `blocks` より優先される。各ファイルで0から始まる同じバイト列を指定した長さで切る。
@@ -121,7 +121,7 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 受信試験で `-e expect cancel -e cancelDuring SAVE` を指定すると、通信後に保存済みのバイト数が
 0と全体の間にある時点で自動的にキャンセルする。受信先の公開済み・保存中の行が試験前と一致し、
 作業ディレクトリが空になることを検査する。`READ`（受信後の読み込み）、`VERIFY`（PNGの検証）、
-`ENCODE`（通常ファイルの格納）、`EXPAND`（複数ファイルの展開）、`DECODE`（復元）も指定できる。
+`EXPAND`（複数ファイルの展開）、`DECODE`（復元）も指定できる。
 処理途中を観測できるよう、数十～数百MiBの試験ファイルを使う。
 
 通知のテストは通知を許可して十分大きなファイルを選び、片方の試験に
@@ -382,9 +382,13 @@ localsend-cli --alias YajuDrop-QA --port <port> send --to <AndroidのIPv4> <受�
 ```
 
 5. 別途、YajuDropを開き、公式クライアントから通常ファイルを送信する。
-   承認後にPNG化と復元を経て保存されたファイルを確認する。空ファイル、同名のファイル、
+   承認後に直接保存されたファイルを確認する。空ファイル、同名のファイル、
    通常のZIP、大容量ファイルも試す。元ファイルと保存結果のSHA-256、個数、サイズが一致すること。
-   設定で転送用PNGの保存を有効にした場合は、そのPNGからも同じデータを復元できること。
+   通常ファイルは `Download/YajuDrop/` にだけ保存されること。
+6. 通常の写真、動画、格納済みPNGをまとめて受信する。復元したファイルと写真・動画の保存先、
+   `Download/YajuDrop/Encoded/` のPNGと送信したPNGのSHA-256の一致を確認する。
+   ファイルマネージャー、ギャラリーのアルバム表示、バックグラウンド受信後の通知、
+   履歴の「開く」と共有を確認する。アルバム表示はギャラリーの絞り込み設定にも依存する。
 
 ## YajuDrop同士
 

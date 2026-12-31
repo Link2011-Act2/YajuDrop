@@ -52,8 +52,7 @@ internal fun OpenSaved(files: List<Saved>, dismiss: () -> Unit) {
     fun open(item: Saved) {
         dismiss()
         try {
-            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, item.mime)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            context.startActivity(item.viewIntent())
         } catch (_: Exception) {
             Toast.makeText(context, R.string.open_failed, Toast.LENGTH_SHORT).show()
         }

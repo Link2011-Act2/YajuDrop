@@ -13,6 +13,8 @@ import com.google.android.gms.nearby.connection.Payload
 import com.google.android.gms.tasks.Tasks
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
+import jp.linkserver.yajudrop.session.*
+import kotlinx.coroutines.flow.MutableStateFlow
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.*
 import jp.linkserver.yajudrop.ui.shareIntent
@@ -146,6 +148,114 @@ class DeviceTest {
         assertEquals(saved.single().uri, uri)
         val result = context.contentResolver.openInputStream(uri)!!.use { OpenYjtp.decode(it, File(dir, "out")) }
         assertEquals("test", result.single().file.readText())
+    }
+
+    private fun receiveLocally(payload: Outgoing): Frame = runBlocking(Dispatchers.IO) {
+        withTimeout(90_000) {
+            val app = context.applicationContext as YajuDrop
+            val prefs = Preferences(context)
+            prefs.options.value = prefs.options.value.copy(reduced = true, history = false, retainPng = false)
+            val identity = androidIdentity()
+            val offer = CompletableDeferred<Incoming>()
+            LocalServer(identity, "test", InetAddress.getByName("127.0.0.1"), 0, {}, offer::complete,
+                { offer.completeExceptionally(it) }).use { server ->
+                server.start()
+                val sender = async {
+                    LocalClient(server.me.copy(alias = "sender"), identity).send(server.me, payload,
+                        object : TransferEvents {
+                            override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {}
+                            override fun preset(id: String) {}
+                            override suspend fun confirm(alias: String, digits: String) = false
+                        })
+                }
+                val request = Request(Action.RECEIVE, Preset.MUR, incoming = offer.await())
+                val frame = MutableStateFlow<Frame?>(Frame(Action.RECEIVE, Phase.PREPARE, ""))
+                Pipeline(app, Storage(app), prefs, frame, request, app.hub, { _, _ -> error("PIN") }, {}).execute()
+                val result = checkNotNull(frame.value)
+                cleanup += result.saved + result.encodedCopies
+                sender.await()
+                assertEquals(Phase.DONE, result.phase)
+                result
+            }
+        }
+    }
+
+    private fun checkAlbum(item: Saved, bucket: String, video: Boolean = false) {
+        val collection = if (video) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val id = android.content.ContentUris.parseId(item.uri)
+        val uri = android.content.ContentUris.withAppendedId(collection, id)
+        val columns = arrayOf("bucket_display_name", "relative_path", "is_pending", "mime_type")
+        context.contentResolver.query(uri, columns, null, null, null)!!.use { cursor ->
+            assertTrue("Missing media row for " + item.name, cursor.moveToFirst())
+            assertEquals(bucket, cursor.getString(0))
+            assertEquals(downloadFolder(bucket == "Encoded"), cursor.getString(1))
+            assertEquals(0, cursor.getInt(2))
+            assertEquals(item.mime, cursor.getString(3))
+        }
+    }
+
+    @Test fun receiveOrdinaryMediaWithoutCreatingPng() {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val name = UUID.randomUUID().toString()
+        val jpg = context.assets.open("presets/akira.jpg").use { it.stage(File(dir, "jpg"), "$name.jpg", BINARY) }
+        val video = assets.open("blue.mp4").use { it.stage(File(dir, "video"), "$name.mp4", "video/mp4") }
+        val parts = listOf(jpg, video)
+        val frame = receiveLocally(Outgoing(jpg.file, jpg.entry.name, originals = parts,
+            encodedSize = parts.sumOf { it.entry.size }))
+        assertNull(frame.cover)
+        assertTrue(frame.encodedCopies.isEmpty())
+        assertEquals(2, (frame.original as FilePreview.Collage).tiles.size)
+        assertEquals(2, frame.saved.size)
+        frame.saved.zip(parts).forEach { (item, part) ->
+            assertEquals(part.entry.name, item.name)
+            assertArrayEquals(part.file.readBytes(), context.contentResolver.openInputStream(item.uri)!!.use { it.readBytes() })
+        }
+        checkAlbum(frame.saved.first(), "YajuDrop")
+        checkAlbum(frame.saved.last(), "YajuDrop", video = true)
+    }
+
+    @Test fun receiveBundlePreservesContainerAndExpandsDocuments() {
+        val name = UUID.randomUUID().toString()
+        val pdfFile = File(dir, "pdf")
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            val page = pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(240, 100, 1).create())
+            page.canvas.drawColor(android.graphics.Color.BLUE)
+            pdf.finishPage(page)
+            pdfFile.outputStream().use(pdf::writeTo)
+        } finally { pdf.close() }
+        val parts = listOf(
+            context.assets.open("presets/akira.jpg").use { it.stage(File(dir, "jpg"), "$name.jpg", "image/jpeg") },
+            pdfFile.inputStream().use { it.stage(File(dir, "doc"), "$name.pdf", "application/pdf") },
+            File(context.applicationInfo.sourceDir).inputStream().use {
+                it.stage(File(dir, "app"), "$name.apk", "application/vnd.android.package-archive")
+            }
+        )
+        val png = File(dir, "$name.png")
+        Preset.MUR.png(context).use { base ->
+            png.outputStream().use { OpenYjtp.encode(base, Preset.MUR.id, parts, it) }
+        }
+        val frame = receiveLocally(Outgoing(png, png.name))
+        val archive = frame.encodedCopies.single()
+        assertEquals(png.name, archive.name)
+        assertEquals(parts.map { it.entry.name }, frame.saved.map { it.name })
+        val tiles = (frame.original as FilePreview.Collage).tiles
+        assertEquals(3, tiles.size)
+        assertTrue(tiles.all { it.preview.image().let { b -> maxOf(b.width, b.height) <= PREVIEW_EDGE / 2 } })
+        fun hash(input: InputStream) = input.use { stream ->
+            val hash = sha()
+            stream.pump(MAX_CONTENT) { b, n, _ -> hash.update(b, 0, n) }
+            hash.digest()
+        }
+        assertArrayEquals(hash(png.inputStream()), hash(context.contentResolver.openInputStream(archive.uri)!!))
+        frame.saved.zip(parts).forEach { (item, part) ->
+            assertArrayEquals(part.entry.sha256, hash(context.contentResolver.openInputStream(item.uri)!!))
+            assertEquals(item.uri, item.viewIntent().data)
+            assertTrue(item.viewIntent().flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        }
+        checkAlbum(frame.saved.first(), "YajuDrop")
+        checkAlbum(archive, "Encoded")
     }
 
     @Test fun keyStoreTlsAndLocalRegistration() = runBlocking {

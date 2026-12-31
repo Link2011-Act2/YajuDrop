@@ -47,7 +47,7 @@ class OpenYjtpTest {
         val mixed = resolveInputs(listOf(plain, wrapped, empty), Action.RECEIVE, {}, {}) { index, png, remaining ->
             assertEquals(1, index)
             assertEquals(MAX_FILES - 1, remaining)
-            png.inputStream().use { OpenYjtp.decode(it, File(temp.newFolder(), "out")) }
+            png.file.inputStream().use { OpenYjtp.decode(it, File(temp.newFolder(), "out")) }
         }
         assertEquals(listOf("normal.png", "one", "two", "empty.txt"), mixed.map { it.entry.name })
         assertArrayEquals(base, mixed[0].file.readBytes())
@@ -59,7 +59,7 @@ class OpenYjtpTest {
         for ((part, action) in listOf(truncated to Action.RECEIVE, file("plain.png", base) to Action.EXTRACT)) {
             assertThrows(IOException::class.java) {
                 resolveInputs(listOf(part), action, {}, { fail("Unexpected pass-through") }) { _, png, _ ->
-                    png.inputStream().use { OpenYjtp.decode(it, File(temp.newFolder(), "out")) }
+                    png.file.inputStream().use { OpenYjtp.decode(it, File(temp.newFolder(), "out")) }
                 }
             }
         }

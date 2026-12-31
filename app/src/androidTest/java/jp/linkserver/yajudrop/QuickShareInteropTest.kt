@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
-import android.os.Environment
 import android.os.Process
 import android.provider.MediaStore
 import android.util.Base64
@@ -292,9 +291,9 @@ class QuickShareInteropTest {
     @Suppress("DEPRECATION")
     private fun receivedRows(): Set<Long> {
         val downloads = MediaStore.setIncludePending(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
-        val folder = Environment.DIRECTORY_DOWNLOADS + "/"
+        val folders = arrayOf(downloadFolder(false), downloadFolder(true))
         return checkNotNull(app.contentResolver.query(downloads, arrayOf(MediaStore.MediaColumns._ID),
-            "${MediaStore.MediaColumns.RELATIVE_PATH}=?", arrayOf(folder), null)).use { cursor ->
+            "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?,?)", folders, null)).use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getLong(0)) }
         }
     }
@@ -426,7 +425,7 @@ class QuickShareInteropTest {
         val cancelDuring = args.getString("cancelDuring")?.let(Phase::valueOf)
         if (cancelDuring != null) {
             require(!send && expected == "cancel" && !args.containsKey("notificationAt"))
-            require(cancelDuring in setOf(Phase.READ, Phase.VERIFY, Phase.ENCODE, Phase.EXPAND, Phase.DECODE, Phase.SAVE))
+            require(cancelDuring in setOf(Phase.READ, Phase.VERIFY, Phase.EXPAND, Phase.DECODE, Phase.SAVE))
         }
         val beforeRows = if (cancelDuring != null) receivedRows() else null
         var cancelledDuring: Phase? = null
@@ -829,7 +828,7 @@ class QuickShareInteropTest {
                 // A notification or rotation assertion can fail after the file has been published.
                 val frame = app.frame.value
                 if (verifiedOffer && frame?.action == Action.RECEIVE &&
-                    frame.route == route && frame.peer == partner) saved += frame.saved
+                    frame.route == route && frame.peer == partner) saved += frame.saved + frame.encodedCopies
                 app.cancel()
                 app.hub.dismiss()
                 app.dismiss()

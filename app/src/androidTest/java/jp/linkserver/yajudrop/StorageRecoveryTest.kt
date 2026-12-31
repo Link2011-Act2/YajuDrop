@@ -50,7 +50,7 @@ class StorageRecoveryTest {
     private fun createPending(): Uri {
         val values = ContentValues().apply {
             put(DISPLAY_NAME, "$token-${owned.size}.bin")
-            put(RELATIVE_PATH, "Download/")
+            put(RELATIVE_PATH, "Download/YajuDrop/")
             put(MIME_TYPE, BINARY)
             put(IS_PENDING, 1)
         }
@@ -82,7 +82,7 @@ class StorageRecoveryTest {
             rows.zip(outputs).forEach { (row, source) ->
                 media.query(row.uri, arrayOf(RELATIVE_PATH, IS_PENDING), null, null, null)!!.use {
                     assertTrue(it.moveToFirst())
-                    assertEquals(if (source.encoded) "Download/YajuDrop/" else "Download/", it.getString(0))
+                    assertEquals(if (source.encoded) "Download/YajuDrop/Encoded/" else "Download/YajuDrop/", it.getString(0))
                     assertEquals(0, it.getInt(1))
                 }
                 assertArrayEquals(source.file.readBytes(), media.openInputStream(row.uri)!!.use { it.readBytes() })

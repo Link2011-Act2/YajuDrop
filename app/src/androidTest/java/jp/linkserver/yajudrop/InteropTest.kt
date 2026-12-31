@@ -164,6 +164,7 @@ class InteropTest {
             rule.waitUntil(20000) { app.frame.value?.phase?.ended == true }
             assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
             assertEquals(Preset.MUR.aspectRatio, checkNotNull(app.frame.value?.coverRatio), .001f)
+            rows += app.frame.value!!.encodedCopies
             val result = app.frame.value!!.saved.single()
             rows += result
             val text = app.contentResolver.openInputStream(result.uri)!!.bufferedReader().use { it.readText() }

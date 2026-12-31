@@ -52,6 +52,7 @@ data class Frame(
     val interruptedTransfer: Boolean = false,
     val started: Long = SystemClock.elapsedRealtime(),
     val saved: List<Saved> = emptyList(),
+    val encodedCopies: List<Saved> = emptyList(),
     val note: String? = null,
     val error: String? = null,
     val route: Route? = null,

@@ -88,14 +88,7 @@ internal class Pipeline(
                 }
                 Action.RECEIVE -> incoming()
             }
-            // Both the staged originals and any retained containers still occupy space.
-            // Drop only optional, app-private copies before publishing if the pair cannot fit.
-            if (request.action == Action.RECEIVE && retained.isNotEmpty() &&
-                (outputs + retained).sumOf { it.file.length() } > storage.work.transferSpace()) {
-                retained.forEach { it.file.delete() }
-                retained.clear()
-                frame.update { it?.copy(note = context.getString(R.string.png_skipped_no_space)) }
-            }
+            // Publish the whole receipt together, including its unmodified container files.
             val all = outputs + retained
             val saved = if (all.isEmpty()) emptyList() else {
                 meter.phase(Phase.SAVE)
@@ -118,7 +111,7 @@ internal class Pipeline(
             val current = frame.value!!
             if (options.history) prefs.record(Record(System.currentTimeMillis(), request.action,
                 current.title, current.count, current.peer, current.route, visible, originalOnWire))
-            meter.phase(Phase.DONE) { it.copy(saved = visible) }
+            meter.phase(Phase.DONE) { it.copy(saved = visible, encodedCopies = saved.drop(outputs.size)) }
         } finally {
             dir.deleteRecursively()
         }
@@ -220,7 +213,8 @@ internal class Pipeline(
 
     private suspend fun restore(files: List<Part>): List<Output> {
         var firstCover: Bitmap? = null
-        val restored = resolveInputs(files, request.action, { job.ensureActive() }, { originalOnWire = true }) { i, file, remaining ->
+        val restored = resolveInputs(files, request.action, { job.ensureActive() }, { originalOnWire = true }) { i, input, remaining ->
+            val file = input.file
             val actual = try { previews.actual(file) } catch (_: Exception) { throw InvalidContainer() }
             if (firstCover == null) firstCover = actual
             val entries = file.inputStream().buffered().use(OpenYjtp::peekEntries)
@@ -239,9 +233,11 @@ internal class Pipeline(
                     progress(bytes, total)
                 }
             }
-            if (options.retainPng && request.action == Action.RECEIVE)
-                retained += Output(file, pngName(), "image/png", true)
-            else file.delete()
+            if (request.action == Action.RECEIVE) {
+                val name = input.entry.name.displayFileName()
+                retained += Output(file, if (name.endsWith(".png", true)) name else "$name.png",
+                    "image/png", true, expectedSha256 = input.entry.sha256)
+            } else file.delete()
             parts
         }
         val preview = previews.parts(restored)
@@ -255,6 +251,8 @@ internal class Pipeline(
         val message = restored.singleOrNull()?.takeIf { it.entry.mime == CLIP_MIME &&
             it.entry.size in 1L..CLIP_LIMIT.toLong() && request.action == Action.RECEIVE }
         if (message != null) {
+            // A clipboard message has no file to publish. Keep it out of shared storage.
+            retained.clear()
             if (message.file.length() != message.entry.size) throw InvalidContainer()
             val bytes = message.file.readBytes()
             if (!sha().digest(bytes).contentEquals(message.entry.sha256)) throw InvalidContainer()
@@ -291,7 +289,7 @@ internal inline fun resolveInputs(
     action: Action,
     checkActive: () -> Unit,
     onOrdinary: () -> Unit,
-    extract: (index: Int, file: File, remaining: Int) -> List<Part>,
+    extract: (index: Int, input: Part, remaining: Int) -> List<Part>,
 ): List<Part> {
     if (files.size !in 1..MAX_FILES) throw InvalidContainer()
     val restored = mutableListOf<Part>()
@@ -303,7 +301,7 @@ internal inline fun resolveInputs(
             restored += part
             onOrdinary()
         } else {
-            val parts = extract(i, part.file, remaining)
+            val parts = extract(i, part, remaining)
             if (parts.size !in 1..remaining) throw InvalidContainer()
             restored.addAll(parts)
         }

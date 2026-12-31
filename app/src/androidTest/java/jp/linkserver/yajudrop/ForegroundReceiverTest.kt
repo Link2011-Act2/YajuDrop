@@ -324,11 +324,23 @@ class ForegroundReceiverTest {
             assertNull(app.hub.connection(Route.QUICK_SHARE))
             upload.countDown()
             runBlocking { withTimeout(8000) { second.await() } }
-            rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             rule.waitUntil(20000) { app.frame.value?.phase?.ended == true }
-            assertEquals(app.frame.value?.error, Phase.DONE, app.frame.value?.phase)
-            val result = app.frame.value!!.saved.single()
-            cleanup += result
+            val frame = checkNotNull(app.frame.value)
+            cleanup += frame.saved + frame.encodedCopies
+            assertEquals(frame.error, Phase.DONE, frame.phase)
+            val result = frame.saved.single()
+            val archive = frame.encodedCopies.single()
+            assertEquals(png.name, archive.name)
+            assertArrayEquals(png.readBytes(), app.contentResolver.openInputStream(archive.uri)!!.use { it.readBytes() })
+            val manager = app.getSystemService(android.app.NotificationManager::class.java)
+            if (manager.areNotificationsEnabled()) {
+                rule.waitUntil(5000) { manager.activeNotifications.any { it.id == TransferService.RESULT_ID } }
+                val notice = manager.activeNotifications.single { it.id == TransferService.RESULT_ID }.notification
+                val open = notice.actions.single { it.title == app.getString(R.string.open_file) }
+                assertTrue(open.actionIntent.isActivity)
+                assertEquals(result.uri, result.viewIntent().data)
+            }
+            rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             rule.waitUntil(12000) { app.hub.lanState.value.local != null && app.hub.connection(Route.LAN) !== active }
             waitForBoth()
             assertEquals(marker, app.contentResolver.openInputStream(result.uri)!!.reader().use { it.readText() })

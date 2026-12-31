@@ -9,18 +9,32 @@ import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns.*
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.transfer.NoSpace
 import java.io.*
 
 internal fun downloadFolder(encoded: Boolean) =
-    Environment.DIRECTORY_DOWNLOADS + if (encoded) "/YajuDrop/" else "/"
+    Environment.DIRECTORY_DOWNLOADS + if (encoded) "/YajuDrop/Encoded/" else "/YajuDrop/"
 
 const val BINARY = "application/octet-stream"
 data class Source(val uri: Uri, val name: String, val mime: String, val size: Long?, val pastedText: ByteArray? = null)
 data class Output(val file: File, val name: String, val mime: String, val encoded: Boolean,
     val expectedSha256: ByteArray? = null)
-data class Saved(val uri: Uri, val name: String, val mime: String)
+data class Saved(val uri: Uri, val name: String, val mime: String) {
+    fun viewIntent() = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
+
+private val validMime = Regex("[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+")
+private fun Output.downloadMime(name: String): String {
+    if (encoded) return "image/png"
+    val type = mime.substringBefore(';').trim().lowercase()
+    if (type != BINARY && validMime.matches(type)) return type
+    // Some senders only supply application/octet-stream, even for photos and videos.
+    return MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+        ?: BINARY
+}
 
 // Count only space already free to applications on this volume. A remote offer or a
 // thumbnail should not cause Android to evict caches to accommodate an incoming file.
@@ -133,7 +147,7 @@ class Storage(private val context: Context) {
             for (item in outputs) {
                 val path = downloadFolder(item.encoded)
                 val name = safeName(item.name, names.getOrPut(path) { existing(path) })
-                val mime = item.mime.takeIf { it.matches(Regex("[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+")) } ?: BINARY
+                val mime = item.downloadMime(name)
                 val values = ContentValues().apply {
                     put(DISPLAY_NAME, name)
                     put(MIME_TYPE, mime)

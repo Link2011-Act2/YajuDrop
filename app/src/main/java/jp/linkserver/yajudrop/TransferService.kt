@@ -105,8 +105,15 @@ class TransferService : Service() {
                         .setContentTitle(getString(result.statusRes))
                         .setContentText(result.error ?: result.note ?: result.title)
                         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                        .setContentIntent(openApp()).setAutoCancel(true).build()
-                    manager.notify(RESULT_ID, summary)
+                        .setContentIntent(openApp()).setAutoCancel(true)
+                    result.saved.singleOrNull()?.let { file ->
+                        val label = getString(R.string.open_file)
+                        val chooser = Intent.createChooser(file.viewIntent(), label)
+                        val open = PendingIntent.getActivity(this, RESULT_ID, chooser,
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+                        summary.addAction(0, label, open)
+                    }
+                    manager.notify(RESULT_ID, summary.build())
                 }
             }
         } catch (_: Exception) {

@@ -169,7 +169,7 @@ class ScreenTest {
             assertEquals(application.frame.value?.error, Phase.DONE, application.frame.value?.phase)
             val restored = application.frame.value!!.saved.single()
             cleanup.add(restored)
-            rule.onNodeWithText("TXT ファイル").performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("TXT ファイル").assertIsDisplayed()
             assertEquals("round-trip", application.contentResolver.openInputStream(restored.uri)!!.reader().readText())
             rule.onNodeWithText("閉じる").performScrollTo().performClick()
         } finally {
@@ -177,6 +177,31 @@ class ScreenTest {
             file.delete()
             application.prefs.update(options)
             rule.runOnUiThread { application.dismiss(); application.clearSelection() }
+        }
+    }
+
+    @Test fun swipeToLastCollagePage() {
+        val application = app
+        val file = File(application.cacheDir, "page-${UUID.randomUUID()}").apply { writeText("file") }
+        val rows = Storage(application).save(List(7) {
+            Output(file, "${file.name}-$it.txt", "text/plain", false)
+        }, { _, _ -> }, {})
+        try {
+            rule.runOnUiThread { application.select(rows.map { it.uri }) }
+            rule.waitUntil(6000) { application.files.value.preview is FilePreview.Collage }
+            rule.onNodeWithText("1 / 2").performScrollTo().assertIsDisplayed()
+            rule.onNodeWithContentDescription(rows.first().name).assertIsDisplayed()
+            rule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasContentDescription(rows.first().name)))
+                .performTouchInput { swipeLeft() }
+            rule.onNodeWithText("2 / 2").assertIsDisplayed()
+            rule.waitUntil(6000) {
+                rule.onAllNodesWithContentDescription(rows.last().name).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithContentDescription(rows.last().name).assertIsDisplayed()
+        } finally {
+            rule.runOnUiThread { application.clearSelection() }
+            rows.forEach { application.contentResolver.delete(it.uri, null, null) }
+            file.delete()
         }
     }
 
