@@ -203,7 +203,6 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boole
             } else if (!reduced && frame.pairingCode == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             frame.peer?.let { Text(it, color = colors.onSurfaceVariant, style = text.bodyMedium) }
         } else {
-            frame.note?.let { Text(it, color = colors.onSurfaceVariant) }
             frame.error?.let {
                 Text(it, color = colors.error)
                 if (frame.phase == Phase.FAILED && app.retryable) Button(app::retry, Modifier.fillMaxWidth()) {

@@ -31,7 +31,7 @@ internal class Pipeline(
     private val options = prefs.options.value
     private val motion = !options.reduced && android.animation.ValueAnimator.areAnimatorsEnabled()
     private val dir = File(storage.work, UUID.randomUUID().toString())
-    private val retained = mutableListOf<Output>()
+    private val receivedPngs = mutableListOf<Output>()
     private lateinit var job: Job
     private var originalOnWire = false
     private val progress: Progress = { n, total ->
@@ -88,20 +88,13 @@ internal class Pipeline(
                 }
                 Action.RECEIVE -> incoming()
             }
-            // Publish the whole receipt together, including its unmodified container files.
-            val all = outputs + retained
+            // Publish optional received containers in the same batch as the originals.
+            val all = outputs + receivedPngs
             val saved = if (all.isEmpty()) emptyList() else {
                 meter.phase(Phase.SAVE)
-                try {
-                    storage.save(all, progress) {
-                        commit()
-                        meter.phase(Phase.COMMIT)
-                    }
-                } catch (e: Exception) {
-                    // A failed optional local copy must never cause the sender to retry a delivered file.
-                    if (request.action != Action.SEND || e is CancellationException) throw e
-                    frame.update { it?.copy(note = context.getString(R.string.png_not_saved)) }
-                    emptyList()
+                storage.save(all, progress) {
+                    commit()
+                    meter.phase(Phase.COMMIT)
                 }
             }
             val visible = saved.take(outputs.size)
@@ -169,7 +162,6 @@ internal class Pipeline(
         }
         commit()
         settle(0)
-        if (options.retainPng) retained += png
         return emptyList()
     }
 
@@ -233,9 +225,9 @@ internal class Pipeline(
                     progress(bytes, total)
                 }
             }
-            if (request.action == Action.RECEIVE) {
+            if (request.action == Action.RECEIVE && options.saveReceivedPng) {
                 val name = input.entry.name.displayFileName()
-                retained += Output(file, if (name.endsWith(".png", true)) name else "$name.png",
+                receivedPngs += Output(file, if (name.endsWith(".png", true)) name else "$name.png",
                     "image/png", true, expectedSha256 = input.entry.sha256)
             } else file.delete()
             parts
@@ -252,7 +244,7 @@ internal class Pipeline(
             it.entry.size in 1L..CLIP_LIMIT.toLong() && request.action == Action.RECEIVE }
         if (message != null) {
             // A clipboard message has no file to publish. Keep it out of shared storage.
-            retained.clear()
+            receivedPngs.clear()
             if (message.file.length() != message.entry.size) throw InvalidContainer()
             val bytes = message.file.readBytes()
             if (!sha().digest(bytes).contentEquals(message.entry.sha256)) throw InvalidContainer()

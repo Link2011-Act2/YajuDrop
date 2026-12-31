@@ -31,7 +31,7 @@ class ForegroundReceiverTest {
         app = rule.activity.application as YajuDrop
         previous = app.prefs.options.value
         rule.runOnUiThread {
-            app.prefs.update(previous.copy(automatic = false, route = Route.LAN, history = false, retainPng = false))
+            app.prefs.update(previous.copy(automatic = false, route = Route.LAN, history = false, saveReceivedPng = true))
         }
         waitForBoth()
     }
@@ -225,6 +225,46 @@ class ForegroundReceiverTest {
         assertNotSame(originalQuick, app.hub.connection(Route.QUICK_SHARE))
         rule.onNodeWithText(renamed).assertIsDisplayed()
         rule.onNodeWithText("受信待機中").assertIsDisplayed()
+    }
+
+    @Test fun receiveSettingNeverArchivesOutgoingPng() {
+        assertTrue(app.prefs.options.value.saveReceivedPng)
+        rule.onNodeWithContentDescription("設定").performClick()
+        rule.onNodeWithText("受信した男優も保存").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("戻る").performClick()
+        selectFile()
+        val offer = CompletableDeferred<Incoming>()
+        val local = checkNotNull(app.hub.lanState.value.local)
+        val dir = File(app.cacheDir, "sender-$nonce").apply { check(mkdirs()) }
+        try {
+            LocalServer(androidIdentity(), "receiver", java.net.InetAddress.getByName(local.address), 0,
+                {}, { it.peer.address == local.address && offer.complete(it) }, { offer.completeExceptionally(it) })
+                .use { server ->
+                    server.start()
+                    rule.runOnUiThread { app.begin(Action.SEND, server.me) }
+                    val wire = runBlocking(Dispatchers.IO) {
+                        withTimeout(20_000) {
+                            offer.await().receive(dir, object : TransferEvents {
+                                override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {}
+                                override fun preset(id: String) {}
+                                override suspend fun confirm(alias: String, digits: String) = false
+                            }).single()
+                        }
+                    }
+                    rule.waitUntil(10000) { app.frame.value?.phase?.ended == true }
+                    val result = checkNotNull(app.frame.value)
+                    cleanup += result.encodedCopies
+                    assertEquals(result.error, Phase.DONE, result.phase)
+                    assertTrue(result.encodedCopies.isEmpty())
+                    val restored = wire.file.inputStream().use { OpenYjtp.decode(it, File(dir, "restored")) }
+                    assertEquals("Quick Share", restored.single().file.readText())
+                    app.contentResolver.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        arrayOf("_id"), "relative_path=? AND _display_name=?",
+                        arrayOf(downloadFolder(true), wire.entry.name), null)!!.use { assertEquals(0, it.count) }
+                }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test fun rejectThenAcceptDuringOtherTasks() = exerciseLocalSend(recreate = false)

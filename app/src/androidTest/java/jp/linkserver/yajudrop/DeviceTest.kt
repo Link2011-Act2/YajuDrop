@@ -150,11 +150,11 @@ class DeviceTest {
         assertEquals("test", result.single().file.readText())
     }
 
-    private fun receiveLocally(payload: Outgoing): Frame = runBlocking(Dispatchers.IO) {
+    private fun receiveLocally(payload: Outgoing, saveReceivedPng: Boolean = false): Frame = runBlocking(Dispatchers.IO) {
         withTimeout(90_000) {
             val app = context.applicationContext as YajuDrop
             val prefs = Preferences(context)
-            prefs.options.value = prefs.options.value.copy(reduced = true, history = false, retainPng = false)
+            prefs.options.value = prefs.options.value.copy(reduced = true, history = false, saveReceivedPng = saveReceivedPng)
             val identity = androidIdentity()
             val offer = CompletableDeferred<Incoming>()
             LocalServer(identity, "test", InetAddress.getByName("127.0.0.1"), 0, {}, offer::complete,
@@ -202,7 +202,7 @@ class DeviceTest {
         val video = assets.open("blue.mp4").use { it.stage(File(dir, "video"), "$name.mp4", "video/mp4") }
         val parts = listOf(jpg, video)
         val frame = receiveLocally(Outgoing(jpg.file, jpg.entry.name, originals = parts,
-            encodedSize = parts.sumOf { it.entry.size }))
+            encodedSize = parts.sumOf { it.entry.size }), saveReceivedPng = true)
         assertNull(frame.cover)
         assertTrue(frame.encodedCopies.isEmpty())
         assertEquals(2, (frame.original as FilePreview.Collage).tiles.size)
@@ -213,6 +213,24 @@ class DeviceTest {
         }
         checkAlbum(frame.saved.first(), "YajuDrop")
         checkAlbum(frame.saved.last(), "YajuDrop", video = true)
+    }
+
+    @Test fun receiveWithoutSavingPngStillRestoresOriginal() {
+        val id = UUID.randomUUID().toString()
+        val part = "original".byteInputStream().stage(File(dir, "source"), "$id.txt", "text/plain")
+        val png = File(dir, "$id.png")
+        Preset.MUR.png(context).use { base ->
+            png.outputStream().use { OpenYjtp.encode(base, Preset.MUR.id, listOf(part), it) }
+        }
+        val frame = receiveLocally(Outgoing(png, png.name))
+        assertTrue(frame.encodedCopies.isEmpty())
+        val saved = frame.saved.single()
+        assertEquals(part.entry.name, saved.name)
+        assertEquals("original", context.contentResolver.openInputStream(saved.uri)!!.bufferedReader().use { it.readText() })
+        context.contentResolver.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf("_id"), "relative_path=? AND _display_name=?", arrayOf(downloadFolder(true), png.name), null)!!.use {
+            assertEquals(0, it.count)
+        }
     }
 
     @Test fun receiveBundlePreservesContainerAndExpandsDocuments() {
@@ -236,7 +254,7 @@ class DeviceTest {
         Preset.MUR.png(context).use { base ->
             png.outputStream().use { OpenYjtp.encode(base, Preset.MUR.id, parts, it) }
         }
-        val frame = receiveLocally(Outgoing(png, png.name))
+        val frame = receiveLocally(Outgoing(png, png.name), saveReceivedPng = true)
         val archive = frame.encodedCopies.single()
         assertEquals(png.name, archive.name)
         assertEquals(parts.map { it.entry.name }, frame.saved.map { it.name })

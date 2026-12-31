@@ -16,6 +16,7 @@ import jp.linkserver.yajudrop.data.Preset
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.Output
 import jp.linkserver.yajudrop.data.Storage
+import jp.linkserver.yajudrop.session.Preferences
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -63,6 +64,21 @@ class StorageRecoveryTest {
 
     private fun pending() = journal.getStringSet("uris", emptySet()).orEmpty()
     private fun output() = Output(File(dir, "data").apply { writeText(token) }, "$token.bin", BINARY, false)
+
+    @Test fun receivedPngSettingStartsOffAndIgnoresOldSendPreference() {
+        val isolated = object : ContextWrapper(app) {
+            override fun getSharedPreferences(name: String, mode: Int) = journal
+        }
+        assertFalse(Preferences(isolated).options.value.saveReceivedPng)
+        journal.edit().putBoolean("retain", true).apply()
+        val prefs = Preferences(isolated)
+        assertFalse(prefs.options.value.saveReceivedPng)
+        prefs.update(prefs.options.value.copy(saveReceivedPng = true))
+        assertTrue(Preferences(isolated).options.value.saveReceivedPng)
+        assertFalse(journal.contains("retain"))
+        prefs.update(prefs.options.value.copy(saveReceivedPng = false))
+        assertFalse(Preferences(isolated).options.value.saveReceivedPng)
+    }
 
     @Test fun incorrectReceivedDigestRollsBackTheEntireBatch() {
         val valid = output().copy(expectedSha256 = sha().digest(token.toByteArray()))

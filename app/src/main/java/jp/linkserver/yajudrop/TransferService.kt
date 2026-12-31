@@ -103,7 +103,7 @@ class TransferService : Service() {
                     val summary = NotificationCompat.Builder(this, "transfers")
                         .setSmallIcon(R.drawable.ic_drop)
                         .setContentTitle(getString(result.statusRes))
-                        .setContentText(result.error ?: result.note ?: result.title)
+                        .setContentText(result.error ?: result.title)
                         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                         .setContentIntent(openApp()).setAutoCancel(true)
                     result.saved.singleOrNull()?.let { file ->

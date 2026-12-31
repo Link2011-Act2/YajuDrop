@@ -26,7 +26,7 @@ data class Options(
     val route: Route = Route.LAN,
     val automatic: Boolean = true,
     val history: Boolean = true,
-    val retainPng: Boolean = false,
+    val saveReceivedPng: Boolean = false,
     val plainExternal: Boolean = false,
 )
 
@@ -52,7 +52,7 @@ class Preferences(context: Context) {
         automatic = prefs.getBoolean("automatic", true),
         history = prefs.getBoolean("history", true),
         plainExternal = prefs.getBoolean("plainExternal", false),
-        retainPng = prefs.getBoolean("retain", false),
+        saveReceivedPng = prefs.getBoolean("saveReceivedPng", false),
     ))
     val records = MutableStateFlow(runCatching {
         val data = JSONArray(prefs.getString("records", "[]"))
@@ -81,7 +81,8 @@ class Preferences(context: Context) {
             putString("route", value.route.name)
             putBoolean("automatic", value.automatic)
             putBoolean("history", value.history)
-            putBoolean("retain", value.retainPng)
+            putBoolean("saveReceivedPng", value.saveReceivedPng)
+            remove("retain")
             remove("quickShare")
         }
     }

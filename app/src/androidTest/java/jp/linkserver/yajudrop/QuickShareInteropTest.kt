@@ -309,7 +309,7 @@ class QuickShareInteropTest {
         val before = receivedRows()
         var restoring = false
         try {
-            app.prefs.update(options.copy(history = false, retainPng = false))
+            app.prefs.update(options.copy(history = false))
             rule.onNodeWithText("変換").performClick()
             rule.onNodeWithText("元に戻す").performClick()
             rule.onNodeWithText("PNGを選ぶ").performScrollTo().performClick()
@@ -474,7 +474,7 @@ class QuickShareInteropTest {
             rule.runOnUiThread {
                 app.prefs.update(options.copy(alias = alias, automatic = automatic, route = Route.LAN,
                     preset = args.getString("preset")?.let(Preset::valueOf) ?: Preset.MUR,
-                    history = false, retainPng = false))
+                    history = false, saveReceivedPng = false))
             }
             rule.waitForIdle()
             rule.waitUntil(30_000) {

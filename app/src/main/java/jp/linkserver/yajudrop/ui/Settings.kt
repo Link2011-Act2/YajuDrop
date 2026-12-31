@@ -51,8 +51,9 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
                 SettingsNavigationItem(stringResource(R.string.actor), { go(Page.PRESETS) }, summary = stringResource(options.preset.titleRes),
                     leadingContent = { PresetPreview(options.preset, Modifier.height(44.dp).clip(MaterialTheme.shapes.small)) })
             }
-            item("png") {
-                SettingsSwitchItem(stringResource(R.string.retain_png), options.retainPng, { update(options.copy(retainPng = it)) },
+            item("receivedPng") {
+                SettingsSwitchItem(stringResource(R.string.save_received_png), options.saveReceivedPng,
+                    { update(options.copy(saveReceivedPng = it)) },
                     summary = downloadFolder(true))
             }
             item("dir") { SettingsInfoItem(stringResource(R.string.received_folder), summary = downloadFolder(false)) }

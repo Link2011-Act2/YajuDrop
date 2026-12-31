@@ -115,7 +115,7 @@
     <string name="manual_route_summary">送信画面で選択</string>
     <string name="plain_external">臭み消しモード</string>
     <string name="plain_external_summary">YajuDrop以外にはPNGに変換せず送信</string>
-    <string name="retain_png">送信したPNGも保存</string>
+    <string name="save_received_png">受信した男優も保存</string>
     <string name="received_folder">受信ファイルの保存先</string>
     <string name="record_history">履歴を残す</string>
     <string name="nearby_and_quick">Nearby・Quick Share</string>
@@ -166,7 +166,6 @@
     <string name="transfer_failed">転送できません。接続を確認してください</string>
     <string name="restore_failed">復元できません。ファイルを確認してください</string>
     <string name="process_failed">ファイルを処理できません</string>
-    <string name="png_not_saved">この端末にPNGを保存できませんでした</string>
     <string name="open_failed">ファイルを開けません</string>
     <string name="share_failed">ファイルを共有できません</string>
     <string name="copy_failed">コピーできませんでした</string>
