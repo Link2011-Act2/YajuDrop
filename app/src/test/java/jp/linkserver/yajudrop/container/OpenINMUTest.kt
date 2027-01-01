@@ -13,9 +13,9 @@ import java.util.zip.*
 import javax.imageio.ImageIO
 import kotlin.random.Random
 
-class OpenYjtpTest {
+class OpenINMUTest {
     @get:Rule val temp = TemporaryFolder()
-    private val magic = "YJTP114514".toByteArray(Charsets.US_ASCII)
+    private val magic = "INMU114514".toByteArray(Charsets.US_ASCII)
     private val base by lazy {
         val rgb = BufferedImage(11, 7, BufferedImage.TYPE_INT_RGB)
         rgb.setRGB(5, 2, 0xabcdef)
@@ -25,13 +25,13 @@ class OpenYjtpTest {
     private fun file(name: String, data: ByteArray = byteArrayOf(), mime: String = "application/octet-stream") =
         data.inputStream().stage(temp.newFile(), name, mime)
     private fun encode(vararg files: Part) = ByteArrayOutputStream().also {
-        OpenYjtp.encode(base.inputStream(), "future-01", files.toList(), it)
+        OpenINMU.encode(base.inputStream(), "future-01", files.toList(), it)
     }.toByteArray()
     private fun decode(data: ByteArray) =
-        OpenYjtp.decode(data.inputStream(), File(temp.newFolder(), "out"))
+        OpenINMU.decode(data.inputStream(), File(temp.newFolder(), "out"))
     private fun rejects(data: ByteArray) {
         val dir = File(temp.newFolder(), "out")
-        assertThrows(IOException::class.java) { OpenYjtp.decode(data.inputStream(), dir) }
+        assertThrows(IOException::class.java) { OpenINMU.decode(data.inputStream(), dir) }
         assertFalse(dir.exists())
     }
 
@@ -47,7 +47,7 @@ class OpenYjtpTest {
         val mixed = resolveInputs(listOf(plain, wrapped, empty), Action.RECEIVE, {}, {}) { index, png, remaining ->
             assertEquals(1, index)
             assertEquals(MAX_FILES - 1, remaining)
-            png.file.inputStream().use { OpenYjtp.decode(it, File(temp.newFolder(), "out")) }
+            png.file.inputStream().use { OpenINMU.decode(it, File(temp.newFolder(), "out")) }
         }
         assertEquals(listOf("normal.png", "one", "two", "empty.txt"), mixed.map { it.entry.name })
         assertArrayEquals(base, mixed[0].file.readBytes())
@@ -59,7 +59,7 @@ class OpenYjtpTest {
         for ((part, action) in listOf(truncated to Action.RECEIVE, file("plain.png", base) to Action.EXTRACT)) {
             assertThrows(IOException::class.java) {
                 resolveInputs(listOf(part), action, {}, { fail("Unexpected pass-through") }) { _, png, _ ->
-                    png.file.inputStream().use { OpenYjtp.decode(it, File(temp.newFolder(), "out")) }
+                    png.file.inputStream().use { OpenINMU.decode(it, File(temp.newFolder(), "out")) }
                 }
             }
         }
@@ -67,7 +67,7 @@ class OpenYjtpTest {
 
     @Test fun offeredLengthMatchesActualContainer() {
         fun check(vararg parts: Part) {
-            val expected = OpenYjtp.encodedSize(base.size.toLong(), "future-01", parts.toList())
+            val expected = OpenINMU.encodedSize(base.size.toLong(), "future-01", parts.toList())
             assertEquals(expected, encode(*parts).size.toLong())
         }
         val empty = file("空")
@@ -80,17 +80,30 @@ class OpenYjtpTest {
 
     @Test fun originalPngAndEarlyIdentity() {
         val data = encode(file("a", Random.nextBytes(2 * SLICE)))
-        assertTrue(OpenYjtp.marked(data))
+        assertTrue(OpenINMU.marked(data))
+        assertEquals("inMu", String(data, 37, 4, Charsets.US_ASCII))
         assertArrayEquals(magic, data.copyOfRange(46, 56))
         assertArrayEquals(byteArrayOf(1, 0, 0, 1, 0, 9), data.copyOfRange(56, 62))
         val prefix = data.inputStream()
-        assertEquals(Header("future-01", 1), OpenYjtp.peek(prefix))
+        assertEquals(Header("future-01", 1), OpenINMU.peek(prefix))
         assertEquals(75, data.size - prefix.available())
-        assertEquals("a", OpenYjtp.peekEntries(data.inputStream()).single().name)
+        assertEquals("a", OpenINMU.peekEntries(data.inputStream()).single().name)
         val preview = ByteArrayOutputStream()
-        OpenYjtp.display(data.inputStream(), preview)
+        OpenINMU.display(data.inputStream(), preview)
         assertArrayEquals(base, preview.toByteArray())
         assertEquals(0xabcdef, ImageIO.read(data.inputStream()).getRGB(5, 2) and 0xffffff)
+    }
+
+    @Test fun aDifferentPrivateChunkDoesNotIdentifyAContainerEvenWithMatchingMagic() {
+        val data = encode(file("a"))
+        val size = ByteBuffer.wrap(data).getInt(33)
+        val first = ByteArrayOutputStream().also {
+            DataOutputStream(it).chunk("xxXx", data.copyOfRange(41, 41 + size))
+        }
+        first.toByteArray().copyInto(data, 33)
+        assertFalse(OpenINMU.marked(data))
+        assertThrows(InvalidContainer::class.java) { OpenINMU.peek(data.inputStream()) }
+        rejects(data)
     }
 
     @Test fun probingAStreamNeverConsumesThePrefix() {
@@ -98,31 +111,31 @@ class OpenYjtpTest {
         for (size in 0..42) {
             val bytes = wrapped.copyOf(size)
             val input = bytes.inputStream().buffered(5)
-            assertEquals(size >= 41, OpenYjtp.marked(input))
-            assertEquals(size >= 41, OpenYjtp.marked(input))
+            assertEquals(size >= 41, OpenINMU.marked(input))
+            assertEquals(size >= 41, OpenINMU.marked(input))
             assertArrayEquals(bytes, input.readBytes())
         }
         val ordinary = base.inputStream().buffered(5)
-        assertFalse(OpenYjtp.marked(ordinary))
+        assertFalse(OpenINMU.marked(ordinary))
         assertArrayEquals(base, ordinary.readBytes())
         val source = wrapped.inputStream().buffered(5)
-        assertTrue(OpenYjtp.marked(source))
-        assertEquals(Header("future-01", 1), OpenYjtp.peek(source))
+        assertTrue(OpenINMU.marked(source))
+        assertEquals(Header("future-01", 1), OpenINMU.peek(source))
     }
 
     @Test fun longestPresetFitsTheEarlyHeaderAndRoundTrips() {
         val preset = "p".repeat(64)
         val data = ByteArrayOutputStream().also {
-            OpenYjtp.encode(base.inputStream(), preset, listOf(file("a"), file("b")), it)
+            OpenINMU.encode(base.inputStream(), preset, listOf(file("a"), file("b")), it)
         }.toByteArray()
         assertArrayEquals(magic, data.copyOfRange(46, 56))
         assertArrayEquals(byteArrayOf(1, 1, 0, 2, 0, 64), data.copyOfRange(56, 62))
         val prefix = data.inputStream()
-        assertEquals(Header(preset, 2), OpenYjtp.peek(prefix))
+        assertEquals(Header(preset, 2), OpenINMU.peek(prefix))
         assertEquals(130, data.size - prefix.available())
-        assertThrows(IOException::class.java) { OpenYjtp.peek(data.copyOf(129).inputStream()) }
-        assertEquals(listOf("a", "b"), OpenYjtp.peekEntries(data.inputStream()).map { it.name })
-        assertEquals(Header(preset, 2), OpenYjtp.display(data.inputStream(), ByteArrayOutputStream()))
+        assertThrows(IOException::class.java) { OpenINMU.peek(data.copyOf(129).inputStream()) }
+        assertEquals(listOf("a", "b"), OpenINMU.peekEntries(data.inputStream()).map { it.name })
+        assertEquals(Header(preset, 2), OpenINMU.display(data.inputStream(), ByteArrayOutputStream()))
         assertEquals(listOf("a", "b"), decode(data).map { it.entry.name })
         assertThrows(InvalidContainer::class.java) { Header(preset + "p", 2) }
     }
@@ -131,11 +144,11 @@ class OpenYjtpTest {
         val data = encode(file("a"))
         for (offset in magic.indices) {
             val changed = mutate(data, 0) { it[5 + offset]++ }
-            assertTrue(OpenYjtp.marked(changed))
-            assertThrows(InvalidContainer::class.java) { OpenYjtp.peek(changed.inputStream()) }
-            assertThrows(InvalidContainer::class.java) { OpenYjtp.peekEntries(changed.inputStream()) }
+            assertTrue(OpenINMU.marked(changed))
+            assertThrows(InvalidContainer::class.java) { OpenINMU.peek(changed.inputStream()) }
+            assertThrows(InvalidContainer::class.java) { OpenINMU.peekEntries(changed.inputStream()) }
             assertThrows(InvalidContainer::class.java) {
-                OpenYjtp.display(changed.inputStream(), ByteArrayOutputStream())
+                OpenINMU.display(changed.inputStream(), ByteArrayOutputStream())
             }
             rejects(changed)
         }
@@ -143,7 +156,7 @@ class OpenYjtpTest {
 
     @Test fun markerNeedsFullSignatureAndColorChunksAreChecked() {
         val data = encode(file("document", byteArrayOf(1)))
-        assertFalse(OpenYjtp.marked(data.clone().apply { this[1] = 0 }))
+        assertFalse(OpenINMU.marked(data.clone().apply { this[1] = 0 }))
         val offset = data.asList().windowed(4).indexOf("IDAT".toByteArray().toList()) - 4
         fun insert(vararg values: ByteArray): ByteArray {
             val chunks = ByteArrayOutputStream().also { out ->
@@ -197,8 +210,8 @@ class OpenYjtpTest {
         }
         val original = input.stage(temp.newFile(), "large", "application/octet-stream")
         val png = temp.newFile()
-        png.outputStream().use { OpenYjtp.encode(base.inputStream(), "mur", listOf(original), it) }
-        val result = png.inputStream().use { OpenYjtp.decode(it, File(temp.root, "result")) }.single()
+        png.outputStream().use { OpenINMU.encode(base.inputStream(), "mur", listOf(original), it) }
+        val result = png.inputStream().use { OpenINMU.decode(it, File(temp.root, "result")) }.single()
         result.file.inputStream().use { restored ->
             original.file.inputStream().use { source ->
                 val a = ByteArray(BLOCK)
@@ -227,7 +240,7 @@ class OpenYjtpTest {
         var i = 8
         while (i < data.size) {
             val size = buf.getInt(i)
-            if (buf.getInt(i + 4) == 0x796a5470 && data[i + 8].toInt() == kind) {
+            if (String(data, i + 4, 4, Charsets.US_ASCII) == "inMu" && data[i + 8].toInt() == kind) {
                 val body = data.copyOfRange(i + 8, i + 8 + size)
                 change(body)
                 val chunk = ByteArrayOutputStream().also { DataOutputStream(it).chunk(PRIVATE, body) }

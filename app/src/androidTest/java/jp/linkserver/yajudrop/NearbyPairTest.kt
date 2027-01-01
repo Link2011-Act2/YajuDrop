@@ -50,7 +50,7 @@ class NearbyPairTest {
         }
         try {
             val part = key!!.byteInputStream().stage(File(dir, "fixture"), "test.txt", "text/plain")
-            file.outputStream().use { OpenYjtp.encode(Preset.MUR.png(context), Preset.MUR.id, listOf(part), it) }
+            file.outputStream().use { OpenINMU.encode(Preset.MUR.png(context), Preset.MUR.id, listOf(part), it) }
             runBlocking {
                 radio.start()
                 val began = elapsedRealtime()

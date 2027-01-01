@@ -37,12 +37,12 @@ class LargeContainerTest {
             val second = byteArrayOf(13, 10).inputStream().stage(File(dir, "small"), "末尾.txt", "text/plain")
             val png = File(dir, "out.png")
             png.outputStream().buffered(BLOCK).use {
-                OpenYjtp.encode(Preset.MUR.png(app), Preset.MUR.id, listOf(first, second), it)
+                OpenINMU.encode(Preset.MUR.png(app), Preset.MUR.id, listOf(first, second), it)
             }
             assertTrue(png.length() > size)
             source.delete()
             val files = png.inputStream().buffered(BLOCK).use {
-                OpenYjtp.decode(it, File(dir, "restored"))
+                OpenINMU.decode(it, File(dir, "restored"))
             }
             assertEquals(2, files.size)
             assertEquals(size, files.first().file.length())
@@ -82,12 +82,12 @@ class LargeContainerTest {
             val item = source.stage(File(dir, "in"), "large.bin", "application/octet-stream")
             val out = File(dir, "out.png")
             val preset = Preset.MUR
-            out.outputStream().use { OpenYjtp.encode(preset.png(app), preset.id, listOf(item), it) }
+            out.outputStream().use { OpenINMU.encode(preset.png(app), preset.id, listOf(item), it) }
             assertTrue(out.length() > size)
             assertTrue(Previews(app).actual(out).sameAs(preset.image(app)))
             item.file.delete()
             val part = out.inputStream().buffered(BLOCK).use {
-                OpenYjtp.decode(it, File(dir, "restored")).single()
+                OpenINMU.decode(it, File(dir, "restored")).single()
             }
             assertEquals(size, part.file.length())
             assertArrayEquals(item.entry.sha256, part.entry.sha256)

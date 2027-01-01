@@ -125,9 +125,9 @@ class StorageRecoveryTest {
         }
         val png = File(dir, "container.png")
         Preset.MUR.png(app).use { cover ->
-            png.outputStream().use { OpenYjtp.encode(cover, Preset.MUR.id, parts, it) }
+            png.outputStream().use { OpenINMU.encode(cover, Preset.MUR.id, parts, it) }
         }
-        val extracted = png.inputStream().use { OpenYjtp.decode(it, File(dir, "restored")) }
+        val extracted = png.inputStream().use { OpenINMU.decode(it, File(dir, "restored")) }
         assertEquals(2, extracted.size)
         val rows = publish(extracted.map { Output(it.file, it.entry.name, it.entry.mime, false) } +
             Output(png, "$token.png", "image/png", true))

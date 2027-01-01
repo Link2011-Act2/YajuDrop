@@ -6,7 +6,7 @@ import java.util.zip.CRC32
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 
-internal const val PRIVATE = "yjTp"
+internal const val PRIVATE = "inMu"
 private const val IMAGE_LIMIT = 8 * SLICE
 private val signature = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
 

@@ -4,7 +4,8 @@ import java.io.*
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 
-object OpenYjtp {
+/** Open Image-Nested Multi-file Unit (OpenINMU), version 1. */
+object OpenINMU {
     private const val PREFIX_BYTES = 41 // PNG signature, IHDR, next length and chunk type
     private fun PngReader.headerBytes() = record(0, Manifest.maxHeaderBytes, 0)
 

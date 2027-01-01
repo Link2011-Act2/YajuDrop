@@ -7,7 +7,7 @@ import android.os.SystemClock
 import android.system.Os
 import com.google.android.gms.nearby.connection.*
 import jp.linkserver.yajudrop.R
-import jp.linkserver.yajudrop.container.OpenYjtp
+import jp.linkserver.yajudrop.container.OpenINMU
 import jp.linkserver.yajudrop.container.stage
 import jp.linkserver.yajudrop.container.pump
 import jp.linkserver.yajudrop.data.transferSpace
@@ -268,7 +268,7 @@ internal class ShareSession(
         val files = intro.files.map { incoming.getValue(it.payloadId) }
         withContext(Dispatchers.IO) {
             // Hash the scoped-storage stream while copying it. The private copy can
-            // then be used as the input to OpenYJTP without staging it a second time.
+            // then be used as the input to OpenINMU without staging it a second time.
             var copied = 0L
             var reported = SystemClock.elapsedRealtime()
             intro.files.forEachIndexed { index, meta ->
@@ -335,7 +335,7 @@ internal class ShareSession(
 
     private fun reportCover(prefix: ByteArray) {
         val preset = try {
-            if (OpenYjtp.marked(prefix)) OpenYjtp.peek(prefix.inputStream()).preset else null
+            if (OpenINMU.marked(prefix)) OpenINMU.peek(prefix.inputStream()).preset else null
         } catch (_: IOException) {
             return // Keep the neutral preview. Full validation will reject the damaged PNG.
         }

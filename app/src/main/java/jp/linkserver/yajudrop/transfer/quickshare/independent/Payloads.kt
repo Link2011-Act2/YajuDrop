@@ -2,7 +2,7 @@ package jp.linkserver.yajudrop.transfer.quickshare.independent
 
 import com.google.protobuf.CodedOutputStream
 import jp.linkserver.yajudrop.container.Entry
-import jp.linkserver.yajudrop.container.OpenYjtp
+import jp.linkserver.yajudrop.container.OpenINMU
 import jp.linkserver.yajudrop.container.Part
 import jp.linkserver.yajudrop.container.sha
 import jp.linkserver.yajudrop.transfer.TransferEvents
@@ -143,7 +143,7 @@ internal class ReceivingFiles(
             prefix.write(bytes.buffer, bytes.start, minOf(256 - prefix.size(), bytes.size))
             if (prefix.size() == 256 || chunk.last) {
                 val sample = prefix.toByteArray()
-                if (OpenYjtp.marked(sample)) runCatching { OpenYjtp.peek(sample.inputStream()).preset }
+                if (OpenINMU.marked(sample)) runCatching { OpenINMU.peek(sample.inputStream()).preset }
                     .getOrNull()?.let(events::preset)
             }
         }

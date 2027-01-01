@@ -34,7 +34,7 @@ def chunk(source):
 
 
 def record(data, kind, index):
-    check(data[:5] == struct.pack(">BI", kind, index), "unexpected yjTp record")
+    check(data[:5] == struct.pack(">BI", kind, index), "unexpected inMu record")
     return data[5:]
 
 
@@ -44,11 +44,11 @@ def metadata(source, sizes, preset):
     digest = hashlib.sha256()
     for kind in (0, 1):
         name, data = chunk(source)
-        check(name == b"yjTp", "missing OpenYJTP metadata")
+        check(name == b"inMu", "missing OpenINMU metadata")
         body = record(data, kind, 0)
         digest.update(body)
         if kind == 0:
-            header = b"YJTP114514" + struct.pack(">BBHH", 1, len(sizes) > 1, len(sizes), len(preset))
+            header = b"INMU114514" + struct.pack(">BBHH", 1, len(sizes) > 1, len(sizes), len(preset))
             check(body == header + preset, "wrong format, count or preset")
     manifest = io.BytesIO(body)
     entries = []
@@ -69,7 +69,7 @@ def slices(source, digest):
     idat = False
     while True:
         name, data = chunk(source)
-        if name != b"yjTp":
+        if name != b"inMu":
             check(not sequence and name != b"IEND", "missing or interrupted payload")
             idat |= name == b"IDAT"
             image += len(data) + 12
@@ -157,7 +157,7 @@ def verify(source, sizes, preset):
             checksum = zlib.crc32(data, checksum)
         check(content.digest() == sha and checksum == crc, f"bad digest for file {index}")
 
-    # Finish the generator to check every CRC, the yjTp footer and IEND.
+    # Finish the generator to check every CRC, the inMu footer and IEND.
     directory = bytearray(tail)
     for block in blocks:
         directory.extend(block)

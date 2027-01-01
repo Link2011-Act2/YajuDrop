@@ -8,7 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Size
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.scale
-import jp.linkserver.yajudrop.container.OpenYjtp
+import jp.linkserver.yajudrop.container.OpenINMU
 import jp.linkserver.yajudrop.container.Part
 import jp.linkserver.yajudrop.container.pump
 import kotlinx.coroutines.CancellationException
@@ -85,7 +85,7 @@ class Previews(private val context: Context, private val checkActive: () -> Unit
 
     private fun actual(input: InputStream): Bitmap {
         val display = ByteArrayOutputStream()
-        OpenYjtp.display(input, display)
+        OpenINMU.display(input, display)
         val bytes = display.toByteArray()
         return checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
     }
@@ -94,11 +94,11 @@ class Previews(private val context: Context, private val checkActive: () -> Unit
         val ext = name.substringAfterLast('.', "").lowercase()
         val bitmap = try {
             // ImageDecoder can map the entire file. A restored original can itself
-            // be a multi-gigabyte OpenYJTP PNG. Only decode its display plane.
+            // be a multi-gigabyte OpenINMU PNG. Only decode its display plane.
             if (mime == "image/png" || ext == "png") {
                 val stream = if (file == null) resolver.openInputStream(checkNotNull(uri)) else file.inputStream()
                 stream?.buffered()?.use { input ->
-                    if (OpenYjtp.marked(input)) return FilePreview.Image(actual(input))
+                    if (OpenINMU.marked(input)) return FilePreview.Image(actual(input))
                 }
             }
             when {

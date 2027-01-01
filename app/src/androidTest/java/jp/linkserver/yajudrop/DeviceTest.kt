@@ -78,13 +78,13 @@ class DeviceTest {
         Preset.entries.forEach { preset ->
             val png = File(dir, preset.id)
             png.outputStream().use { out ->
-                preset.png(context).use { OpenYjtp.encode(it, preset.id, items, out) }
+                preset.png(context).use { OpenINMU.encode(it, preset.id, items, out) }
             }
             val original = preset.image(context)
             assertEquals(preset.id, original.width.toFloat() / original.height, preset.aspectRatio, .00001f)
             assertTrue(preset.id, original.sameAs(preview.actual(png)))
             assertTrue(preset.id, original.sameAs(BitmapFactory.decodeFile(png.path)))
-            val restored = png.inputStream().use { OpenYjtp.decode(it, File(dir, "out-${preset.id}")) }
+            val restored = png.inputStream().use { OpenINMU.decode(it, File(dir, "out-${preset.id}")) }
             assertArrayEquals(data, restored[0].file.readBytes())
             assertEquals(0L, restored[1].file.length())
         }
@@ -95,7 +95,7 @@ class DeviceTest {
         val inner = "二重の表紙".byteInputStream().stage(File(dir, "data"), "text.txt", "text/plain")
         val png = File(dir, "nested")
         png.outputStream().use { out ->
-            Preset.MUR.png(context).use { OpenYjtp.encode(it, "mur", listOf(inner), out) }
+            Preset.MUR.png(context).use { OpenINMU.encode(it, "mur", listOf(inner), out) }
         }
         val nested = png.inputStream().use { it.stage(File(dir, "copy"), "image.png", "image/png") }
         assertTrue(Preset.MUR.image(context).sameAs(preview.part(nested).image()))
@@ -137,7 +137,7 @@ class DeviceTest {
     @Test fun sharePngAsAnUnmodifiedFile() {
         val file = File(dir, "container.png")
         val part = "test".byteInputStream().stage(File(dir, "in"), "test.txt", "text/plain")
-        file.outputStream().use { OpenYjtp.encode(Preset.MUR.png(context), "mur", listOf(part), it) }
+        file.outputStream().use { OpenINMU.encode(Preset.MUR.png(context), "mur", listOf(part), it) }
         val saved = Storage(context).save(listOf(Output(file, "yd-${UUID.randomUUID()}.png", "image/png", true)),
             { _, _ -> }, {})
         cleanup += saved
@@ -146,7 +146,7 @@ class DeviceTest {
         assertEquals("application/octet-stream", intent.type)
         val uri = intent.clipData!!.getItemAt(0).uri
         assertEquals(saved.single().uri, uri)
-        val result = context.contentResolver.openInputStream(uri)!!.use { OpenYjtp.decode(it, File(dir, "out")) }
+        val result = context.contentResolver.openInputStream(uri)!!.use { OpenINMU.decode(it, File(dir, "out")) }
         assertEquals("test", result.single().file.readText())
     }
 
@@ -220,7 +220,7 @@ class DeviceTest {
         val part = "original".byteInputStream().stage(File(dir, "source"), "$id.txt", "text/plain")
         val png = File(dir, "$id.png")
         Preset.MUR.png(context).use { base ->
-            png.outputStream().use { OpenYjtp.encode(base, Preset.MUR.id, listOf(part), it) }
+            png.outputStream().use { OpenINMU.encode(base, Preset.MUR.id, listOf(part), it) }
         }
         val frame = receiveLocally(Outgoing(png, png.name))
         assertTrue(frame.encodedCopies.isEmpty())
@@ -252,7 +252,7 @@ class DeviceTest {
         )
         val png = File(dir, "$name.png")
         Preset.MUR.png(context).use { base ->
-            png.outputStream().use { OpenYjtp.encode(base, Preset.MUR.id, parts, it) }
+            png.outputStream().use { OpenINMU.encode(base, Preset.MUR.id, parts, it) }
         }
         val frame = receiveLocally(Outgoing(png, png.name), saveReceivedPng = true)
         val archive = frame.encodedCopies.single()

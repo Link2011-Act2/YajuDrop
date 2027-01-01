@@ -250,7 +250,7 @@ class ForegroundReceiverTest {
                     cleanup += result.encodedCopies
                     assertEquals(result.error, Phase.DONE, result.phase)
                     assertTrue(result.encodedCopies.isEmpty())
-                    val restored = wire.file.inputStream().use { OpenYjtp.decode(it, File(dir, "restored")) }
+                    val restored = wire.file.inputStream().use { OpenINMU.decode(it, File(dir, "restored")) }
                     assertEquals("Quick Share", restored.single().file.readText())
                     app.contentResolver.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                         arrayOf("_id"), "relative_path=? AND _display_name=?",
@@ -291,7 +291,7 @@ class ForegroundReceiverTest {
         try {
             val item = marker.byteInputStream().stage(File(dir, "source"), "$nonce.txt", "text/plain")
             png.outputStream().use { output ->
-                Preset.MUR.png(app).use { OpenYjtp.encode(it, Preset.MUR.id, listOf(item), output) }
+                Preset.MUR.png(app).use { OpenINMU.encode(it, Preset.MUR.id, listOf(item), output) }
             }
             val selected = Storage(app).save(listOf(Output(item.file, "selected-$nonce.txt", "text/plain", false)),
                 { _, _ -> }, {}).single()

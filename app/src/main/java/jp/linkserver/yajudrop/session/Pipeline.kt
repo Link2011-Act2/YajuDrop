@@ -136,7 +136,7 @@ internal class Pipeline(
         val png = Output(File(dir, "encoded.png"), pngName(), "image/png", true)
         meter.phase(Phase.CONNECT) { it.copy(original = preview) }
         val base = request.preset.png(context).use { it.readBytes() } // bounded built-in cover only
-        val size = OpenYjtp.encodedSize(base.size.toLong(), request.preset.id, wrapped)
+        val size = OpenINMU.encodedSize(base.size.toLong(), request.preset.id, wrapped)
         val payload = Outgoing(png.file, png.name, encodedSize = size) {
             linkTrace { "approved encoding start" }
             encode(wrapped, preview, png, base)
@@ -175,7 +175,7 @@ internal class Pipeline(
             it.copy(original = preview, cover = base, title = parts.first().entry.name.displayFileName(), count = parts.size)
         }
         file.outputStream().buffered(BLOCK).use { out ->
-            (coverPng?.inputStream() ?: preset.png(context)).use { OpenYjtp.encode(it, preset.id, parts, out, progress) }
+            (coverPng?.inputStream() ?: preset.png(context)).use { OpenINMU.encode(it, preset.id, parts, out, progress) }
         }
         parts.forEach { it.file.delete() }
         showPng(file)
@@ -209,7 +209,7 @@ internal class Pipeline(
             val file = input.file
             val actual = try { previews.actual(file) } catch (_: Exception) { throw InvalidContainer() }
             if (firstCover == null) firstCover = actual
-            val entries = file.inputStream().buffered().use(OpenYjtp::peekEntries)
+            val entries = file.inputStream().buffered().use(OpenINMU::peekEntries)
             // A bundle temporarily holds both the STORED archive and its extracted files.
             // Its manifest cannot legitimately describe more content than the PNG contains.
             val content = entries.sumOf { it.size }
@@ -220,7 +220,7 @@ internal class Pipeline(
                 it.copy(cover = actual, title = entries.first().name.displayFileName(), count = entries.size)
             }
             val parts = file.inputStream().buffered(BLOCK).use {
-                OpenYjtp.decode(it, File(dir, "out-$i"), progress) { bytes, total ->
+                OpenINMU.decode(it, File(dir, "out-$i"), progress) { bytes, total ->
                     if (frame.value?.phase != Phase.EXPAND) meter.phase(Phase.EXPAND)
                     progress(bytes, total)
                 }
@@ -289,7 +289,7 @@ internal inline fun resolveInputs(
         checkActive()
         val remaining = MAX_FILES - restored.size
         if (remaining <= 0) throw InvalidContainer()
-        if (action == Action.RECEIVE && !part.file.inputStream().buffered().use(OpenYjtp::marked)) {
+        if (action == Action.RECEIVE && !part.file.inputStream().buffered().use(OpenINMU::marked)) {
             restored += part
             onOrdinary()
         } else {

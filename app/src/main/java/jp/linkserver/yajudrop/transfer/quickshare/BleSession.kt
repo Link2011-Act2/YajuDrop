@@ -267,7 +267,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
                     }
                 }.buffered()
                 bounded.mark(256)
-                events.preset(OpenYjtp.peek(bounded).preset)
+                events.preset(OpenINMU.peek(bounded).preset)
                 bounded.reset()
                 part = bounded.stage(file, name, "image/png", size) { activity(); progress(it, fast) }
                 if (part?.entry?.size != size) throw TransferStopped()

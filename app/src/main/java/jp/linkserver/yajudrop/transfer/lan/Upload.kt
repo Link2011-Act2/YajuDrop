@@ -78,13 +78,13 @@ internal class Upload(
             val file = File(folder, "upload-$index")
             val stream = req.body.buffered(BLOCK)
             if (index == 0) {
-                if (OpenYjtp.marked(stream)) {
+                if (OpenINMU.marked(stream)) {
                     stream.mark(256)
-                    val header = OpenYjtp.peek(stream)
+                    val header = OpenINMU.peek(stream)
                     stream.reset()
                     events.preset(header.preset)
                     stream.mark(MAX_MANIFEST + 256)
-                    val entries = OpenYjtp.peekEntries(stream)
+                    val entries = OpenINMU.peekEntries(stream)
                     stream.reset()
                     if (files.size == 1) events.items(entries.first().name, entries.size)
                 }

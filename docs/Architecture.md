@@ -5,7 +5,7 @@ Android APIから分離し、JVM上でもファイルとソケットを使って
 
 | パッケージ | 責務 |
 |---|---|
-| `container` | PNG構文、目録、分割ストリーム、無圧縮ZIP、整合性検証 |
+| `container` | [OpenINMU（Open Image-Nested Multi-file Unit）](OpenINMU.md)のPNG構文、目録、分割ストリーム、無圧縮ZIP、整合性検証 |
 | `data` | 内蔵表紙、プレビュー、SAF、MediaStore、保存名 |
 | `session` | 処理段階、進捗、送信方式、並行受信、設定、履歴 |
 | `transfer/lan` | LocalSend v2の探索とHTTPS、Android Keystore |
@@ -154,7 +154,7 @@ PINを求める相手には入力されたPINをHTTPSで送る。履歴には記
 ## OpenYJTNP
 
 **Open YaJusenpai TraNsfer Protocol** はYajuDrop同士の独自転送プロトコル。
-画面上の方式名はNearby、実装は `OpenYjtnpTransport`。PNGコンテナのOpenYJTPとは役割が異なる。
+画面上の方式名はNearby、実装は `OpenYjtnpTransport`。PNGコンテナのOpenINMUとは役割が異なる。
 Google Play開発者サービスを経由せず、Android 10以降の
 [BLE L2CAP CoC](https://developer.android.com/reference/android/bluetooth/BluetoothAdapter#listenUsingInsecureL2capChannel())
 を直接使う。両端末にBLE広告とL2CAPの対応が必要。
@@ -255,7 +255,7 @@ PIN表示、承認後のPNG生成、保存処理を利用する。
   古い情報を無視して次の接続を試す。転送中断後の再送は新しい接続で先頭から行う。
 - ファイルは承認したID・サイズ・オフセットと照合し、アプリの作業領域に番号で格納する。
   受信中にSHA-256とCRCを計算する。通常のファイルには送信元ハッシュが付くとは限らない。
-  OpenYJTPの復元時は従来どおり格納済みのハッシュと比較する。
+  OpenINMUの復元時は従来どおり格納済みのハッシュと比較する。
 
 通信形式はGoogleの[Nearby Connections](https://github.com/google/nearby/tree/b46d324467981d89ec4fe2b0d680614c0778dbe0/connections/implementation)
 と[UKEY2](https://github.com/google/ukey2/tree/428e5c534a0fbd45fcfa1914f402b7cfd5c872f5)

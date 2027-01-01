@@ -223,7 +223,7 @@ ZIP64を含む3件を送った場合。端末とパスは実際の受信先に�
 adb -s <受信側> exec-out cat "/sdcard/Download/Quick Share/YajuDrop-xxxxxxxx.png" | python tools/check_quick_share.py - 4294967313 0 17
 ```
 
-PNGの全チャンクのCRC、OpenYJTPのヘッダーと連番、全体および各ファイルのSHA-256、
+PNGの全チャンクのCRC、OpenINMUのヘッダーと連番、全体および各ファイルのSHA-256、
 各ファイルのCRCと試験用バイト列を検査する。複数ファイルではZIP64を含む中央ディレクトリの
 名前・サイズ・位置も照合する。ファイルを展開して保存する処理はない。
 標準側のPNGの内容と、送り返したときのAndroidでの復元結果はそれぞれ確認する。

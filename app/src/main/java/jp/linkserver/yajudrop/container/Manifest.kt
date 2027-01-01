@@ -13,7 +13,7 @@ internal const val MAX_MANIFEST = 2 * SLICE
 private const val MAX_PRESET_BYTES = 64
 typealias Progress = (Long, Long) -> Unit
 
-class InvalidContainer(message: String = "Invalid OpenYJTP") : IOException(message)
+class InvalidContainer(message: String = "Invalid OpenINMU") : IOException(message)
 internal fun valid(condition: Boolean) {
     if (!condition) throw InvalidContainer()
 }
@@ -73,7 +73,7 @@ inline fun InputStream.pump(limit: Long, consume: (ByteArray, Int, Long) -> Unit
 }
 
 internal object Manifest {
-    private val magic = "YJTP114514".toByteArray(Charsets.US_ASCII)
+    private val magic = "INMU114514".toByteArray(Charsets.US_ASCII)
     private const val VERSION = 1
     // Magic, version, mode, file count, preset length and preset ID.
     val maxHeaderBytes = magic.size + 1 + 1 + 2 + 2 + MAX_PRESET_BYTES
