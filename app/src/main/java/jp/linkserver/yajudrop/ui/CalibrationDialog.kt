@@ -30,12 +30,12 @@ import jp.linkserver.yajudrop.YajuDrop
 import jp.linkserver.yajudrop.transfer.Route
 import jp.linkserver.yajudrop.transfer.quickshare.CalibrationSignal
 import jp.linkserver.yajudrop.transfer.quickshare.CalibrationLobby
-import jp.linkserver.yajudrop.transfer.quickshare.LogoSignal
 import jp.linkserver.yajudrop.transfer.quickshare.OpenYjtnpTransport
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 
-internal class CalibrationRequest(val invitedBy: Int? = null, val opened: Long = elapsedRealtime())
+internal class CalibrationRequest(val invitedBy: Int? = null, val opened: Long = elapsedRealtime(),
+    val advanced: Boolean = false)
 
 @Composable
 internal fun CalibrationInvitations(signals: Flow<Pair<CalibrationSignal, Long>>, dismissed: MutableSet<Int>,
@@ -49,7 +49,7 @@ internal fun CalibrationInvitations(signals: Flow<Pair<CalibrationSignal, Long>>
             try {
                 signals.collect { (packet, scanned) ->
                     val current = invite
-                    val open = packet.invitation && packet.count <= LogoSignal.MAX_REPLIES
+                    val open = packet.invitation && packet.count < packet.capacity
                     if (current != null && current.host == packet.sender) {
                         if (open) lastSeen = scanned else invite = null
                     } else if (current == null && open && packet.host !in dismissed && window.isWindowFocused) {
@@ -78,9 +78,12 @@ internal fun CalibrationInvitations(signals: Flow<Pair<CalibrationSignal, Long>>
     }
     AlertDialog(onDismissRequest = ::dismiss,
         title = { Text(stringResource(R.string.speaker_invitation)) },
-        text = { Text(stringResource(R.string.speaker_invite_from, offer.name)) },
+        text = { Text(stringResource(if (offer.advanced) R.string.speaker_invite_advanced
+            else R.string.speaker_invite_from, offer.name)) },
         confirmButton = {
-            Button({ dismiss(); join(CalibrationRequest(offer.host)) }) { Text(stringResource(R.string.speaker_join)) }
+            Button({ dismiss(); join(CalibrationRequest(offer.host, advanced = offer.advanced)) }) {
+                Text(stringResource(R.string.speaker_join))
+            }
         },
         dismissButton = { TextButton(::dismiss) { Text(stringResource(R.string.speaker_decline)) } })
 }
@@ -95,16 +98,33 @@ internal fun CalibrationDialog(app: YajuDrop, activity: MainActivity, request: C
         }.getOrDefault(false)
     }
     var denied by remember { mutableStateOf(false) }
+    var microphone by remember { mutableStateOf(activity.checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        microphone = activity.checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED
+        if (microphone) denied = false
+    }
+    val needsMic = request.advanced && !microphone
     var attempt by remember { mutableIntStateOf(0) }
-    val session = remember(link, attempt, warning, request) {
-        if (link != null && supported && warning == null)
-            SpeakerCalibration(link, app, request) else null
+    // A receiver restart changes the radio object, not the speaker's session ID.
+    var retained by remember(request, attempt) { mutableStateOf<SpeakerCalibration?>(null) }
+    LaunchedEffect(request, attempt, link, supported, warning, needsMic) {
+        if (needsMic) return@LaunchedEffect
+        if (retained == null && link != null && supported && warning == null)
+            retained = SpeakerCalibration(link, app, request)
+        retained?.bind(link)
+        if (link != null && warning != null && retained != null) {
+            while (!link.scanning) {
+                delay(3000)
+                app.hub.resumeCalibrationScan()
+            }
+        }
     }
+    val session = retained
     val permission = rememberLauncherForActivityResult(RequestPermission()) {
+        microphone = it
         denied = !it
-        if (it) session?.start()
+        if (it && !request.advanced) session?.start()
     }
-    val saved by app.prefs.speakerCorrection.collectAsState()
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
         if (session != null && session.step in 1 until CalibrationSignal.RESULT) {
             session.pause()
@@ -118,7 +138,11 @@ internal fun CalibrationDialog(app: YajuDrop, activity: MainActivity, request: C
     val step = session?.step ?: 0
     val error = session?.failed == true
     AlertDialog(onDismissRequest = close, title = {
-        Text(stringResource(if (report != null) R.string.speaker_report else R.string.speaker_sync))
+        Text(stringResource(when {
+            report != null -> R.string.speaker_report
+            request.advanced -> R.string.speaker_advanced
+            else -> R.string.speaker_sync
+        }))
     }, text = {
         val view = LocalView.current
         DisposableEffect(view) {
@@ -129,33 +153,38 @@ internal fun CalibrationDialog(app: YajuDrop, activity: MainActivity, request: C
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when {
                 report != null -> CalibrationResult(report)
-                error -> Text(stringResource(R.string.speaker_error))
+                error -> Text(stringResource(when {
+                    session.disconnected -> R.string.speaker_disconnected
+                    request.advanced -> R.string.speaker_range_error
+                    else -> R.string.speaker_error
+                }))
                 step > 0 -> {
                     val text = when {
+                        session?.reconnecting == true || link == null -> R.string.speaker_reconnecting
                         step >= CalibrationSignal.RESULT -> R.string.speaker_finishing
                         step > CalibrationSignal.BASELINE -> R.string.speaker_verifying
                         step <= CalibrationSignal.LEVEL_CHECKS -> R.string.speaker_check_volume
                         else -> R.string.speaker_running
                     }
                     Text(stringResource(text), style = MaterialTheme.typography.titleMedium)
-                    LinearProgressIndicator(progress = { step.toFloat() / CalibrationSignal.RESULT },
+                    val progress = session?.progress ?: 0
+                    LinearProgressIndicator(progress = { progress.toFloat() / CalibrationSignal.RESULT },
                         modifier = Modifier.fillMaxWidth())
                 }
                 else -> {
                     val count = session?.count ?: 1
+                    if (request.advanced) Text(stringResource(R.string.speaker_range_guide))
+                    else if (request.invitedBy == null) Text(stringResource(R.string.speaker_test_tone))
                     Text(when {
                         access != null -> access.message
                         warning != null -> warning
                         !supported -> stringResource(R.string.speaker_unsupported)
-                        denied -> stringResource(R.string.speaker_permission)
+                        denied || needsMic -> stringResource(R.string.speaker_permission)
                         count == 1 -> stringResource(R.string.speaker_wait)
                         else -> stringResource(R.string.speaker_found, count)
                     }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
                     if (session != null && !session.canStart && !denied) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                    if (request.invitedBy == null && saved != 0) {
-                        TextButton({ app.prefs.setSpeakerCorrection(0) }) { Text(stringResource(R.string.speaker_reset)) }
                     }
                 }
             }
@@ -171,6 +200,9 @@ internal fun CalibrationDialog(app: YajuDrop, activity: MainActivity, request: C
                 activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     "package:${activity.packageName}".toUri()))
             }) { Text(stringResource(R.string.open_settings)) }
+            needsMic && supported -> Button({ permission.launch(RECORD_AUDIO) }) {
+                Text(stringResource(R.string.speaker_allow_mic))
+            }
             session?.canStart == true -> Button({
                 if (activity.checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) session.start()
                 else permission.launch(RECORD_AUDIO)
@@ -179,20 +211,4 @@ internal fun CalibrationDialog(app: YajuDrop, activity: MainActivity, request: C
     }, dismissButton = {
         if (report == null) TextButton(close) { Text(stringResource(if (step > 0 && !error) R.string.cancel else R.string.close)) }
     })
-}
-
-@Composable
-private fun CalibrationResult(report: SpeakerCalibration.Result) {
-    for ((label, ms) in listOf(R.string.speaker_before to report.beforeMs, R.string.speaker_after to report.afterMs)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(label))
-            Text(stringResource(R.string.speaker_ms, ms), style = MaterialTheme.typography.titleLarge)
-        }
-    }
-    if (report.improved) {
-        Text(stringResource(R.string.speaker_gain, report.beforeMs - report.afterMs),
-            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineSmall)
-    } else Text(stringResource(R.string.speaker_no_gain))
-    if (!report.complete) Text(stringResource(R.string.speaker_partial))
 }

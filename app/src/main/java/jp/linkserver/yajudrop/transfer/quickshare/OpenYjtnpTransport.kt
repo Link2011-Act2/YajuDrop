@@ -92,10 +92,30 @@ internal class OpenYjtnpTransport(
     private var showing = false
     val calibration = kotlinx.coroutines.flow.MutableSharedFlow<Pair<CalibrationSignal, Long>>(extraBufferCapacity = 32)
 
+    fun calibrationChannel() = CalibrationChannel(adapter, id) { key -> targets["ble-$key"]?.device }
+
+    private var lastScanStart = 0L
+    fun refreshCalibrationScan() {
+        // Keep the listener, advertisements and any healthy L2CAP connections.
+        // Some controllers stop delivering extended results without an error.
+        if (!scanning || listener == null || SystemClock.elapsedRealtime() - lastScanStart < 12_000) return
+        stopDiscovery()
+        targets.keys.toList().forEach(lost)
+        scope.launch(Dispatchers.Main.immediate) {
+            linkTrace { "calibration refreshing scan" }
+            try { discover() } catch (_: Exception) { if (isActive) failed() }
+        }
+    }
+
     fun calibrate(signal: CalibrationSignal?) {
         clear?.cancel()
         showing = signal != null
-        if (signal == null) extras.endShow() else extras.broadcast(NearbyExtras.calibration, signal.encode())
+        if (signal == null) return extras.endShow()
+        // Vary retransmissions for scanners that suppress identical advertisements.
+        // Only TONE uses millis as a clock sample.
+        val packet = if (signal.phase == CalibrationPhase.TONE) signal else
+            signal.copy(millis = SystemClock.elapsedRealtime().mod(LogoSignal.LEAD))
+        extras.broadcast(NearbyExtras.calibration, packet.encode())
     }
 
     // Keep the cancellation on air briefly after the dialog closes. The next
@@ -151,9 +171,10 @@ internal class OpenYjtnpTransport(
                 if (calibration.subscriptionCount.value > 0) {
                     record.getServiceData(NearbyExtras.calibration)?.let { data ->
                         val scanned = result.timestampNanos / 1_000_000
-                        if (SystemClock.elapsedRealtime() - scanned in 0..500) {
-                            calibration.tryEmit((CalibrationSignal.decode(data) ?: return) to scanned)
-                        }
+                        val packet = CalibrationSignal.decode(data) ?: return
+                        val timed = packet.step == 0 || packet.phase == CalibrationPhase.TONE
+                        if (SystemClock.elapsedRealtime() - scanned in 0..(if (timed) 500L else 3000L))
+                            calibration.tryEmit(packet to scanned)
                         return
                     }
                 }
@@ -220,6 +241,7 @@ internal class OpenYjtnpTransport(
             }
         }
         scan = callback
+        lastScanStart = SystemClock.elapsedRealtime()
         val filter = ScanFilter.Builder().setServiceData(service, byteArrayOf()).build()
         val filters = mutableListOf(filter,
             ScanFilter.Builder().setServiceData(NearbyExtras.playback, byteArrayOf()).build())

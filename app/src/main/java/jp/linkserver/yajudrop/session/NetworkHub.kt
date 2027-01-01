@@ -87,6 +87,8 @@ class NetworkHub(
 
     fun connection(route: Route) = receivers.getValue(route).connection
 
+    fun resumeCalibrationScan() = nearby.syncScan()
+
     init {
         scope.launch {
             incoming.collectLatest { item ->
@@ -234,6 +236,8 @@ class NetworkHub(
                 search = scope.launch {
                     try {
                         transport.discover()
+                        if (route == Route.NEARBY && connection === transport && transport.scanning)
+                            state.update { it.copy(warning = null) }
                     } catch (_: Exception) {
                         if (isActive && connection === transport) state.update {
                             it.copy(warning = context.getString(R.string.discovery_failed))

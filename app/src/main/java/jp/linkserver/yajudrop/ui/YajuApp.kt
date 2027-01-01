@@ -55,7 +55,7 @@ import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
 import kotlinx.coroutines.*
 
-enum class Page { HOME, SETTINGS, ABOUT, UPDATES, LICENSES }
+enum class Page { HOME, SETTINGS, CALIBRATION, ABOUT, UPDATES, LICENSES }
 class AccessPrompt(val message: String, val label: String, val open: () -> Unit)
 enum class Tab(@get:StringRes val labelRes: Int, val symbol: Symbol) {
     SEND(R.string.transfer, Symbol.YAJUDROP), CONVERT(R.string.convert, Symbol.CONVERT), HISTORY(R.string.history, Symbol.HISTORY)
@@ -147,7 +147,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val calibrationUnlocked by app.prefs.calibrationUnlocked.collectAsStateWithLifecycle()
     var calibration by remember { mutableStateOf<CalibrationRequest?>(null) }
     val dismissedInvites = remember { linkedSetOf<Int>() }
-    val listenRoutes = if (seekLogo || calibration != null) setOf(Route.NEARBY) else searchRoutes
+    val calibrationPage = page == Page.CALIBRATION && frame == null && incoming == null
+    val listenRoutes = if (seekLogo || calibrationPage || calibration != null) setOf(Route.NEARBY) else searchRoutes
     LaunchedEffect(seekLogo, reduced, nearby.peers.isNotEmpty()) {
         if (seekLogo && !reduced && !logo.synced && nearby.peers.any { it.direct }) {
             val fix = withContext(Dispatchers.IO) {
@@ -335,7 +336,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             val parent = when (page) {
                 Page.HOME -> null
                 Page.SETTINGS, Page.UPDATES -> Page.HOME
-                Page.ABOUT -> Page.SETTINGS
+                Page.CALIBRATION, Page.ABOUT -> Page.SETTINGS
                 Page.LICENSES -> Page.ABOUT
             }
             val back = { page = parent ?: Page.HOME }
@@ -360,8 +361,15 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                         search = { syncReceivers(refresh = true) }, changeRoute = { app.prefs.update(options.copy(route = it)) })
                     Page.SETTINGS -> PreferencesScreen(options, app.prefs::update, back,
                         prompt(Route.QUICK_SHARE), calibrate = if (calibrationUnlocked) {
-                            { calibration = CalibrationRequest() }
+                            { page = Page.CALIBRATION }
                         } else null) { page = Page.ABOUT }
+                    Page.CALIBRATION -> {
+                        val correction by app.prefs.speakerCorrection.collectAsStateWithLifecycle()
+                        val report by app.prefs.lastCalibration.collectAsStateWithLifecycle()
+                        CalibrationScreen(correction, report, back, app.prefs::resetSpeakerCorrection) { advanced ->
+                            calibration = CalibrationRequest(advanced = advanced)
+                        }
+                    }
                     Page.UPDATES -> Updates(updateState.availableUpdate, activity.updateDownload,
                         foreground = page == Page.UPDATES && incoming == null, back = back)
                     Page.LICENSES -> OssLicensesScreen(back)
@@ -392,13 +400,13 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         }
         val request = calibration
         if (request != null) {
-            val onScreen = if (request.invitedBy == null) page == Page.SETTINGS else seekLogo
+            val onScreen = calibrationPage || request.invitedBy != null && seekLogo
             if (current == null && incoming == null && onScreen) {
                 CalibrationDialog(app, activity, request, prompt(Route.NEARBY), issue ?: nearby.warning, nearby.ready) {
                     calibration = null
                 }
             } else LaunchedEffect(request) { calibration = null }
-        } else if (calibrationUnlocked && seekLogo && nearby.ready && !selection.loading && !choosing && tapped == null &&
+        } else if (calibrationUnlocked && (seekLogo || calibrationPage) && nearby.ready && !selection.loading && !choosing && tapped == null &&
             !showUpdatePrompt && pin == null && !needsBluetooth && issue == null) {
             (app.hub.connection(Route.NEARBY) as? OpenYjtnpTransport)?.let { link ->
                 CalibrationInvitations(link.calibration, dismissedInvites) { calibration = it }

@@ -67,8 +67,9 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
         }
         SettingsGroup {
             if (calibrate != null) item("speakerSync") {
-                SettingsActionItem(stringResource(R.string.speaker_sync), calibrate,
-                    summary = stringResource(R.string.speaker_sync_hint))
+                SettingsNavigationItem(stringResource(R.string.calibration), calibrate,
+                    summary = stringResource(R.string.calibration_hint),
+                    leadingContent = { SoundWave(Modifier.size(24.dp)) })
             }
             item("about") { SettingsNavigationItem(stringResource(R.string.about_app), about,
                 summary = BuildConfig.VERSION_NAME, leadingContent = { Icon(Icons.Default.Info, null) }) }

@@ -65,10 +65,25 @@ class Preferences(private val context: Context) {
     // Signed 48 kHz frames. Only the internal speaker path uses this value.
     internal val speakerCorrection = MutableStateFlow(prefs.getInt("speakerFrames", 0))
 
-    internal fun setSpeakerCorrection(frames: Int) {
+    internal val lastCalibration = MutableStateFlow(CalibrationReport.decode(prefs.getString("lastCalibration", null)))
+
+    internal fun saveCalibration(report: CalibrationReport, frames: Int) {
         require(frames in -SpeakerTest.LIMIT..SpeakerTest.LIMIT)
-        prefs.edit { putInt("speakerFrames", frames) }
-        speakerCorrection.value = frames
+        prefs.edit {
+            putString("lastCalibration", report.encode())
+            if (report.improved) putInt("speakerFrames", frames)
+        }
+        if (report.improved) speakerCorrection.value = frames
+        lastCalibration.value = report
+    }
+
+    internal fun resetSpeakerCorrection() {
+        prefs.edit {
+            remove("speakerFrames")
+            remove("lastCalibration")
+        }
+        speakerCorrection.value = 0
+        lastCalibration.value = null
     }
 
     private fun readAlias() = deviceAlias(prefs.getString("alias", null), Build.MODEL) {

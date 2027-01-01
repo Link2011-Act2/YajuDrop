@@ -42,7 +42,7 @@ internal object SpeakerTest {
 
     fun offsets(samples: ShortArray, count: Int) = capture(samples, count)?.offsets
 
-    fun capture(samples: ShortArray, count: Int): Capture? {
+    fun capture(samples: ShortArray, count: Int, ranging: Boolean = false): Capture? {
         if (count < 2 || samples.size < (count - 1) * STEP + LENGTH) return null
         val energy = DoubleArray(samples.size + 1)
         for (i in samples.indices) energy[i + 1] = energy[i] + samples[i].toDouble() * samples[i]
@@ -68,17 +68,50 @@ internal object SpeakerTest {
         // sweep. Discard them only when the real peaks stand out as a group.
         if (candidates.size < count) return null
         val ranked = candidates.sortedByDescending { it.second }
-        if (ranked.size > count && ranked[count].second >= ranked[count - 1].second * .7) return null
         val direct = ranked.take(count).sortedBy { it.first }
         val first = direct.first().first
         val offsets = direct.mapIndexed { i, peak -> peak.first - first - i * STEP }
         if (offsets.any { abs(it) > LIMIT }) return null
+        if (ranked.size > count && ranked[count].second >= ranked[count - 1].second * .7) {
+            // A loud near speaker's echo can compete with a quiet far speaker.
+            // Only use slot-local contrast for a tightly spaced train. Never
+            // promote a lower-ranked candidate or invent a missing sweep.
+            if (!ranging || count < 3 || offsets.max() - offsets.min() >= LENGTH / 2) return null
+            for (extra in ranked.drop(count)) {
+                if (extra.second < ranked[count - 1].second * .7) break
+                val source = direct.minBy { abs(it.first - extra.first) }
+                if (extra.first - source.first !in LENGTH..LIMIT || extra.second >= source.second * .7)
+                    return null
+            }
+        }
         val levels = direct.map { (start, _) ->
             val rms = sqrt((energy[start + LENGTH] - energy[start]) / LENGTH)
             val peak = (start until start + LENGTH).maxOf { abs(samples[it].toInt()) }
             Level(rms.roundToInt(), peak)
         }
-        return Capture(offsets, levels)
+        if (!ranging) return Capture(offsets, levels)
+
+        // The strongest peak identifies the slot, but can be a delayed path.
+        // Look back up to half a sweep, outside the main peak's 2 ms cluster.
+        // Require both absolute contrast and a substantial fraction of the
+        // dominant peak. Leave gain and clipping checks on the loudest path.
+        val arrivals = direct.map { (peak, strength) ->
+            var best = peak
+            var score = max(.14, strength * .4)
+            val end = peak - RATE * 2 / 1000
+            for (i in max(0, peak - LENGTH / 2)..end) {
+                val candidate = correlation(i, 1)
+                if (candidate > score) {
+                    best = i
+                    score = candidate
+                }
+            }
+            // A rising flank cut off by the search boundary isn't a distinct arrival.
+            if (best == end || best == peak - LENGTH / 2) peak else best
+        }
+        val times = arrivals.mapIndexed { i, frame -> frame - arrivals.first() - i * STEP }
+        if (times.any { abs(it) > LIMIT }) return null
+        return Capture(times, levels)
     }
 
     private fun median(values: List<Int>): Int {

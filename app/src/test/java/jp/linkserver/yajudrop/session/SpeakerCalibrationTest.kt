@@ -2,6 +2,7 @@ package jp.linkserver.yajudrop.session
 
 import jp.linkserver.yajudrop.transfer.quickshare.CalibrationSignal
 import jp.linkserver.yajudrop.transfer.quickshare.CalibrationLobby
+import jp.linkserver.yajudrop.transfer.quickshare.CalibrationPhase
 import jp.linkserver.yajudrop.transfer.quickshare.LogoSignal
 import org.junit.Assert.*
 import org.junit.Test
@@ -49,14 +50,31 @@ class SpeakerCalibrationTest {
         assertEquals(2, host.count)
         guest.see(other.announcement(80_000, "Other"), 2100)
         assertEquals(89, guest.host)
-        val signal = CalibrationSignal(89, 89, 2, 1350, mapOf(14 to 0))
+        val signal = CalibrationSignal(89, 89, 1, slots = mapOf(14 to 0), gains = mapOf(14 to 60),
+            phase = CalibrationPhase.READY, attempt = 1)
         assertTrue(guest.accepts(signal))
+        assertFalse(guest.accepts(signal.copy(step = 2)))
+        assertFalse(guest.accepts(signal.copy(phase = CalibrationPhase.TONE)))
         assertFalse(guest.accepts(signal.copy(sender = 1, host = 1)))
         assertFalse(guest.accepts(signal.copy(slots = mapOf(2 to 0))))
-        assertFalse(guest.active(8000))
+        assertTrue(guest.active(18_000))
+        assertTrue(host.active(18_000))
+        assertTrue(host.canStart)
+        assertFalse(guest.active(70_000))
         assertFalse(guest.canStart)
-        assertTrue(host.active(8000))
+        assertTrue(host.active(70_000))
         assertFalse(host.canStart)
+    }
+
+    @Test fun guestLeavingLobbyDoesNotBlockStartOrRejoinViaDelayedAdvertisement() {
+        val lobby = CalibrationLobby(10, 0)
+        val joined = CalibrationSignal(11, 10)
+        lobby.see(joined, 100)
+        lobby.see(CalibrationSignal(12, 10), 150)
+        lobby.see(joined.copy(step = CalibrationSignal.CANCELLED), 300)
+        lobby.see(joined, 200)
+        assertEquals(listOf(12), lobby.peers)
+        assertTrue(lobby.canStart)
     }
 
     @Test fun inviteIsDistinctFromOldVotesAndMeasurementTraffic() {
@@ -126,6 +144,27 @@ class SpeakerCalibrationTest {
             samples[13000 + i] = (SpeakerTest.sweep[i] * 1500 + random.nextInt(-2400, 2401)).toInt().toShort()
         }
         assertEquals(offsets, SpeakerTest.offsets(samples, 3))
+    }
+
+    @Test fun rangingChecksEchoAgainstItsOwnSlotRatherThanADistantSpeaker() {
+        val offsets = listOf(0, 420, 215, -130)
+        fun recording(extra: Int, amplitude: Int): ShortArray {
+            val pcm = capture(10000, offsets)
+            val noise = Random(9)
+            val last = 10000 + 3 * SpeakerTest.STEP + offsets.last()
+            for (i in SpeakerTest.sweep.indices) {
+                pcm[last + i] = (SpeakerTest.sweep[i] * 1600 + noise.nextInt(-2300, 2301)).toInt().toShort()
+                pcm[extra + i] = (SpeakerTest.sweep[i] * amplitude + noise.nextInt(-2300, 2301)).toInt().toShort()
+            }
+            return pcm
+        }
+        val echo = recording(12400, 1400)
+        assertNull(SpeakerTest.capture(echo, 4))
+        assertEquals(offsets, SpeakerTest.capture(echo, 4, ranging = true)?.offsets)
+        // An early competitor or an extra full-strength chirp is not a late echo.
+        assertNull(SpeakerTest.capture(recording(7600, 1400), 4, ranging = true))
+        assertNull(SpeakerTest.capture(recording(12400, 15000), 4, ranging = true))
+        assertNull(SpeakerTest.capture(capture(10000, offsets), 3, ranging = true))
     }
 
     @Test fun lateSpeakersAdvanceAndAnOutlierDoesNotSetTheCorrection() {

@@ -53,7 +53,8 @@ internal class NearbyExtras(private val id: String, private val alias: String) {
     companion object {
         val service = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba702")
         val playback = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba703")
-        val calibration = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba704")
+        // A countdown-only client cannot participate in acknowledged rounds.
+        val calibration = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba705")
     }
 
     @Volatile private var active: AdvertisingSet? = null
