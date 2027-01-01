@@ -8,7 +8,7 @@
     <string name="endpoint_example" translatable="false">192.168.1.2:53317</string>
     <string name="settings">設定</string>
     <string name="calibration">キャリブレーション</string>
-    <string name="calibration_hint">スピーカーの音ずれを補正</string>
+    <string name="calibration_hint">INMU KINGでのスピーカーの音ずれを補正</string>
     <string name="speaker_current">この端末の補正</string>
     <string name="speaker_early">早める</string>
     <string name="speaker_late">遅らせる</string>
@@ -22,17 +22,17 @@
     <string name="speaker_basic_mode">通常モード</string>
     <string name="speaker_advanced_mode">高度モード</string>
     <string name="speaker_date">%1$tY/%1$tm/%1$td %1$tH:%1$tM</string>
-    <string name="speaker_sync">スピーカーの同期</string>
-    <string name="speaker_sync_hint">この端末のマイクで音ずれを測ります</string>
-    <string name="speaker_test_tone">音量を一時的に調整してテスト音を鳴らします。</string>
+    <string name="speaker_sync">スピーカーの補正</string>
+    <string name="speaker_sync_hint">各端末の音ずれを補正します</string>
+    <string name="speaker_test_tone">開始するとテスト音が鳴ります。そこそこ大きい音が出るため注意してください</string>
     <string name="speaker_advanced">高度なキャリブレーション</string>
-    <string name="speaker_advanced_hint">全端末で距離と音ずれを測ります</string>
-    <string name="speaker_invite_advanced">「%1$s」と距離と音ずれを測定しますか？\n全端末のマイクを使い、音量を一時的に調整します。録音は保存・送信しません。</string>
-    <string name="speaker_range_guide">2〜8台を同じ高さに置き、測定中は動かさないでください。全端末でテスト音を録音します。音声は保存・送信しません。</string>
+    <string name="speaker_advanced_hint">各端末の位置も考慮して音ずれを補正します</string>
+    <string name="speaker_invite_advanced">「%1$s」と音声キャリブレーションを実行しますか？\nテスト音が再生されます。補正に使用するためマイクも使います</string>
+    <string name="speaker_range_guide">全端末を同じ高さに置き、測定中は動かさないでください。テスト音を再生し、録音からずれと距離を算出します</string>
     <string name="speaker_allow_mic">マイクを許可</string>
-    <string name="speaker_range_error">距離を測れませんでした。マイクとスピーカーをふさがず、静かな場所でお試しください。</string>
+    <string name="speaker_range_error">距離を測れませんでした。マイクとスピーカーをふさがず、静かな場所でお試しください</string>
     <string name="speaker_map">端末の相対配置</string>
-    <string name="speaker_map_hint">距離は音からの推定です。図の向きや左右は実際と異なる場合があります。</string>
+    <string name="speaker_map_hint">距離は音からの推定です。図の向きや左右は実際と異なる場合があります</string>
     <string name="speaker_distances">端末を選んで距離を確認</string>
     <string name="speaker_local">%1$s（この端末）</string>
     <string name="speaker_origin">基準</string>
@@ -41,7 +41,7 @@
     <string name="speaker_m">約%1$.2f m</string>
     <string name="speaker_wait">近くの端末を招待中…</string>
     <string name="speaker_invitation">キャリブレーションへの招待</string>
-    <string name="speaker_invite_from">「%1$s」とスピーカーを同期しますか？\n一時的に音量を調整してテスト音を鳴らします。</string>
+    <string name="speaker_invite_from">「%1$s」と音声キャリブレーションを実行しますか？\nテスト音が再生されます</string>
     <string name="speaker_join">参加する</string>
     <string name="speaker_decline">参加しない</string>
     <string name="speaker_found">%1$d台が参加中</string>
