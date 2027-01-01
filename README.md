@@ -13,7 +13,7 @@ YajuDropは、ファイルを野獣先輩のPNG画像に変換してから送信
 
 - **どんなデータでも野獣先輩に格納**　野獣以外にもKBTITやオナアキも収録。一瞬で臭くすることが可能です。やりますねぇ！
 
-- **LocalSend・Quick Shareとの互換性**　Android標準のQuick Shareや、有名なOSSの共有アプリであるLocalSendとの互換性があります<br>最悪、Quick Shareの代替品にもなります
+- **LocalSend・Quick Shareとの互換性**　Android標準のQuick Shareや、有名なOSSの共有アプリであるLocalSendとの互換性があります<br>GMSがない端末でも使えるので、Quick Shareの代替品にもなります
   - しかし、YajuDropから送信した場合は野獣の画像が転送されてしまうので、まともに使いたい場合は設定の **「臭み消しモード」** をオンにしてください
  
 - **独自プロトコルOpenYJTNPでのファイル転送**　そんなに目玉機能でもないですが、Wi-Fi Directで最大700Mbpsくらいのそこそこ高速転送ができます
