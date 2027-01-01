@@ -16,6 +16,9 @@ import jp.linkserver.yajudrop.data.Preset
 import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.Output
 import jp.linkserver.yajudrop.data.Storage
+import jp.linkserver.yajudrop.data.Saved
+import jp.linkserver.yajudrop.session.Action
+import jp.linkserver.yajudrop.session.Record
 import jp.linkserver.yajudrop.session.Preferences
 import org.junit.After
 import org.junit.Assert.*
@@ -64,6 +67,31 @@ class StorageRecoveryTest {
 
     private fun pending() = journal.getStringSet("uris", emptySet()).orEmpty()
     private fun output() = Output(File(dir, "data").apply { writeText(token) }, "$token.bin", BINARY, false)
+
+    @Test fun delayedHistoryLoadPreservesNewEntriesAndClears() {
+        val isolated = object : ContextWrapper(app) {
+            override fun getSharedPreferences(name: String, mode: Int) = journal
+        }
+        val first = Record(1, Action.SEND,
+            "first, [\"file\"]", 1, null, null,
+            listOf(Saved(Uri.parse("content://test/1"), "first.bin", BINARY)), false)
+        val second = first.copy(time = 2, title = "second")
+        Preferences(isolated).record(first)
+        val writer = Preferences(isolated)
+        writer.record(second)
+        writer.loadHistory()
+        assertEquals(listOf(second, first), writer.records.value)
+        val reader = Preferences(isolated)
+        reader.loadHistory()
+        assertEquals(writer.records.value, reader.records.value)
+        val cleared = Preferences(isolated)
+        cleared.record(null)
+        cleared.loadHistory()
+        assertTrue(cleared.records.value.isEmpty())
+        val reopened = Preferences(isolated)
+        reopened.loadHistory()
+        assertTrue(reopened.records.value.isEmpty())
+    }
 
     @Test fun onlyRenamingTheDeviceSavesAnAlias() {
         val isolated = object : ContextWrapper(app) {

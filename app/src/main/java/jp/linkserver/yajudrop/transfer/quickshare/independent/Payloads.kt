@@ -120,6 +120,7 @@ internal class ReceivingFiles(
     private var transferred = 0L
     private var remaining = files.size
     val complete get() = remaining == 0
+    val idleLimitMs get() = intro.idleLimitMs(transferred)
     fun owns(id: Long) = id in files
     fun result() = files.values.map { checkNotNull(it.result) }
 

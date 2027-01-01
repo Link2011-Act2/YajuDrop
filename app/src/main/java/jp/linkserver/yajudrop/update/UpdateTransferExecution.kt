@@ -98,6 +98,7 @@ internal object UpdateTransferNotifications {
         val locale = context.resources.configuration.locales[0]
         val body = when {
             progress != null -> DownloadProgressFormatter.format(progress, locale)
+            transfer == UpdateTransferState.HandedOff -> context.getString(R.string.goldy_update_handed_off)
             state.transfer == UpdateTransferState.Ready -> context.getString(R.string.goldy_update_ready)
             state.transfer == UpdateTransferState.PermissionRequired -> context.getString(R.string.goldy_transfer_permission_ready)
             state.waiting -> context.getString(R.string.goldy_transfer_paused)

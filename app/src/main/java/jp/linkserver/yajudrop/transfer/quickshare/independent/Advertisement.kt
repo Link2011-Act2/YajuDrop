@@ -45,8 +45,10 @@ internal object Advertisement {
         return bytes[0].toInt() and 0x0f
     }
 
+    fun publicName(info: ByteArray) = Endpoint.name(info)?.takeUnless { LinkRoles.isCallback(info) }
+
     class Identity(val id: String, val info: ByteArray, val mac: ByteArray?) {
-        fun publicPeer() = Endpoint.name(info) != null && LinkRoles.target(info).isEmpty()
+        fun publicPeer() = publicName(info) != null
     }
 
     fun classic(name: String): Identity {

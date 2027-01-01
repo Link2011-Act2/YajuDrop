@@ -11,9 +11,12 @@ internal fun destinations(lan: Discovery, quick: Discovery, filter: Route?,
         Route.NEARBY -> nearby.peers
         Route.QUICK_SHARE -> quick.peers
         null -> {
-            val local = lan.peers.filter { it.yaju && it.discoveryId.isNotEmpty() }
-                .mapTo(hashSetOf()) { it.discoveryId }
-            lan.peers + (nearby.peers + quick.peers).filterNot { it.yaju && it.discoveryId in local }
+            // Keep LAN first, then Nearby. A public Quick Share endpoint can
+            // still reach the device if neither dedicated route is available.
+            val seen = hashSetOf<String>()
+            (lan.peers + nearby.peers + quick.peers).filter {
+                !it.yaju || it.discoveryId.isEmpty() || seen.add(it.discoveryId)
+            }
         }
     }
     return peers.sortedByDescending { it.yaju }

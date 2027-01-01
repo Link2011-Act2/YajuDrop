@@ -58,7 +58,7 @@ internal class Pipeline(
     override suspend fun confirm(alias: String, digits: String): Boolean {
         // Selecting the destination authorizes this side. The transport still waits for the receiver.
         if (!job.isActive || request.action != Action.SEND || frame.value?.phase != Phase.CONNECT) return false
-        meter.phase(Phase.APPROVAL) { it.copy(pairingCode = digits) }
+        meter.phase(Phase.APPROVAL) { it.copy(pairingCode = digits, comparingRoutes = false) }
         return job.isActive
     }
     override suspend fun pin(alias: String, incorrect: Boolean) = requestPin(alias, incorrect)
@@ -146,14 +146,20 @@ internal class Pipeline(
         val transport = hub.connection(peer.route)
         val other = request.alternative
         val radio = hub.connection(Route.NEARBY) as? OpenYjtnpTransport
+        val comparing = other != null && transport is LanTransport && radio != null
         fun route(value: Route, lan: Long?, quick: Long?) {
             meter.phase(if (value == Route.LAN) Phase.APPROVAL else Phase.CONNECT) {
-                it.copy(route = value, lanSampleNanos = lan, quickSampleNanos = quick)
+                it.copy(route = value, comparingRoutes = comparing, lanSampleNanos = lan, quickSampleNanos = quick)
             }
         }
-        if (other != null && transport is LanTransport && radio != null) {
+        if (comparing) {
             autoSend(peer.canCompare, { transport.sample(peer) },
-                { started -> transport.sendGuarded(peer, payload, this, started) },
+                { started ->
+                    transport.sendGuarded(peer, payload, this) {
+                        started()
+                        frame.update { it?.copy(comparingRoutes = false) }
+                    }
+                },
                 { trial -> radio.send(other, payload, this, trial) }, ::route)
         } else {
             val destination = if (transport == null && other != null) other else peer

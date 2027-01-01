@@ -1,14 +1,16 @@
 package jp.linkserver.yajudrop.transfer.quickshare
 
+import jp.linkserver.yajudrop.transfer.PeerChanged
 import org.junit.Assert.*
 import org.junit.Test
 
 class DirectChannelsTest {
-    @Test fun negotiateOnlyForTwoCapablePrivateEndpoints() {
-        assertSame(ShareFrame.Key, ShareProtocol.decode(ShareProtocol.key(null, true)))
-        assertEquals(ShareFrame.DirectKey(true), ShareProtocol.decode(ShareProtocol.key(true, true)))
-        assertEquals(ShareFrame.DirectKey(false), ShareProtocol.decode(ShareProtocol.key(false)))
-        assertEquals(ShareFrame.DirectKey(false, true), ShareProtocol.decode(ShareProtocol.key(false, true)))
+    @Test fun onlyExplicitNearbyCapabilitiesEnableDirect() {
+        assertNull(DirectCapability.parse("off"))
+        assertEquals(DirectCapability.FIVE, DirectCapability.parse("five"))
+        assertEquals(DirectCapability.AUTO, DirectCapability.parse("auto"))
+        assertEquals(DirectCapability.CHANNELS, DirectCapability.parse("channels"))
+        assertThrows(PeerChanged::class.java) { DirectCapability.parse("unknown") }
     }
 
     @Test fun bothPeersChooseComplementaryRolesAndTheSameChannel() {

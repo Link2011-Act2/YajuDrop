@@ -36,7 +36,7 @@ internal class Discovery(
     private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
     private val lock = context.getSystemService(WifiManager::class.java)?.createMulticastLock("QuickShare")
     private val ble = BleDiscovery(context, scope, id, local, accept)
-    private val signal = FastInitiation(context, local, false, {}) {
+    private val signal = FastInitiation(context, local, {}) {
         if (!ble.listening) ble.advertise()
     }
     private var server: ServerSocket? = null
@@ -115,12 +115,12 @@ internal class Discovery(
     private val targets = ConcurrentHashMap<String, Target>()
 
     private fun remember(remote: String, info: ByteArray, update: (Target) -> Unit) {
-        if (remote == id || remote.length != 4 || LinkRoles.target(info).isNotEmpty()) return
-        val alias = Endpoint.name(info) ?: return
+        if (remote == id || remote.length != 4) return
+        val alias = Advertisement.publicName(info) ?: return
         val key = Advertisement.encode(remote.toByteArray() + info)
         val known = targets[key]
         if (known == null && targets.size >= 64) return
-        val target = known ?: Target(Peer(Route.QUICK_SHARE, alias, key), remote, info)
+        val target = known ?: Target(quickPeer(alias, key, LinkRoles.target(info)), remote, info)
         update(target)
         target.last = SystemClock.elapsedRealtime()
         targets[key] = target

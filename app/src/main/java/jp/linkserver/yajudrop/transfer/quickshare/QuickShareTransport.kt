@@ -85,18 +85,16 @@ internal class QuickShareTransport(
         withTimeout(20_000) { ready.await() }
     }
 
-    override suspend fun discover() = discover(signal = true)
-
-    suspend fun discover(signal: Boolean) {
+    override suspend fun discover() {
         if (scanning) return
-        call { discover(owner, true, signal) }
+        call { discover(owner, true) }
         scanning = true
     }
 
     override fun stopDiscovery() {
         if (!scanning) return
         scanning = false
-        runCatching { call { discover(owner, false, false) } }
+        runCatching { call { discover(owner, false) } }
     }
 
     override fun stopAdvertising() {
@@ -119,12 +117,9 @@ internal class QuickShareTransport(
     }
 
     override suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents) =
-        send(peer, payload, events, null)
-
-    suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents, trial: QuickTrial?) =
         withContext(Dispatchers.Main.immediate) {
             if (active != null) throw Busy()
-            val exchange = Exchange(UUID.randomUUID().leastSignificantBits, peer, trial = trial)
+            val exchange = Exchange(UUID.randomUUID().leastSignificantBits, peer)
             active = exchange
             val preparation = launch {
                 exchange.approved.await()
@@ -139,7 +134,7 @@ internal class QuickShareTransport(
                     if (payload.originals.sumOf { it.entry.name.length + it.entry.mime.length } > 32768)
                         throw UnsupportedShare()
                     call { send(owner, exchange.id, peer.address, peer.alias, peer.quickTarget,
-                        directory, payload.name, payload.encodedSize, trial != null, names, types, payload.message) }
+                        directory, payload.name, payload.encodedSize, names, types, payload.message) }
                 }
             } finally {
                 preparation.cancel()
@@ -153,7 +148,6 @@ internal class QuickShareTransport(
         override val names: List<String> = emptyList(),
         val types: List<String> = emptyList(),
         override val size: Long? = null,
-        val trial: QuickTrial? = null,
     ) : Incoming {
         override val clipboard = types.singleOrNull() == CLIP_MIME
         val approved = CompletableDeferred<Unit>()
@@ -226,8 +220,7 @@ internal class QuickShareTransport(
         override fun started() = dispatch { ready.complete(Unit) }
         override fun unavailable() = dispatch { disconnected() }
         override fun found(endpoint: String, alias: String, target: String) = dispatch {
-            if (scanning) onFound(Peer(Route.QUICK_SHARE, alias, endpoint, quickTarget = target,
-                discoveryId = LinkRoles.discoveryId(target)))
+            if (scanning) onFound(quickPeer(alias, endpoint, target))
         }
         override fun lost(endpoint: String) = dispatch { if (scanning) onLost(endpoint) }
         override fun discoveryFailed() = dispatch {
@@ -237,13 +230,13 @@ internal class QuickShareTransport(
             }
         }
 
-        override fun offer(session: Long, endpoint: String, alias: String, digits: String,
+        override fun offer(session: Long, endpoint: String, alias: String, target: String, digits: String,
             names: Array<String>, types: Array<String>, size: Long) = dispatch {
             if (active != null) {
                 runCatching { call { answer(owner, session, false, "") } }
                 return@dispatch
             }
-            val item = Exchange(session, Peer(Route.QUICK_SHARE, alias, endpoint), digits,
+            val item = Exchange(session, quickPeer(alias, endpoint, target), digits,
                 names.toList(), types.toList(), size)
             active = item
             if (!onOffer(item)) item.reject()
@@ -251,16 +244,6 @@ internal class QuickShareTransport(
 
         override fun approved(session: Long) = dispatch {
             active?.takeIf { it.id == session }?.approved?.complete(Unit)
-        }
-
-        override fun measured(session: Long, nanos: Long) = dispatch {
-            val exchange = active?.takeIf { it.id == session } ?: return@dispatch
-            val trial = exchange.trial ?: return@dispatch
-            if (!trial.elapsed.complete(nanos)) return@dispatch
-            exchange.confirmation = scope.launch {
-                trial.selected.await()
-                if (active === exchange) runCatching { call { proceed(owner, session) } }
-            }
         }
 
         override fun confirm(session: Long, digits: String) = dispatch {

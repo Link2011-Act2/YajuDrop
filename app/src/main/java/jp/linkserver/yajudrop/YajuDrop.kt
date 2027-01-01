@@ -57,6 +57,7 @@ class YajuDrop : Application(), Configuration.Provider {
                 else -> getString(R.string.convert_interrupted)
             })
         }
+        scope.launch(Dispatchers.IO) { prefs.loadHistory() }
         recovery = scope.launch(Dispatchers.IO) {
             storage.recover()
             journal.edit(commit = true) { clear() }
@@ -123,7 +124,7 @@ class YajuDrop : Application(), Configuration.Provider {
     }
 
     fun accept(offer: Incoming) {
-        if (!visible || active || running != null || pending != null) return
+        if (!visible || active || frame.value?.awaitingCopy == true || running != null || pending != null) return
         if (!hub.claim(offer)) return
         dismiss()
         begin(Request(Action.RECEIVE, prefs.options.value.preset, emptyList(), offer.peer, offer, null))
@@ -151,6 +152,7 @@ class YajuDrop : Application(), Configuration.Provider {
         } else names.firstOrNull().orEmpty()
         frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias?.ifEmpty { getString(R.string.device_unnamed) },
             names.size.coerceAtLeast(1), req.preview, route = req.peer?.route,
+            comparingRoutes = req.alternative != null,
             outgoingCover = req.preset.takeIf { req.action == Action.ENCODE || req.action == Action.SEND })
         hub.stopSearch()
         hub.dismiss()

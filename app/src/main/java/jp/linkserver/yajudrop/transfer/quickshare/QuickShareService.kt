@@ -49,7 +49,7 @@ class QuickShareService : Service() {
             scope.launch {
                 release()
                 val radio = try {
-                    QuickRadio(this@QuickShareService, local, callback, direct = false)
+                    QuickRadio(this@QuickShareService, local, callback)
                 } catch (_: RuntimeException) {
                     // The Google client can fail before advertising starts.
                     runCatching { callback.unavailable() }
@@ -66,11 +66,11 @@ class QuickShareService : Service() {
             }
         }
 
-        override fun discover(owner: Long, enabled: Boolean, signal: Boolean) = command(owner) { discover(enabled, signal) }
+        override fun discover(owner: Long, enabled: Boolean) = command(owner) { discover(enabled) }
         override fun stopAdvertising(owner: Long) = command(owner) { stopAdvertising() }
-        override fun send(owner: Long, session: Long, endpoint: String, alias: String, target: String, directory: String, name: String, encodedSize: Long, trial: Boolean,
+        override fun send(owner: Long, session: Long, endpoint: String, alias: String, target: String, directory: String, name: String, encodedSize: Long,
             names: Array<String>, types: Array<String>, message: Boolean) =
-            command(owner) { send(session, endpoint, alias, target, directory, name, encodedSize, trial, names, types, message) }
+            command(owner) { send(session, endpoint, alias, target, directory, name, encodedSize, names, types, message) }
         override fun proceed(owner: Long, session: Long) = command(owner) { proceed(session) }
         override fun answer(owner: Long, session: Long, allow: Boolean, directory: String) =
             command(owner) { answer(session, allow, directory) }
@@ -98,10 +98,9 @@ internal fun File.quickDirectory(id: String) = File(this, UUID.fromString(id).to
 internal fun File.quickFile(index: Int) = File(this, "quick-$index")
 
 internal enum class QuickFailure {
-    UNAVAILABLE, STOPPED, REJECTED, BUSY, SPACE, TIMEOUT, IDENTITY, PERMISSION, UNSUPPORTED;
+    STOPPED, REJECTED, BUSY, SPACE, TIMEOUT, IDENTITY, PERMISSION, UNSUPPORTED;
 
     fun exception(): Exception = when (this) {
-        UNAVAILABLE -> LinkUnavailable()
         STOPPED -> TransferStopped()
         REJECTED -> Rejected()
         BUSY -> Busy()

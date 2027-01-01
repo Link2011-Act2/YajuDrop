@@ -1,5 +1,11 @@
 package jp.linkserver.yajudrop.transfer.quickshare
 
+import jp.linkserver.yajudrop.transfer.Peer
+import jp.linkserver.yajudrop.transfer.Route
+
+internal fun quickPeer(alias: String, endpoint: String, target: String) =
+    Peer(Route.QUICK_SHARE, alias, endpoint, quickTarget = target, discoveryId = LinkRoles.discoveryId(target))
+
 /**
  * Optional role negotiation between two public endpoints. These are routing hints,
  * never credentials. Both users still check the PIN of the actual connection.
@@ -7,10 +13,9 @@ package jp.linkserver.yajudrop.transfer.quickshare
 internal object LinkRoles {
     // Private TLV after the public device name. Unknown TLVs are skipped by Share.
     private val prefix = byteArrayOf(0xf1.toByte(), 4, 89, 68, 1)
-    // Appended only on the private service. Strip it for discovery deduplication
+    // Older private-service advertisements appended this tag. Strip it for discovery deduplication
     // with the public endpoint and LocalSend, never for PIN verification.
     private val bulk = byteArrayOf(0xf2.toByte(), 3, 89, 68, 1)
-    fun bulkAdvertisement(info: ByteArray) = info + bulk
     fun supportsBulk(info: ByteArray): Boolean {
         val end = info.size - bulk.size
         return end > 18 && bulk.indices.all { info[end + it] == bulk[it] } &&

@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import jp.linkserver.yajudrop.ui.UpdateSection
 import jp.linkserver.yajudrop.ui.UpdateOverviewContent
 import jp.linkserver.yajudrop.update.UpdateDownloadState
+import jp.linkserver.yajudrop.update.UpdateTransferNotifications
 import jp.linkserver.yajudrop.update.transferIdentity
 import jp.linkserver.goldy.compose.UpdateAction
 import jp.linkserver.goldy.compose.UpdateTransferState
@@ -22,6 +23,14 @@ import java.io.File
 class UpdateScreenTest {
     @get:Rule val rule = createComposeRule()
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
+
+    @Test fun handoffNotificationShowsInstallerOpenedWithoutCancelAction() {
+        val state = UpdateDownloadState(transfer = UpdateTransferState.HandedOff, restoring = false)
+        val notification = UpdateTransferNotifications.create(app, "test", state)
+        assertEquals(app.getString(R.string.goldy_update_handed_off),
+            notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString())
+        assertTrue(notification.actions.isNullOrEmpty())
+    }
 
     @Test fun futureReleaseOffersDownloadWithoutStartingIt() {
         val base = updateConfig.repository.url

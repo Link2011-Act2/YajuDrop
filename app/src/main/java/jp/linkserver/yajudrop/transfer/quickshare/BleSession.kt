@@ -19,7 +19,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
     private val deadline = AtomicLong()
     private fun budget(ms: Long) = deadline.set(SystemClock.elapsedRealtime() + ms)
     private val capability = DirectLink.capability(context)
-    private var remote: ShareFrame.DirectKey? = null
+    private var remote: DirectCapability? = null
 
     @Suppress("MissingPermission")
     suspend fun run(socket: BluetoothSocket, sending: Boolean, body: suspend (String) -> Unit) =
@@ -74,23 +74,12 @@ internal class BleSession(private val context: Context, private val alias: Strin
         return ByteArray(size).also { tls.input.readFully(it) }
     }
 
-    private fun hello() = listOf(id, when {
-        capability == null -> "off"
-        capability.channels -> "channels"
-        capability.onFiveGhz -> "five"
-        else -> "auto"
-    }, alias.displayName()).joinToString(" ")
+    private fun hello() = listOf(id, capability?.wireName ?: "off", alias.displayName()).joinToString(" ")
 
     private fun parse(text: String): Peer {
         val parts = text.split(' ', limit = 3)
         if (parts.size != 3 || !parts[0].matches(Regex("[a-zA-Z0-9_-]{22}"))) throw PeerChanged()
-        remote = when (parts[1]) {
-            "off" -> null
-            "channels" -> ShareFrame.DirectKey(false, true)
-            "five" -> ShareFrame.DirectKey(true)
-            "auto" -> ShareFrame.DirectKey(false)
-            else -> throw PeerChanged()
-        }
+        remote = DirectCapability.parse(parts[1])
         return Peer(Route.NEARBY, parts[2].displayName(), "ble-" + parts[0], direct = true, discoveryId = parts[0])
     }
 
@@ -279,10 +268,11 @@ internal class BleSession(private val context: Context, private val alias: Strin
         val local = capability
         val other = remote
         if (size >= 256 * 1024 && local != null && other != null) {
-            val host = DirectOffer.host(sending, local.onFiveGhz, other.onFiveGhz)
+            val host = DirectOffer.host(sending, local == DirectCapability.FIVE, other == DirectCapability.FIVE)
             linkTrace { "channel selection host=$host" }
-            val direct = DirectLink(context, { write(it) }, { ShareFrame.DirectControl(read()) }, grace)
-            if (direct.open(host, local.channels && other.channels) { socket, activity ->
+            val direct = DirectLink(context, { write(it) }, { read() }, grace)
+            val channels = local == DirectCapability.CHANNELS && other == DirectCapability.CHANNELS
+            if (direct.open(host, channels) { socket, activity ->
                 ready?.await()
                 copy(socket.inputStream, { b, n -> socket.outputStream.write(b, 0, n); activity() }, true, activity)
             }) return part

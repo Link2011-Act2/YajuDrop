@@ -5,7 +5,6 @@ import jp.linkserver.yajudrop.R
 import jp.linkserver.yajudrop.container.Part
 import jp.linkserver.yajudrop.data.Storage
 import jp.linkserver.yajudrop.data.transferSpace
-import jp.linkserver.yajudrop.data.utf8Prefix
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.quickshare.*
 import kotlinx.coroutines.*
@@ -32,7 +31,7 @@ internal class RadioProgress(private val events: TransferEvents, private val clo
 
 internal class IndependentTransport(
     private val context: Context,
-    alias: String,
+    private val local: ByteArray,
     found: (Peer) -> Unit,
     lost: (String) -> Unit,
     private val offer: (Incoming) -> Boolean,
@@ -42,7 +41,6 @@ internal class IndependentTransport(
 ) : RadioTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val busy = AtomicBoolean()
-    private val local = Endpoint.encode(alias.utf8Prefix(19))
     private val id = buildString {
         val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
         repeat(4) { append(alphabet[random.nextInt(alphabet.length)]) }
@@ -76,7 +74,7 @@ internal class IndependentTransport(
                         link.control(ShareProtocol.response(ShareProtocol.NO_SPACE))
                         throw NoSpace()
                     }
-                    val incoming = Offer(Peer(Route.QUICK_SHARE, checkNotNull(name), "incoming"), link.pin, intro)
+                    val incoming = Offer(quickPeer(checkNotNull(name), "incoming", link.remoteTarget), link.pin, intro)
                     incoming.session = currentCoroutineContext().job
                     item = incoming
                     if (!withContext(Dispatchers.Main.immediate) { offer(incoming) }) incoming.reject()
@@ -98,8 +96,8 @@ internal class IndependentTransport(
                     link.bulk(intro.size) {
                         ReceivingFiles(intro, directory, RadioProgress(events)).use { files ->
                             events.bytes(0, intro.size, link.fast)
-                            // Accepting early can fill the BLE channel before the
-                            // peer has even received the Direct credentials.
+                            // Send ACCEPT after setup, or immediately after requesting
+                            // a role change so the sender can start hosting.
                             link.hostUpgrade()
                             link.control(ShareProtocol.response(ShareProtocol.ACCEPT))
                             while (!files.complete) {

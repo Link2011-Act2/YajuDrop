@@ -60,7 +60,15 @@ data class Frame(
     val lanSampleNanos: Long? = null,
     val quickSampleNanos: Long? = null,
     val pairingCode: String? = null,
+    val comparingRoutes: Boolean = false,
+    val messageCopied: Boolean = false,
 ) {
+    val awaitingCopy get() = phase == Phase.DONE && messageText != null && !messageCopied
+
+    // The route shown while staging or probing is provisional until an offer is sent.
+    internal fun needsTransport(candidate: Route) = !phase.ended && (route == candidate ||
+        comparingRoutes && (candidate == Route.LAN || candidate == Route.NEARBY))
+
     val coverRatio get() = cover?.let { it.width.toFloat() / it.height } ?: outgoingCover?.aspectRatio
     val fraction get() = when {
         finished -> 1f

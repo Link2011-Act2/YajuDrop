@@ -156,11 +156,11 @@ class NetworkHub(
         }
     }
 
-    fun onBackground(activeRoute: Route?) {
+    fun onBackground(frame: Frame?) {
         advertisement = null
         searching = emptySet()
         for ((route, receiver) in receivers) {
-            if (busy() && route == activeRoute) {
+            if (frame?.needsTransport(route) == true) {
                 receiver.restartRequired = true
                 receiver.connection?.stopAdvertising()
             } else {
@@ -356,7 +356,7 @@ class NetworkHub(
                         } else {
                             val google = !fallback && backend != QuickBackend.INDEPENDENT && googleAvailable(context)
                             when {
-                                google -> QuickShareTransport(context, name, { if (!it.yaju) found(it) }, ::lost, ::pending,
+                                google -> QuickShareTransport(context, name, ::found, ::lost, ::pending,
                                     { claim(it) }, {
                                         if (token == generation.get() && backend == QuickBackend.AUTO &&
                                             !busy() && incoming.value == null && visible()) start(fallback = true)
@@ -366,7 +366,7 @@ class NetworkHub(
                                     state.value = Discovery(route, warning = context.getString(R.string.play_services_required), retryable = false)
                                     return@launch
                                 }
-                                else -> IndependentTransport(context, name, ::found, ::lost, ::pending,
+                                else -> IndependentTransport(context, info, ::found, ::lost, ::pending,
                                     { claim(it) }, { warn(context.getString(R.string.discovery_failed)) }, stopped)
                             }
                         }

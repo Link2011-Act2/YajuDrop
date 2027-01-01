@@ -11,6 +11,16 @@ class FileLedgerTest {
         ShareFile(Long.MIN_VALUE, "third", 1L shl 33, "image/png"),
     ))
 
+    @Test fun onlyTheFirstBytesOfAGeneratedPngHaveExtraTime() {
+        val png = ShareFile(1, "YajuDrop-1234abcd.png", 8192L * 10000, "image/png")
+        fun limit(vararg items: ShareFile) = ShareFrame.Introduction(items.toList()).idleLimitMs(0)
+        assertEquals(130_000L, limit(png))
+        assertEquals(420_000L, limit(png.copy(size = 1L shl 34)))
+        assertEquals(120_000L, limit(png.copy(name = "photo.png")))
+        assertEquals(120_000L, limit(png, png.copy(payloadId = 2)))
+        assertEquals(120_000L, ShareFrame.Introduction(listOf(png)).idleLimitMs(1))
+    }
+
     @Test fun reportsActualAggregateAndRequiresAllSuccessEvents() {
         val ledger = FileLedger(files)
         ledger.file(51)

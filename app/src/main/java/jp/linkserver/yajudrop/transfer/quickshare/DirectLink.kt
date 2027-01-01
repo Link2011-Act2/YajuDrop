@@ -21,16 +21,25 @@ import javax.net.ssl.*
 
 private typealias StreamTransfer = suspend (SSLSocket, () -> Unit) -> Unit
 
+// Exchanged in the OpenYJTNP hello, separate from public Quick Share pairing.
+internal enum class DirectCapability(val wireName: String) {
+    FIVE("five"), CHANNELS("channels"), AUTO("auto");
+
+    companion object {
+        fun parse(name: String) = if (name == "off") null
+            else entries.firstOrNull { it.wireName == name } ?: throw PeerChanged()
+    }
+}
+
 /** Optional data socket for large YajuDrop-to-YajuDrop transfers only. Control stays
  * on the authenticated radio link. A failed join can fall back before the first byte. */
 internal class DirectLink(
     private val context: Context,
     private val send: suspend (ByteArray) -> Unit,
-    private val read: suspend () -> ShareFrame,
+    private val read: suspend () -> ByteArray,
     private val encodingGrace: Long = 0,
 ) {
     companion object {
-        const val MIN_SIZE = 16L shl 20
         // Public WifiManager channel queries require inclusion of DFS channels.
         private const val FIVE_GHZ_WITH_DFS = 6
 
@@ -52,21 +61,24 @@ internal class DirectLink(
         }
 
         @Suppress("DEPRECATION")
-        fun capability(context: Context): ShareFrame.DirectKey? {
+        fun capability(context: Context): DirectCapability? {
             if (Build.VERSION.SDK_INT < 31 ||
                 !context.packageManager.hasSystemFeature("android.hardware.wifi.direct")) return null
             return try {
                 val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
                 if (!wifi.isWifiEnabled || !wifi.is5GHzBandSupported) return null
                 val frequency = wifi.connectionInfo.frequency
-                ShareFrame.DirectKey(frequency in 5000..5895, Build.VERSION.SDK_INT >= 34 && frequency <= 0)
+                when {
+                    frequency in 5000..5895 -> DirectCapability.FIVE
+                    Build.VERSION.SDK_INT >= 34 && frequency <= 0 -> DirectCapability.CHANNELS
+                    else -> DirectCapability.AUTO
+                }
             } catch (_: SecurityException) { null }
         }
     }
 
     private suspend fun message(): String = withTimeout(10000) {
-        val next = read() as? ShareFrame.DirectControl ?: throw PeerChanged()
-        DirectOffer.decode(next.bytes)
+        DirectOffer.decode(read())
     }
 
     suspend fun open(host: Boolean, negotiateChannels: Boolean, transfer: StreamTransfer): Boolean {

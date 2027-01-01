@@ -4,23 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectOfferTest {
-    @Test fun onlyAnExplicitCapabilityEnablesTheExtension() {
-        assertSame(ShareFrame.Key, ShareProtocol.decode(ShareProtocol.key()))
-        for (wifi in listOf(true, false)) {
-            assertEquals(ShareFrame.DirectKey(wifi), ShareProtocol.decode(ShareProtocol.key(wifi)))
-            assertFalse(DirectOffer.matches(ShareProtocol.key(wifi)))
-        }
+    @Test fun publicPairingDoesNotEnableDirect() {
+        val key = ShareProtocol.key()
+        assertSame(ShareFrame.Key, ShareProtocol.decode(key))
+        assertFalse(DirectOffer.matches(key))
     }
 
-    @Test fun privateCapabilitiesKeepTheSelectedDiscoveryIdentity() {
+    @Test fun legacyPrivateAdvertisementsKeepTheSelectedDiscoveryIdentity() {
+        val legacy = byteArrayOf(0xf2.toByte(), 3, 89, 68, 1)
         val base = LinkRoles.advertise(Endpoint.encode("Phone"), false)
-        val advert = LinkRoles.bulkAdvertisement(base)
+        val advert = base + legacy
         assertFalse(LinkRoles.supportsBulk(base))
         assertTrue(LinkRoles.supportsBulk(advert))
         assertEquals(LinkRoles.target(base), LinkRoles.target(advert))
         assertTrue(LinkRoles.accepts(LinkRoles.target(base), advert))
         assertFalse(LinkRoles.supportsBulk(advert.copyOf(advert.lastIndex)))
-        assertFalse(LinkRoles.supportsBulk(LinkRoles.bulkAdvertisement(LinkRoles.callback(base))))
+        assertFalse(LinkRoles.supportsBulk(LinkRoles.callback(base) + legacy))
     }
 
     @Test fun widenOnlySlowFiveGhzJoins() {

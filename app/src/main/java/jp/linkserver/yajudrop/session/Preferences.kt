@@ -49,7 +49,18 @@ data class Options(
 data class Record(
     val time: Long, val action: Action, val title: String, val count: Int, val peer: String?,
     val route: Route?, val saved: List<Saved>, val originalOnWire: Boolean,
-)
+) {
+    // Keep the existing JSON array format without rebuilding every file entry on each append.
+    internal val encoded by lazy {
+        val files = JSONArray()
+        saved.forEach {
+            files.put(JSONObject().put("uri", it.uri.toString()).put("name", it.name).put("mime", it.mime))
+        }
+        JSONObject().put("time", time).put("action", action.name)
+            .put("title", title).put("count", count).put("peer", peer)
+            .put("route", route?.name).put("files", files).put("ordinary", originalOnWire).toString()
+    }
+}
 
 class Preferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("yajudrop", Context.MODE_PRIVATE)
@@ -99,7 +110,18 @@ class Preferences(private val context: Context) {
         plainExternal = prefs.getBoolean("plainExternal", false),
         saveReceivedPng = prefs.getBoolean("saveReceivedPng", false),
     ))
-    val records = MutableStateFlow(runCatching {
+    val records = MutableStateFlow<List<Record>>(emptyList())
+    private var historyLoaded = false
+
+    // Startup and the first completed transfer can race. Load once under the same
+    // lock as appends and clears so a late read cannot overwrite either change.
+    @Synchronized internal fun loadHistory() {
+        if (historyLoaded) return
+        records.value = readHistory()
+        historyLoaded = true
+    }
+
+    private fun readHistory(): List<Record> = runCatching {
         val data = JSONArray(prefs.getString("records", "[]"))
         List(data.length()) { i ->
             val row = data.getJSONObject(i)
@@ -112,7 +134,7 @@ class Preferences(private val context: Context) {
                     Saved(f.getString("uri").toUri(), f.getString("name"), f.getString("mime"))
                 }, row.optBoolean("ordinary"))
         }
-    }.getOrDefault(emptyList()))
+    }.getOrDefault(emptyList())
 
     fun refreshDeviceName() {
         options.value = options.value.copy(alias = readAlias())
@@ -134,18 +156,10 @@ class Preferences(private val context: Context) {
     }
 
     @Synchronized fun record(item: Record?) {
+        if (item != null) loadHistory() else historyLoaded = true
         val list = if (item == null) emptyList() else (listOf(item) + records.value).take(100)
-        val data = JSONArray()
-        list.forEach { row ->
-            val files = JSONArray()
-            row.saved.forEach {
-                files.put(JSONObject().put("uri", it.uri).put("name", it.name).put("mime", it.mime))
-            }
-            data.put(JSONObject().put("time", row.time).put("action", row.action.name)
-                .put("title", row.title).put("count", row.count).put("peer", row.peer)
-                .put("route", row.route?.name).put("files", files).put("ordinary", row.originalOnWire))
-        }
-        prefs.edit { putString("records", data.toString()) }
+        val data = list.joinToString(",", "[", "]") { it.encoded }
+        prefs.edit { putString("records", data) }
         records.value = list
     }
 }

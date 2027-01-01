@@ -217,6 +217,7 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boole
                         context.getSystemService(android.content.ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText(appName, message))
                     }.isSuccess
+                    if (copied) app.frame.compareAndSet(frame, frame.copy(messageCopied = true))
                     if (!copied || android.os.Build.VERSION.SDK_INT < 33) {
                         Toast.makeText(context, if (copied) R.string.copied else R.string.copy_failed,
                             Toast.LENGTH_SHORT).show()

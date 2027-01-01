@@ -12,6 +12,33 @@ import java.net.Socket
 import java.nio.file.Files
 
 class IndependentTest {
+    @Test fun roleChangeAllowsAcceptanceBeforeHostSetupButDefersFileTraffic() = runBlocking {
+        val receiver = UpgradeApproval()
+        val sender = UpgradeApproval()
+        val accept = async(start = CoroutineStart.UNDISPATCHED) { receiver.awaitAccept() }
+        assertFalse(accept.isCompleted)
+        receiver.roleChange.complete(Unit)
+        sender.roleChange.complete(Unit)
+        withTimeout(1000) { accept.await() }
+        assertFalse(sender.approvedPeer.isCompleted)
+        val send = async(start = CoroutineStart.UNDISPATCHED) { sender.approved("abcd") }
+        assertEquals("abcd", withTimeout(1000) { sender.approvedPeer.await() })
+        assertFalse(send.isCompleted)
+        sender.ready.complete(Unit)
+        withTimeout(1000) { send.await() }
+    }
+
+    @Test fun ordinaryUpgradeWaitsForSetupBeforeAcceptance() = runBlocking {
+        val receiver = UpgradeApproval()
+        val accept = async(start = CoroutineStart.UNDISPATCHED) { receiver.awaitAccept() }
+        assertFalse(accept.isCompleted)
+        receiver.ready.complete(Unit)
+        withTimeout(1000) {
+            accept.await()
+            UpgradeApproval().approved("abcd")
+        }
+    }
+
     @Test fun handshakeAndBothDirections() = runBlocking {
         ServerSocket(0).use { listener ->
             val peer = async(Dispatchers.IO) {
@@ -206,7 +233,9 @@ class IndependentTest {
         assertEquals(5, Advertisement.slots(Advertisement.encode(multi).toByteArray()))
         assertEquals(0, Advertisement.slots(multi.apply { this[0] = 0x50 }))
         assertTrue(Advertisement.Identity("abcd", info, null).publicPeer())
-        assertFalse(Advertisement.Identity("abcd", LinkRoles.advertise(info, false), null).publicPeer())
+        val marked = LinkRoles.advertise(info, false)
+        assertTrue(Advertisement.Identity("abcd", marked, null).publicPeer())
+        assertFalse(Advertisement.Identity("abcd", LinkRoles.callback(marked), null).publicPeer())
         assertTrue(Advertisement.matches(Advertisement.encode(header).toByteArray()))
         assertFalse(Advertisement.matches(ByteArray(17)))
         val decoded = Advertisement.parse(bytes)

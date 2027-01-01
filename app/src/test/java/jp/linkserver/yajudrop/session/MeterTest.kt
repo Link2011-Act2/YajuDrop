@@ -14,6 +14,29 @@ class MeterTest {
     private val meter = Meter(state) { now }
     private val frame get() = checkNotNull(state.value)
 
+    @Test fun backgroundRetainsBothCandidatesUntilTheOffer() {
+        val pending = frame.copy(action = Action.SEND, phase = Phase.PREPARE, route = Route.LAN, comparingRoutes = true)
+        for (route in listOf(Route.LAN, Route.NEARBY)) {
+            val probing = pending.copy(phase = Phase.CONNECT, route = route)
+            for (candidate in Route.entries) {
+                assertEquals(candidate != Route.QUICK_SHARE, pending.needsTransport(candidate))
+                assertEquals(candidate != Route.QUICK_SHARE, probing.needsTransport(candidate))
+                assertEquals(candidate == route, probing.copy(comparingRoutes = false).needsTransport(candidate))
+                assertFalse(probing.copy(phase = Phase.FAILED).needsTransport(candidate))
+            }
+        }
+        assertTrue(frame.needsTransport(Route.QUICK_SHARE))
+        assertFalse(frame.needsTransport(Route.LAN))
+    }
+
+    @Test fun onlyUncopiedMessagesDeferTheNextPrompt() {
+        val result = frame.copy(phase = Phase.DONE, messageText = "hello")
+        assertTrue(result.awaitingCopy)
+        assertFalse(result.copy(messageCopied = true).awaitingCopy)
+        assertFalse(result.copy(messageText = null).awaitingCopy)
+        assertFalse(result.copy(phase = Phase.FAILED).awaitingCopy)
+    }
+
     @Test fun senderPinIsLimitedToApprovalAndNeverShownInNotification() {
         state.value = frame.copy(action = Action.SEND)
         meter.phase(Phase.APPROVAL) { it.copy(pairingCode = "0321") }

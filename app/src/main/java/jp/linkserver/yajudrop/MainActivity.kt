@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, getString(R.string.share_unreadable), Toast.LENGTH_SHORT).show()
             return
         }
-        app.dismiss()
+        if (app.frame.value?.awaitingCopy != true) app.dismiss()
         app.clearSelection()
         app.paste(clip, getString(R.string.share_unreadable))
         openUpdate.value = false
@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
         val app = application as YajuDrop
         if (!isChangingConfigurations) {
             app.visible = false
-            app.hub.onBackground(app.frame.value?.route)
+            app.hub.onBackground(app.frame.value)
         }
     }
 }

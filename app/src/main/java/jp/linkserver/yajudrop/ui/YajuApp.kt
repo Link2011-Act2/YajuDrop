@@ -412,7 +412,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 CalibrationInvitations(link.calibration, dismissedInvites) { calibration = it }
             }
         }
-        incoming?.let { offer ->
+        // Keep the offer pending until the previous message has been copied or closed.
+        incoming?.takeUnless { current?.awaitingCopy == true }?.let { offer ->
             key(offer) {
                 Approval(offer.peer.alias, offer.digits, offer.names, offer.size, stringResource(offer.peer.labelRes),
                     { app.accept(offer) }, { app.hub.dismiss(offer) }, clipboard = offer.clipboard, yaju = offer.peer.yaju)

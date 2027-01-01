@@ -15,7 +15,6 @@ import android.os.SystemClock
 internal class FastInitiation(
     context: Context,
     private val local: ByteArray,
-    private val direct: Boolean,
     private val onInvite: (ByteArray) -> Unit,
     private val onBurst: () -> Unit,
 ) : ScanCallback() {
@@ -23,9 +22,7 @@ internal class FastInitiation(
     private var scanner: BluetoothLeScanner? = null
     private val bursts = InvitationBursts()
     private val uuid = ParcelUuid.fromString("0000fe2c-0000-1000-8000-00805f9b34fb")
-    private val roleUuid = ParcelUuid.fromString(
-        if (direct) "02e17ee0-12fa-4f58-8160-91a8b18eb4ce" else "b5302e45-db75-4d87-9d53-b277c0e01b45"
-    )
+    private val roleUuid = ParcelUuid.fromString("b5302e45-db75-4d87-9d53-b277c0e01b45")
     private var invitation: AdvertiseCallback? = null
     private var advertiser: BluetoothLeAdvertiser? = null
 

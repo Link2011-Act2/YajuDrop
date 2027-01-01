@@ -9,6 +9,7 @@ import jp.linkserver.yajudrop.transfer.quickshare.DirectOffer
 import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
 import jp.linkserver.yajudrop.transfer.quickshare.withDirectGroup
 import kotlinx.coroutines.*
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
@@ -79,6 +80,26 @@ internal fun directPathRequest(channels: Set<Int>) = proto {
     })
 }
 
+// A role request precedes ACCEPT on the same channel. The receiver can
+// then send ACCEPT, and the sender can host before starting file traffic.
+internal class UpgradeApproval {
+    val ready = CompletableDeferred<Unit>()
+    val roleChange = CompletableDeferred<Unit>()
+    val approvedPeer = CompletableDeferred<String>()
+
+    suspend fun awaitAccept() = withTimeout(30_000) {
+        select {
+            ready.onAwait { }
+            roleChange.onAwait { }
+        }
+    }
+
+    suspend fun approved(endpointId: String) {
+        approvedPeer.complete(endpointId)
+        if (roleChange.isCompleted) withTimeout(30_000) { ready.await() }
+    }
+}
+
 /** Nearby BWU. Negotiate the new medium on the existing authenticated channel. */
 internal class Upgrade(
     private val context: Context,
@@ -90,9 +111,10 @@ internal class Upgrade(
 ) {
     private val last = CompletableDeferred<Unit>()
     private val safe = CompletableDeferred<Unit>()
-    private val ready = CompletableDeferred<Unit>()
-    private val approvedPeer = CompletableDeferred<String>()
-    fun approved(endpointId: String) { approvedPeer.complete(endpointId) }
+    private val approval = UpgradeApproval()
+
+    suspend fun approved(endpointId: String) = approval.approved(endpointId)
+
     @Volatile private var group: Job? = null
     @Volatile private var requestedPath: CompletableDeferred<Fields?>? = null
     @Volatile var switching = false
@@ -122,12 +144,12 @@ internal class Upgrade(
             3 -> {
                 require(last.isCompleted)
                 safe.complete(Unit)
-                withTimeout(10000) { ready.await() }
+                withTimeout(10000) { approval.ready.await() }
             }
             5 -> if (!switching) {
                 if (requestedPath?.complete(null) == true) return
                 group?.cancel()
-                ready.complete(Unit)
+                approval.ready.complete(Unit)
             }
             7 -> {
                 val path = body.message(2)
@@ -138,6 +160,7 @@ internal class Upgrade(
                 val client = metadata?.optional(12)?.let { Fields(it).int(2, 0) == 1 }
                 linkTrace { "independent host request media=$media client=$client" }
                 if (canJoin && group == null && direct && client != false) {
+                    approval.roleChange.complete(Unit)
                     startHost(null, metadata?.int(1, 0) == 1, metadata?.directClientChannels().orEmpty(), false)
                 } else output.withLock { send(event(5, proto { writeEnum(1, path.int(1, 0)) })) }
             }
@@ -158,7 +181,7 @@ internal class Upgrade(
             withTimeout(10000) { safe.await() }
             replace(next, linkEncryption)
             switching = false
-            ready.complete(Unit)
+            approval.ready.complete(Unit)
         }
         awaitCancellation() // own the group and its socket for the rest of the transfer
     }
@@ -172,7 +195,7 @@ internal class Upgrade(
                 if (switching || last.isCompleted) throw TransferStopped()
                 linkTrace { "independent upgrade failed local=$initiatedLocally type=${e.javaClass.simpleName}" }
                 if (!initiatedLocally) output.withLock { send(event(5, proto { writeEnum(1, Wire.DIRECT) })) }
-                ready.complete(Unit)
+                approval.ready.complete(Unit)
             }
         }
         group = job
@@ -188,6 +211,9 @@ internal class Upgrade(
             val channels = context.applicationContext.getSystemService(WifiManager::class.java)
                 ?.directChannels(owner = false).orEmpty()
             output.withLock { send(event(7, directPathRequest(channels))) }
+            // The other owner needs ACCEPT to start creating its group.
+            // Release the receiver only after the request is on the wire.
+            approval.roleChange.complete(Unit)
             withTimeoutOrNull(3000) { reply.join() }
             reply.complete(null)
             reply.await()
@@ -198,7 +224,7 @@ internal class Upgrade(
 
     suspend fun host(remoteId: String, peer5GHz: Boolean, peerChannels: Set<Int>, peerCanHost5: Boolean) {
         startHost(remoteId, peer5GHz, peerChannels, peerCanHost5)
-        withTimeout(30000) { ready.await() }
+        approval.awaitAccept()
     }
 
     @Suppress("DEPRECATION")
@@ -208,7 +234,7 @@ internal class Upgrade(
         start(initiator != null) {
             // A request can arrive on the reader just before ACCEPT is consumed.
             // Do not block that reader or create a group until both sides agreed.
-            val remoteId = initiator ?: approvedPeer.await()
+            val remoteId = initiator ?: approval.approvedPeer.await()
             var opportunistic = false
             val preferred = if (!peer5GHz) null else runCatching {
                 context.applicationContext.getSystemService(WifiManager::class.java)

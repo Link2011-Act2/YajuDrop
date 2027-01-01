@@ -9,7 +9,6 @@ import com.google.android.gms.nearby.connection.*
 import jp.linkserver.yajudrop.R
 import jp.linkserver.yajudrop.container.OpenINMU
 import jp.linkserver.yajudrop.container.stage
-import jp.linkserver.yajudrop.container.pump
 import jp.linkserver.yajudrop.data.transferSpace
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
@@ -29,20 +28,12 @@ internal class ShareSession(
     val alias: String,
     private val workspace: File,
     private val events: IQuickEvents,
-    private val direct: Boolean = false,
 ) {
     var endpoint = endpoint
         private set
 
-    var offerStarted = false
-        private set
     var expectedTarget: String? = null
     private var callbackLink = false
-
-    fun selectEndpoint(id: String) {
-        check(!invited.isCompleted && !connected.isCompleted && !offerStarted)
-        endpoint = id
-    }
 
     fun acceptCallback(id: String, pin: String) {
         check(!invited.isCompleted)
@@ -73,9 +64,6 @@ internal class ShareSession(
     private var lastActivity = 0L
     private var lastReport = 0L
     private var reportedBytes = 0L
-    private var hostDirect: Boolean? = null
-    private var negotiateChannels = false
-    @Volatile private var bulkComplete = false
     private var closed = false
     private var terminal: Long? = null
     private val flushed = CompletableDeferred<Unit>()
@@ -100,24 +88,12 @@ internal class ShareSession(
         }
     }
 
-    suspend fun send(directory: String, name: String, size: Long, trial: Boolean = false, allowDirect: Boolean = false,
+    suspend fun send(directory: String, name: String, size: Long,
         names: Array<String> = emptyArray(), types: Array<String> = emptyArray(), message: Boolean = false) {
-        val pin = withTimeout(if (trial) 6_000L else 60_000L) { invited.await() }
-        if (direct && !trial) withTimeout(4_000) { pair(sender = true, allowDirect = allowDirect) }
-        else pair(sender = true, allowDirect = allowDirect)
-        if (trial) {
-            val packet = LinkSample.packet()
-            val ack = ShareFrame.Sample(LinkSample.id(packet), true)
-            val start = System.nanoTime()
-            withTimeout(2_000) {
-                write(packet)
-                if (read() != ack) throw PeerChanged()
-            }
-            events.measured(token, (System.nanoTime() - start).coerceAtLeast(1))
-            withTimeout(8_000) { selected.await() }
-        }
+        val pin = withTimeout(60_000) { invited.await() }
+        pair()
         val original = names.isNotEmpty()
-        require(names.size == types.size && (!original || !direct && !trial))
+        require(names.size == types.size)
         val text = original && message && names.size == 1 && size in 1L..32_768L
         // Local paths are derived only from the staging index, never from a display name.
         val descriptors = withContext(Dispatchers.IO) {
@@ -126,7 +102,7 @@ internal class ShareSession(
             if (!original) {
                 require(name.isTransferPngName())
                 val file = File(dir, "encoded.png")
-                if (!trial) java.io.RandomAccessFile(file, "rw").use { it.setLength(size) }
+                java.io.RandomAccessFile(file, "rw").use { it.setLength(size) }
                 require(file.isFile && file.length() == size)
                 val payload = Payload.fromFile(file)
                 outgoing += payload
@@ -142,8 +118,7 @@ internal class ShareSession(
             }
             ShareFrame.Introduction(list).also { require(it.size == size) }
         }
-        offerStarted = true
-        withTimeout(if (direct) 3_000L else 15_000L) {
+        withTimeout(15_000) {
             write(ShareProtocol.introduction(descriptors.files, if (text) context.getString(R.string.message) else null))
         }
         linkTrace { "confirmation sender" }
@@ -170,18 +145,9 @@ internal class ShareSession(
             }
         }
         failure?.let { throw it }
-        if (!trial) {
-            events.approved(token)
-            withTimeout(120_000 + encodingGraceMs(size)) { selected.await() }
-            failure?.let { throw it }
-        }
-        if (!original && hostDirect != null && size >= DirectLink.MIN_SIZE) {
-            val meta = descriptors.files.single()
-            val file = File(workspace.quickDirectory(directory), "encoded.png")
-            if (tryDirect(meta, file, sending = true)) return
-            // Do not race a FILE against the receiver re-arming its ledger.
-            if (withTimeout(8000) { read() } != ShareFrame.Response(ShareProtocol.ACCEPT)) throw TransferStopped()
-        }
+        events.approved(token)
+        withTimeout(TRANSFER_IDLE_MS + encodingGraceMs(size)) { selected.await() }
+        failure?.let { throw it }
         val files = FileLedger(descriptors)
         outgoing.forEach { files.file(it.id) }
         ledger = files
@@ -200,16 +166,7 @@ internal class ShareSession(
         pair()
         val intro = try {
             withTimeout(15_000) {
-                var first = true
-                ShareProtocol.readIntroduction {
-                    val frame = read()
-                    val allowProbe = first
-                    first = false
-                    if (allowProbe && frame is ShareFrame.Sample && !frame.ack) {
-                        write(LinkSample.ack(frame.id))
-                        read()
-                    } else frame
-                }
+                ShareProtocol.readIntroduction { read() }
             }
         } catch (e: UnsupportedShare) {
             terminal(ShareProtocol.response(ShareProtocol.UNSUPPORTED))
@@ -224,7 +181,7 @@ internal class ShareSession(
             throw NoSpace()
         }
         linkTrace { "confirmation receiver" }
-        events.offer(token, endpoint, alias, pin, intro.files.map { it.name }.toTypedArray(),
+        events.offer(token, endpoint, alias, expectedTarget.orEmpty(), pin, intro.files.map { it.name }.toTypedArray(),
             intro.files.map { it.mime }.toTypedArray(), intro.size)
         val directory = try {
             withTimeout(60_000) { decision.await() }
@@ -241,30 +198,21 @@ internal class ShareSession(
             throw NoSpace()
         }
         val dir = withContext(Dispatchers.IO) { workspace.quickDirectory(directory) }
-        val bulk = hostDirect != null && intro.files.size == 1 && intro.size >= DirectLink.MIN_SIZE
         if (intro.text) incomingText = intro.files.single()
         firstId = intro.files.first().payloadId
-        if (!bulk) ledger = FileLedger(intro)
+        ledger = FileLedger(intro)
         events.progress(token, 0, intro.size, quality)
         coroutineScope {
             val preview = launch(Dispatchers.IO) { probe(headerUri.await()) }
             val lock = context.bulkWifiLock(intro.size)
             try {
                 write(ShareProtocol.response(ShareProtocol.ACCEPT))
-                if (bulk) {
-                    val reply = withTimeout(65000) { read() }
-                    if (reply != ShareFrame.Response(ShareProtocol.ACCEPT)) throw Rejected()
-                    if (tryDirect(intro.files.single(), dir.quickFile(0), sending = false)) return@coroutineScope
-                    ledger = FileLedger(intro)
-                    write(ShareProtocol.response(ShareProtocol.ACCEPT))
-                }
-                watch()
+                watch(intro)
             } finally {
                 lock?.close()
                 preview.cancel()
             }
         }
-        if (bulkComplete) return
         val files = intro.files.map { incoming.getValue(it.payloadId) }
         withContext(Dispatchers.IO) {
             // Hash the scoped-storage stream while copying it. The private copy can
@@ -343,84 +291,7 @@ internal class ShareSession(
         coverReported = true
     }
 
-    private suspend fun tryDirect(meta: ShareFile, file: File, sending: Boolean): Boolean {
-        val host = hostDirect ?: return false
-        if (meta.size < DirectLink.MIN_SIZE) return false
-        linkTrace { "channel selection host=$host" }
-        return DirectLink(context, ::write, ::read).open(host, negotiateChannels) { socket, activity ->
-            val job = currentCoroutineContext().job
-            var last = 0L
-            var first = true
-            fun progress(bytes: Long) {
-                job.ensureActive()
-                if (first && bytes > 0) {
-                    first = false
-                    linkTrace { "first data sending=$sending" }
-                }
-                val now = SystemClock.elapsedRealtime()
-                if (now - last >= 50 || bytes == meta.size) {
-                    activity()
-                    events.progress(token, bytes, meta.size, BandwidthInfo.Quality.HIGH)
-                    last = now
-                }
-            }
-            progress(0)
-            val input = DataInputStream(socket.inputStream.buffered(131072))
-            val output = socket.outputStream.buffered(131072)
-            if (sending) {
-                val sent = file.inputStream().use { source ->
-                    source.pump(meta.size) { data, n, total ->
-                        output.write(data, 0, n)
-                        progress(total)
-                    }
-                }
-                if (sent != meta.size) throw TransferStopped()
-                output.flush()
-                if (input.read() != 1) throw TransferStopped()
-                bulkComplete = true
-                output.write(1)
-                output.flush()
-                // flush() can return before the last ACK leaves the Wi-Fi interface.
-                // Keep the group alive until the receiver closes its TLS stream.
-                // The receiver already acknowledged the fully staged file above.
-                socket.soTimeout = 1500
-                try {
-                    if (input.read() != -1) throw PeerChanged()
-                } catch (_: SocketTimeoutException) {
-                    linkTrace { "peer close timeout after ACK" }
-                } catch (_: java.net.SocketException) {
-                    linkTrace { "peer disconnected after ACK" }
-                }
-                job.ensureActive()
-            } else {
-                val prefix = ByteArray(PROBE_BYTES)
-                input.mark(PROBE_BYTES)
-                input.readFully(prefix)
-                input.reset()
-                reportCover(prefix)
-                // Read exactly the descriptor length, leaving the final ACK on the socket.
-                val bounded = object : java.io.FilterInputStream(input) {
-                    var left = meta.size
-                    override fun read(b: ByteArray, off: Int, len: Int): Int {
-                        if (left == 0L) return -1
-                        val n = super.read(b, off, minOf(left, len.toLong()).toInt())
-                        if (n < 0) throw TransferStopped()
-                        left -= n
-                        return n
-                    }
-                }
-                val entry = bounded.stage(file, meta.name, meta.mime, meta.size, ::progress).entry
-                if (entry.size != meta.size) throw TransferStopped()
-                events.staged(token, 0, entry.size, entry.sha256, entry.crc)
-                bulkComplete = true
-                output.write(1)
-                output.flush()
-                if (input.read() != 1) throw TransferStopped()
-            }
-        }
-    }
-
-    private suspend fun pair(sender: Boolean = false, allowDirect: Boolean = true) {
+    private suspend fun pair() {
         withTimeout(15_000) {
             // Accept only the encrypted control channel. The application-level file offer
             // is a separate decision. Unexpected FILE or STREAM payloads are cancelled.
@@ -430,21 +301,12 @@ internal class ShareSession(
             // With reversed link roles, the initiator can still be processing the
             // connection result when the host gets SUCCESS. Its first key frame
             // proves the control channel is ready in both directions.
-            val local = if (direct && allowDirect) DirectLink.capability(context) else null
-            val channels = local?.channels == true
-            if (!callbackLink) write(ShareProtocol.key(local?.onFiveGhz, channels))
-            when (val key = read()) {
-                is ShareFrame.DirectKey -> if (local != null) {
-                    hostDirect = DirectOffer.host(sender, local.onFiveGhz, key.onFiveGhz)
-                    negotiateChannels = channels && key.channels
-                }
-                ShareFrame.Key -> Unit
-                else -> throw PeerChanged()
-            }
-            if (callbackLink) write(ShareProtocol.key(local?.onFiveGhz, channels))
+            if (!callbackLink) write(ShareProtocol.key())
+            if (read() != ShareFrame.Key) throw PeerChanged()
+            if (callbackLink) write(ShareProtocol.key())
             write(ShareProtocol.unpaired())
             if (read() != ShareFrame.Unpaired) throw PeerChanged()
-            linkTrace { "control paired bulk=${hostDirect != null} channelExchange=$negotiateChannels" }
+            linkTrace { "control paired" }
         }
     }
 
@@ -469,12 +331,13 @@ internal class ShareSession(
         return control.receive()
     }
 
-    private suspend fun watch() {
+    private suspend fun watch(incomingOffer: ShareFrame.Introduction? = null) {
         lastActivity = SystemClock.elapsedRealtime()
         while (!delivered.isCompleted) {
             withTimeoutOrNull(1500) { delivered.join() }
             if (delivered.isCompleted) break
-            if (SystemClock.elapsedRealtime() - lastActivity >= TRANSFER_IDLE_MS) throw SocketTimeoutException()
+            val idleLimit = incomingOffer?.idleLimitMs(checkNotNull(ledger).transferred) ?: TRANSFER_IDLE_MS
+            if (SystemClock.elapsedRealtime() - lastActivity >= idleLimit) throw SocketTimeoutException()
             // A burst may stop just before the next UI sample during a Wi-Fi
             // handover. Flush only real bytes the previous report did not include.
             report()
@@ -512,12 +375,7 @@ internal class ShareSession(
                             report()
                             return
                         }
-                        val decoded = when {
-                            direct && DirectOffer.matches(bytes) -> ShareFrame.DirectControl(bytes)
-                            direct && LinkSample.isRequest(bytes) -> ShareFrame.Sample(LinkSample.id(bytes), false)
-                            direct && LinkSample.isAck(bytes) -> ShareFrame.Sample(LinkSample.ackId(bytes), true)
-                            else -> ShareProtocol.decode(bytes, context.getString(R.string.message_filename))
-                        }
+                        val decoded = ShareProtocol.decode(bytes, context.getString(R.string.message_filename))
                         when (val frame = decoded) {
                             ShareFrame.Cancel -> abort(TransferStopped())
                             ShareFrame.Other -> Unit
@@ -573,7 +431,7 @@ internal class ShareSession(
 
     fun disconnected() {
         ended.complete(Unit)
-        if (!bulkComplete && terminal == null && ledger?.complete != true) abort(TransferStopped())
+        if (terminal == null && ledger?.complete != true) abort(TransferStopped())
     }
 
     fun abort(error: Exception, cancel: Boolean = false) {
@@ -593,7 +451,7 @@ internal class ShareSession(
         closed = true
         control.close()
         outgoing.forEach {
-            if (!bulkComplete && ledger?.complete != true) client.cancelPayload(it.id)
+            if (ledger?.complete != true) client.cancelPayload(it.id)
             runCatching { it.close() }
         }
         incoming.values.forEach { file ->

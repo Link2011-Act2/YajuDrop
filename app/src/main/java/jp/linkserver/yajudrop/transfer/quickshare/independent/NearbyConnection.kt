@@ -23,6 +23,8 @@ internal class NearbyConnection(
     private lateinit var secure: SecureChannel
     private lateinit var upgrade: Upgrade
     private var remoteId: String? = null
+    var remoteTarget = ""
+        private set
     private var supportsDirect = false
     private var peer5GHz = false
     private var peerCanHost5 = false
@@ -98,7 +100,9 @@ internal class NearbyConnection(
                 interval = period
                 timeout = limit
             }
-            requireNotNull(Endpoint.name(request.optional(6) ?: request.bytes(2)))
+            val info = request.optional(6) ?: request.bytes(2)
+            remoteTarget = LinkRoles.target(info)
+            requireNotNull(Endpoint.name(info))
         }
         linkTrace { "independent request client=$client medium=${wire.medium} direct=$supportsDirect" }
         secure = handshake(wire, client)
@@ -278,7 +282,7 @@ internal class NearbyConnection(
         }
     }
 
-    fun approved(endpointId: String) = upgrade.approved(endpointId)
+    suspend fun approved(endpointId: String) = upgrade.approved(endpointId)
 
     suspend fun hostUpgrade() {
         if (supportsDirect && !fast) upgrade.host(checkNotNull(remoteId), peer5GHz, peerChannels, peerCanHost5)
@@ -333,7 +337,7 @@ internal class NearbyConnection(
 
     suspend fun read(files: ReceivingFiles? = null): ShareFrame {
         while (true) {
-            val chunk = withTimeout(TRANSFER_IDLE_MS) { inbox.receive() }
+            val chunk = withTimeout(files?.idleLimitMs ?: TRANSFER_IDLE_MS) { inbox.receive() }
             if (files != null && files.owns(chunk.id)) {
                 files.accept(chunk, fast)
                 if (!linkEncryption && chunk.bytes.size >= 8192) recycled.offer(chunk.bytes.buffer)

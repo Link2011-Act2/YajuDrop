@@ -14,7 +14,10 @@ adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 
 JVM試験はコンテナの往復、チャンクの破損、不正なZIPやパス、HTTPSでの転送・拒否・
 中断、Quick Shareの端末情報・照合番号・制御フレーム・
-ファイルの取り違え・進捗集計・広告更新の抑制を検証する。HTMLレポートは
+ファイルの取り違え・進捗集計・広告更新の抑制を検証する。Wi-Fi Directでグループ作成を依頼した場合の
+承認順序と、PNG受信時の最初のデータに限った変換猶予も検査する。
+環境変数 `YAJUDROP_TEST_STALL=1` を設定し、`:app:testDebugUnitTest --rerun` を実行すると、
+LocalSendの送信を95秒停止してから再開する試験も行う。HTMLレポートは
 `app/build/reports/tests/testDebugUnitTest/index.html` と `app/build/reports/lint-results-debug.html` に出力される。
 
 端末をプライベートIPv4のWi-Fiに接続し、Bluetoothと必要に応じて位置情報をオンにする。
@@ -31,10 +34,12 @@ PDFの表紙、動画のサムネイル、音声のアルバムアートなど�
 Compose試験では変換中のActivity再生成、抽出、画面間の移動と戻る操作に加え、
 ボタンの変形と動きの軽減、全表紙の表示寸法、モザイク中の2つの画像と送受信時の移動量を検証する。
 `ForegroundReceiverTest` はタブ・設定画面での待機継続、通信方式の連続切り替え、端末名の反映、
-両方式の同時待機、送信方式の記憶、Quick Shareの探索とバックグラウンドでの解放を検査する。
+両方式の同時待機、Activity再生成後の探索、Quick Shareの探索とバックグラウンドでの解放を検査する。
 同じ端末のLANアドレスへHTTPSでPNGを送り、
 承認前に別アプリへ移動すると要求が破棄され、復帰すると次の要求を受けられることを確認する。
 履歴での拒否、Quick Shareの探索中のLAN着信、承認後のバックグラウンド受信、復元と選択済みファイルの維持も試験する。
+追加で `StorageRecoveryTest` では履歴の初回読み込みと追記・消去の順序を、
+`UpdateScreenTest` ではインストーラーを開いた後の通知文とキャンセル操作の有無を確認する。
 テスト専用の `androidTest/assets` には、FFmpegの単色・無音ソースから生成した
 青一色の動画と、赤一色の表紙を埋め込んだ無音のMP3を含める。アプリ本体には同梱しない。
 
@@ -278,12 +283,20 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
   10%以上転送した時点で停止させ、転送失敗、未完了の結果を公開しないこと、
   確認画面の破棄と待機の復帰を確認する。通常の試験ではプロセスを終了しない。
 
-### 自動選択と手動選択
+### 受信したメッセージの保持
 
-`ForegroundReceiverTest` で「送信方法を自動で選ぶ」の保存、画面再生成後の同時探索、
-オフに戻したときの方式ボタンと受信待機を確認する。
+メッセージの受信後、コピーする前に次の受信要求を送る。先の本文が表示されたままコピーでき、
+コピー後または結果画面を閉じた後に次の受信確認が表示されることを確かめる。
+次の要求が先に取り消された場合は、確認画面が表示されないことも確認する。
 
-2台の `QuickShareInteropTest` では `-e automatic true` を指定すると、送信側は方式ボタンを操作しない。
+### 自動選択と試験用の方式指定
+
+通常の送信は自動選択を使う。`ForegroundReceiverTest` の
+`automaticDiscoveryAndActorOrderSurviveRecreation` でActivity再生成後の同時探索と表示順、
+`routeOverrideSurvivesRecreationAndBothListenersResume` で試験用の方式指定と受信待機の再開を確認する。
+方式指定は同一プロセス内だけで維持する。設定の「Quick Shareの通信方式」はQuick Shareの実装を選ぶ項目。
+
+2台の `QuickShareInteropTest` では `-e automatic true` を指定すると、通常の自動選択を使う。
 `-e transport` は実際に選ばれるべき方式を指定する。省略時は `QUICK_SHARE`。
 
 - 共通LANありでは両側に `-e transport LAN -e race true`、送信側に `-e expectBoth true -e expectYaju true`。
