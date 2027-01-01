@@ -12,7 +12,8 @@ internal object SpeakerTest {
 
     fun at(slot: Int) = 500L + slot * GAP
 
-    // calibration_tone.m4a contains this 40 ms sweep 500 ms after the silent preroll.
+    // The voice in calibration_tone.m4a uses one fixed gain. Match only the 40 ms
+    // sweep at preroll + 500 ms so voice and sweep-only clients share a time origin.
     val sweep = DoubleArray(LENGTH) { i ->
         val t = i.toDouble() / RATE
         sin(PI * i / LENGTH).pow(2) * sin(2 * PI * (1500 * t + 75000 * t * t))
