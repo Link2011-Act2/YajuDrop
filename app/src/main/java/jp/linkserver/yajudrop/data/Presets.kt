@@ -10,9 +10,10 @@ import java.io.InputStream
 
 enum class Preset(val id: String, @get:StringRes val titleRes: Int, width: Int, height: Int) {
     YAJU("yaju", R.string.preset_yaju, 600, 456),
+    YARIMASU("yarimasu", R.string.preset_yarimasu, 360, 270),
     IKISUGI("ikisugi", R.string.preset_ikisugi, 200, 150),
     MUR("mur", R.string.preset_mur, 190, 175),
-    YARIMASU("yarimasu", R.string.preset_yarimasu, 360, 270),
+    KMR("kmr", R.string.preset_kmr, 640, 480),
     KBTIT("kbtit", R.string.preset_kbtit, 481, 363),
     NKTIDKSG("nktidksg", R.string.preset_nktidksg, 484, 460),
     AKIRA("akira", R.string.preset_akira, 720, 528);

@@ -264,6 +264,20 @@ class ScreenTest {
         rule.onNodeWithText("ライセンス一覧を表示").performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun quickShareIsAutomaticAndDeveloperModeIsInternalOnly() {
+        rule.onNodeWithContentDescription("設定").performClick()
+        rule.onNodeWithText("端末名").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Quick Shareの通信方式").assertDoesNotExist()
+        assertEquals(QuickBackend.AUTO, app.prefs.options.value.quickBackendForTest)
+        val developer = rule.onNodeWithText(app.getString(R.string.developer_mode))
+        if (BuildConfig.VERSION_NAME.endsWith("-IntDev")) {
+            developer.performScrollTo().assertIsDisplayed()
+        } else {
+            developer.assertDoesNotExist()
+            assertFalse(app.prefs.options.value.developerMode)
+        }
+    }
+
     @Test fun tabsSettingsAndBack() {
         rule.onNodeWithText("ファイルを選ぶ").assertIsDisplayed()
         rule.onNodeWithText("変換").performClick()

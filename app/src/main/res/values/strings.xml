@@ -91,6 +91,7 @@
     <string name="preset_yaju">野獣先輩</string>
     <string name="preset_ikisugi">イキスギィ！</string>
     <string name="preset_mur" translatable="false">MUR</string>
+    <string name="preset_kmr" translatable="false">KMR</string>
     <string name="preset_yarimasu">やりますねぇ！</string>
     <string name="preset_kbtit" translatable="false">KBTIT</string>
     <string name="preset_nktidksg" translatable="false">NKTIDKSG</string>
@@ -368,8 +369,4 @@
     <plurals name="remaining_seconds">
         <item quantity="other">残り約%1$d秒</item>
     </plurals>
-    <string name="quick_backend">Quick Shareの通信方式</string>
-    <string name="quick_auto">自動（独立版を優先）</string>
-    <string name="quick_google">Google Play 開発者サービス</string>
-    <string name="quick_independent">独立版</string>
 </resources>

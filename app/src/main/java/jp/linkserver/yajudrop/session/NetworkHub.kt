@@ -294,7 +294,7 @@ class NetworkHub(
         }
 
         fun needsStart() = alias != prefs.options.value.alias || restartRequired ||
-            (route == Route.QUICK_SHARE && backend != prefs.options.value.quickBackend) ||
+            (route == Route.QUICK_SHARE && backend != prefs.options.value.quickBackendForTest) ||
             (connection == null && !state.value.starting)
 
         fun stop(next: Discovery = Discovery(route)) {
@@ -341,7 +341,7 @@ class NetworkHub(
             val token = generation.get()
             val name = prefs.options.value.alias
             alias = name
-            backend = prefs.options.value.quickBackend
+            backend = prefs.options.value.quickBackendForTest
             val info = advertisement(name)
             state.value = Discovery(route, starting = true)
 

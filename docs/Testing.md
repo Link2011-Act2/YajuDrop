@@ -60,7 +60,7 @@ ZIP64を含める場合は空き容量を17 GiB以上確保し、上のコマン
 
 `QuickShareInteropTest#sendToQuickShare` と `#receiveFromQuickShare` には
 `-e quickBackend INDEPENDENT`（独立版）、`GOOGLE`（Google Play開発者サービス版）、
-`AUTO`（自動）を指定できる。手動指定では起動した方式も検査する。省略時は端末の設定を使う。
+`AUTO`（自動）を指定できる。手動指定では起動した方式も検査する。省略時は自動選択を使う。
 Wi-Fi Directの試験ではWi-Fiを有効にしたまま片方だけアクセスポイントから切断し、
 両端末のPINを照合する。Bluetoothだけで完了した場合と区別するため、転送中の回線変更と
 Wi-Fi Directインターフェースを確認する。
@@ -324,7 +324,7 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 通常の送信は自動選択を使う。`ForegroundReceiverTest` の
 `automaticDiscoveryAndActorOrderSurviveRecreation` でActivity再生成後の同時探索と表示順、
 `routeOverrideSurvivesRecreationAndBothListenersResume` で試験用の方式指定と受信待機の再開を確認する。
-方式指定は同一プロセス内だけで維持する。設定の「Quick Shareの通信方式」はQuick Shareの実装を選ぶ項目。
+試験用の方式指定は同一プロセス内だけで維持し、アプリの設定には保存しない。
 
 2台の `QuickShareInteropTest` では `-e automatic true` を指定すると、通常の自動選択を使う。
 `-e transport` は実際に選ばれるべき方式を指定する。省略時は `QUICK_SHARE`。

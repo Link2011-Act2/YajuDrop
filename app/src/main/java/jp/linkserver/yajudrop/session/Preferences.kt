@@ -1,5 +1,6 @@
 package jp.linkserver.yajudrop.session
 
+import jp.linkserver.yajudrop.BuildConfig
 import jp.linkserver.yajudrop.R
 import android.content.Context
 import android.os.Build
@@ -15,6 +16,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal fun releaseChannel(version: String) = version.substringAfter('-', "Stable")
+internal val isIntDev = releaseChannel(BuildConfig.VERSION_NAME) == "IntDev"
 
 enum class Appearance { SYSTEM, LIGHT, DARK }
 enum class QuickBackend { AUTO, GOOGLE, INDEPENDENT }
@@ -36,10 +40,10 @@ data class Options(
     val history: Boolean = true,
     val saveReceivedPng: Boolean = false,
     val plainExternal: Boolean = false,
-    val quickBackend: QuickBackend = QuickBackend.AUTO,
     val developerMode: Boolean = false,
 
     // In-memory overrides for UI and transport tests. Never restore hidden choices.
+    val quickBackendForTest: QuickBackend = QuickBackend.AUTO,
     val theme: Appearance = Appearance.SYSTEM,
     val dynamic: Boolean = true,
     val reduced: Boolean = false,
@@ -65,6 +69,10 @@ data class Record(
 
 class Preferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("yajudrop", Context.MODE_PRIVATE)
+    init {
+        if (prefs.contains("quickBackend")) prefs.edit { remove("quickBackend") }
+    }
+
     private val playedLogoMovie = MutableStateFlow(prefs.getBoolean("playedLogoMovie", false))
     internal val calibrationUnlocked = playedLogoMovie.asStateFlow()
 
@@ -105,10 +113,8 @@ class Preferences(private val context: Context) {
     val options = MutableStateFlow(Options(
         preset = Preset.find(prefs.getString("preset", null)) ?: Preset.YAJU,
         alias = readAlias(),
-        quickBackend = QuickBackend.entries.firstOrNull { it.name == prefs.getString("quickBackend", null) }
-            ?: QuickBackend.AUTO,
         history = prefs.getBoolean("history", true),
-        developerMode = prefs.getBoolean("developerMode", false),
+        developerMode = isIntDev && prefs.getBoolean("developerMode", false),
         plainExternal = prefs.getBoolean("plainExternal", false),
         saveReceivedPng = prefs.getBoolean("saveReceivedPng", false),
     ))
@@ -144,14 +150,13 @@ class Preferences(private val context: Context) {
 
     fun update(value: Options) {
         val renamed = value.alias != options.value.alias
-        options.value = value
+        options.value = if (isIntDev || !value.developerMode) value else value.copy(developerMode = false)
         prefs.edit {
             putString("preset", value.preset.id)
             putBoolean("plainExternal", value.plainExternal)
             if (renamed) putString("alias", value.alias)
             putBoolean("history", value.history)
-            putBoolean("developerMode", value.developerMode)
-            putString("quickBackend", value.quickBackend.name)
+            if (isIntDev) putBoolean("developerMode", value.developerMode)
             putBoolean("saveReceivedPng", value.saveReceivedPng)
             remove("retain")
             remove("quickShare")

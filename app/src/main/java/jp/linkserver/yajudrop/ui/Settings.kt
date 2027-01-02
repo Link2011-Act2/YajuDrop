@@ -3,8 +3,6 @@ package jp.linkserver.yajudrop.ui
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -38,19 +36,9 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
     access: AccessPrompt?, calibrate: (() -> Unit)?, about: () -> Unit) {
     val resources = LocalResources.current
     var editing by rememberSaveable { mutableStateOf(false) }
-    var choosing by rememberSaveable { mutableStateOf(false) }
-    fun label(value: QuickBackend) = resources.getString(when (value) {
-        QuickBackend.AUTO -> R.string.quick_auto
-        QuickBackend.GOOGLE -> R.string.quick_google
-        QuickBackend.INDEPENDENT -> R.string.quick_independent
-    })
     SettingsScreen(stringResource(R.string.settings), navigationIcon = { PyriteBackButton(back, stringResource(R.string.back)) }) {
         SettingsGroup(title = resources.getString(R.string.transfer)) {
             item("alias") { SettingsActionItem(stringResource(R.string.device_name), { editing = true }, summary = options.alias) }
-            item("quickBackend") {
-                SettingsActionItem(stringResource(R.string.quick_backend), { choosing = true },
-                    summary = label(options.quickBackend))
-            }
             item("plainExternal") {
                 SettingsSwitchItem(stringResource(R.string.plain_external), options.plainExternal, { update(options.copy(plainExternal = it)) },
                     summary = stringResource(R.string.plain_external_summary))
@@ -66,7 +54,7 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             }
         }
         SettingsGroup {
-            item("developerMode") {
+            if (isIntDev) item("developerMode") {
                 SettingsSwitchItem(stringResource(R.string.developer_mode), options.developerMode,
                     { update(options.copy(developerMode = it)) },
                     summary = stringResource(R.string.developer_mode_summary))
@@ -81,23 +69,6 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
         }
     }
     if (editing) DeviceNameDialog(options.alias, { editing = false }) { update(options.copy(alias = it)) }
-    if (choosing) AlertDialog(onDismissRequest = { choosing = false },
-        title = { Text(stringResource(R.string.quick_backend)) },
-        text = {
-            Column(Modifier.selectableGroup()) {
-                for (backend in QuickBackend.entries) {
-                    val selected = backend == options.quickBackend
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton) {
-                        choosing = false
-                        update(options.copy(quickBackend = backend))
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected, onClick = null)
-                        Text(label(backend), Modifier.padding(start = 12.dp))
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton({ choosing = false }) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable
@@ -124,7 +95,7 @@ fun About(back: () -> Unit, updates: GoldyState, hasSavedUpdate: Boolean,
     val handler = LocalUriHandler.current
     var details by rememberSaveable { mutableStateOf(false) }
     val version = BuildConfig.VERSION_NAME
-    val channel = version.substringAfter('-', "Stable")
+    val channel = releaseChannel(version)
     val label = when (channel) {
         "IntDev" -> stringResource(R.string.channel_internal)
         "Beta" -> stringResource(R.string.channel_beta)

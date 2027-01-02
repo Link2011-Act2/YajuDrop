@@ -5,6 +5,7 @@ import jp.linkserver.yajudrop.data.aliasInput
 import jp.linkserver.yajudrop.data.displayFileName
 import jp.linkserver.yajudrop.session.Action
 import jp.linkserver.yajudrop.session.deviceAlias
+import jp.linkserver.yajudrop.session.releaseChannel
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
 import jp.linkserver.yajudrop.ui.fileExtension
@@ -14,6 +15,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SafetyTest {
+    @Test fun onlyTheInternalChannelEnablesDeveloperSettings() {
+        assertEquals("IntDev", releaseChannel("1.2.3-IntDev"))
+        for (suffix in listOf("", "-Release", "-Stable", "-Beta", "-PreRelease", "-IntDevPreview")) {
+            assertNotEquals("IntDev", releaseChannel("1.2.3$suffix"))
+        }
+    }
+
     @Test fun deviceNamePrefersSavedAliasThenAndroidNameThenModel() {
         assertEquals("自分の端末", deviceAlias("自分の端末", "Model") { "Android" })
         assertEquals("仕事用", deviceAlias(null, "Model") { " 仕事\n用 " })

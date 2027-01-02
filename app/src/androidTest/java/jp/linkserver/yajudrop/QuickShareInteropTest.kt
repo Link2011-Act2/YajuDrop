@@ -60,7 +60,7 @@ class QuickShareInteropTest {
                 .exceptionOrNull() is android.content.pm.PackageManager.NameNotFoundException)
         val original = app.prefs.options.value
         try {
-            rule.runOnUiThread { app.prefs.update(original.copy(quickBackend = QuickBackend.AUTO)) }
+            rule.runOnUiThread { app.prefs.update(original.copy(quickBackendForTest = QuickBackend.AUTO)) }
             rule.waitUntil(35000) {
                 app.hub.quickState.value.ready && app.hub.connection(Route.QUICK_SHARE) is IndependentTransport
             }
@@ -76,7 +76,7 @@ class QuickShareInteropTest {
         val hub = app.hub
         val google = googleAvailable(app)
         fun select(choice: QuickBackend) {
-            rule.runOnUiThread { app.prefs.update(original.copy(quickBackend = choice)) }
+            rule.runOnUiThread { app.prefs.update(original.copy(quickBackendForTest = choice)) }
             rule.waitUntil(35000) {
                 val radio = hub.connection(Route.QUICK_SHARE)
                 when (choice) {
@@ -87,7 +87,7 @@ class QuickShareInteropTest {
                     QuickBackend.INDEPENDENT -> radio is IndependentTransport
                 }
             }
-            assertEquals(choice, Preferences(app).options.value.quickBackend)
+            assertEquals(QuickBackend.AUTO, Preferences(app).options.value.quickBackendForTest)
         }
         try {
             select(QuickBackend.AUTO)
@@ -339,8 +339,8 @@ class QuickShareInteropTest {
             fixture = file
             rule.runOnUiThread {
                 app.prefs.update(options.copy(alias = "YajuDrop-QA", automatic = false, route = Route.LAN,
-                    quickBackend = if (args.getString("restartQuick") == "true") QuickBackend.GOOGLE
-                        else args.getString("quickBackend")?.let(QuickBackend::valueOf) ?: options.quickBackend))
+                    quickBackendForTest = if (args.getString("restartQuick") == "true") QuickBackend.GOOGLE
+                        else args.getString("quickBackend")?.let(QuickBackend::valueOf) ?: options.quickBackendForTest))
                 app.select(listOf(file.uri))
             }
             rule.waitUntil(30_000) { app.files.value.preview != null &&
@@ -587,7 +587,7 @@ class QuickShareInteropTest {
             rule.runOnUiThread {
                 app.prefs.update(options.copy(alias = alias, automatic = automatic, route = Route.LAN,
                     plainExternal = plain,
-                    quickBackend = args.getString("quickBackend")?.let(QuickBackend::valueOf) ?: options.quickBackend,
+                    quickBackendForTest = args.getString("quickBackend")?.let(QuickBackend::valueOf) ?: options.quickBackendForTest,
                     preset = args.getString("preset")?.let(Preset::valueOf) ?: Preset.MUR,
                     history = false, saveReceivedPng = false))
             }
