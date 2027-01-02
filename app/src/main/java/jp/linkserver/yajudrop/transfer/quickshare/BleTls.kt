@@ -76,14 +76,21 @@ internal class BleTls(
         }
     }
 
+    // After the peer has said yes, its next record cannot arrive until our
+    // decision. Keep reading to observe EOF without consuming that record.
+    // Recheck under the same lock as the normal reader to avoid a second read.
+    @Synchronized fun awaitInput(needed: () -> Boolean) {
+        if (needed()) while (!plain.hasRemaining()) unwrap()
+    }
+
     val input = DataInputStream(object : InputStream() {
         override fun read(): Int {
-            while (!plain.hasRemaining()) unwrap()
+            awaitInput { true }
             return plain.get().toInt() and 255
         }
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             if (len == 0) return 0
-            while (!plain.hasRemaining()) unwrap()
+            awaitInput { true }
             val n = minOf(len, plain.remaining())
             plain.get(b, off, n)
             return n

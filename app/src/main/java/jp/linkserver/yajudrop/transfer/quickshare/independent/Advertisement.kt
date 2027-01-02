@@ -24,12 +24,41 @@ internal object Advertisement {
         return byteArrayOf(0x48) + hash + ByteBuffer.allocate(4).putInt(body.size).array() + body + randomBytes(2)
     }
 
-    fun header(slot: ByteArray): ByteArray {
+    // Bit zero in the extra-fields mask announces a big-endian L2CAP PSM.
+    fun withPsm(slot: ByteArray, psm: Int) = slot + byteArrayOf(1, (psm ushr 8).toByte(), psm.toByte())
+
+    // Nearby BleL2capPacket: queries and the data connection use the same PSM.
+    fun negotiate(packets: Wire, slot: ByteArray): Boolean {
+        while (true) {
+            val request = packets.read(6)
+            when (request[0].toInt()) {
+                1 -> {
+                    require(request.size == 6 && request[1].toInt() == 0 && request[2].toInt() == 3)
+                    if (request.copyOfRange(3, 6).contentEquals(hash)) {
+                        packets.write(byteArrayOf(21, (slot.size ushr 8).toByte(), slot.size.toByte()) + slot)
+                    } else packets.write(byteArrayOf(22))
+                }
+                2 -> {
+                    require(request.size == 1)
+                    return false
+                }
+                3 -> {
+                    require(request.size == 1)
+                    packets.write(byteArrayOf(23))
+                    return true
+                }
+                else -> throw IllegalArgumentException("Unexpected BLE command")
+            }
+        }
+    }
+
+    fun header(slot: ByteArray, psm: Int = 0): ByteArray {
         val bits = ByteArray(10)
         for (i in positions + IntArray(5) { random.nextInt(80) }) {
             bits[i / 8] = (bits[i / 8].toInt() or (1 shl (i % 8))).toByte()
         }
-        return byteArrayOf(0x41) + bits + sha256(randomBytes(4) + slot).copyOf(4) + ByteArray(2)
+        return byteArrayOf(0x41) + bits + sha256(randomBytes(4) + slot).copyOf(4) +
+            byteArrayOf((psm ushr 8).toByte(), psm.toByte())
     }
 
     fun matches(data: ByteArray) = slots(data) > 0

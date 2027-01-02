@@ -9,7 +9,9 @@ import jp.linkserver.yajudrop.container.*
 import jp.linkserver.yajudrop.data.*
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.*
+import jp.linkserver.yajudrop.transfer.quickshare.OWNED_GROUP
 import jp.linkserver.yajudrop.transfer.quickshare.UnsupportedShare
+import jp.linkserver.yajudrop.transfer.quickshare.recoverDirectGroup
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.io.*
@@ -40,6 +42,7 @@ class YajuDrop : Application(), Configuration.Provider {
     private var selectionJob: Job? = null
     private lateinit var recovery: Job
     private var pending: Request? = null
+    private var cancelBeforeStart = false
     private var running: Job? = null
     private var last: Request? = null
     @Volatile private var committed = false
@@ -59,6 +62,9 @@ class YajuDrop : Application(), Configuration.Provider {
         }
         scope.launch(Dispatchers.IO) { prefs.loadHistory() }
         recovery = scope.launch(Dispatchers.IO) {
+            if (previous == Action.SEND || previous == Action.RECEIVE) {
+                journal.getString(OWNED_GROUP, null)?.let { recoverDirectGroup(it) }
+            }
             storage.recover()
             journal.edit(commit = true) { clear() }
         }
@@ -135,7 +141,7 @@ class YajuDrop : Application(), Configuration.Provider {
         if (action == Action.RECEIVE || items.sources.isEmpty()) return
         begin(Request(action, prefs.options.value.preset, items.sources,
             peer, null, if (action == Action.SEND || action == Action.ENCODE) items.preview else null,
-            if (action == Action.SEND) hub.alternative(peer) else null))
+            action == Action.SEND && prefs.options.value.automatic && peer?.canUseNearby() == true))
     }
 
     private fun begin(req: Request) {
@@ -152,15 +158,16 @@ class YajuDrop : Application(), Configuration.Provider {
         } else names.firstOrNull().orEmpty()
         frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias?.ifEmpty { getString(R.string.device_unnamed) },
             names.size.coerceAtLeast(1), req.preview, route = req.peer?.route,
-            comparingRoutes = req.alternative != null,
+            comparingRoutes = req.automaticLan,
             outgoingCover = req.preset.takeIf { req.action == Action.ENCODE || req.action == Action.SEND })
-        hub.stopSearch()
+        hub.stopSearch(keepNearby = req.automaticLan)
         hub.dismiss()
         // A radio failure restarts discovery. Keep the user's selected files, but
         // never re-encode and reconnect to an expired ID or guess by display name.
-        last = req.copy(alternative = null).takeIf { it.incoming == null && it.peer?.route?.needsRediscovery != true }
+        last = req.takeIf { it.incoming == null && it.peer?.route?.needsRediscovery != true }
         if (req.action != Action.RECEIVE) selectionJob?.cancel()
         committed = false
+        cancelBeforeStart = false
         pending = req
         try {
             startForegroundService(Intent(this, TransferService::class.java))
@@ -168,6 +175,7 @@ class YajuDrop : Application(), Configuration.Provider {
     }
 
     fun serviceFailure() {
+        hub.stopSearch()
         pending?.incoming?.reject()
         pending = null
         frame.update { it?.copy(phase = Phase.FAILED, error = getString(R.string.start_failed)) }
@@ -176,8 +184,20 @@ class YajuDrop : Application(), Configuration.Provider {
     fun runPending(finish: () -> Unit) {
         val request = pending ?: return
         pending = null
-        if (request.alternative == null) hub.protectTransfer(request.peer?.route)
+        if (cancelBeforeStart) {
+            frame.update { it?.copy(phase = Phase.CANCELLED, pairingCode = null) }
+            finish()
+            return
+        }
+        hub.protectTransfer(request.peer?.route)
         val task = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            var cleared = false
+            fun clearJournal() {
+                if (!cleared) {
+                    journal.edit(commit = true) { clear() }
+                    cleared = true
+                }
+            }
             try {
                 recovery.join()
                 journal.edit(commit = true) { putString("active", request.action.name) }
@@ -190,20 +210,23 @@ class YajuDrop : Application(), Configuration.Provider {
                         coroutineContext.ensureActive()
                         committed = true
                     }
-                }).execute()
+                }).execute(::clearJournal)
             } catch (e: Exception) {
                 request.incoming?.reject()
-                val cancelled = e is CancellationException && e !is TimeoutCancellationException
+                // Closing a blocked Bluetooth read on user cancellation can
+                // surface an IOException before the cancellation exception.
+                val cancelled = !isActive || (e is CancellationException && e !is TimeoutCancellationException)
                 frame.update { it?.copy(phase = if (cancelled) Phase.CANCELLED else Phase.FAILED,
                     pairingCode = null, interruptedTransfer = it.phase == Phase.TRANSFER,
                     error = if (cancelled) null else errorText(e, it.phase)) }
             } finally {
-                journal.edit(commit = true) { clear() }
+                clearJournal()
             }
         }
         running = task
         task.invokeOnCompletion {
             scope.launch {
+                hub.stopSearch()
                 running = null
                 if (active) frame.update { it?.copy(phase = Phase.CANCELLED, pairingCode = null) }
                 if (!visible) hub.stop()
@@ -217,9 +240,14 @@ class YajuDrop : Application(), Configuration.Provider {
     @Synchronized fun cancel() {
         if (committed) return
         pending?.let {
-            it.incoming?.reject()
-            pending = null
-            frame.update { f -> f?.copy(phase = Phase.CANCELLED, pairingCode = null) }
+            // Android still requires startForeground even if a cancellation
+            // arrives before onStartCommand. Finish there without starting I/O.
+            if (!cancelBeforeStart) {
+                cancelBeforeStart = true
+                hub.stopSearch()
+                it.incoming?.reject()
+            }
+            return
         }
         running?.cancel()
     }

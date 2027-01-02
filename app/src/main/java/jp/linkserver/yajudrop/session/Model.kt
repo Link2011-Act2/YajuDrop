@@ -32,7 +32,7 @@ data class Request(
     val peer: Peer? = null,
     val incoming: Incoming? = null,
     val preview: FilePreview? = null,
-    val alternative: Peer? = null,
+    val automaticLan: Boolean = false,
 )
 
 data class Frame(
@@ -58,7 +58,6 @@ data class Frame(
     val messageText: String? = null,
     val outgoingCover: Preset? = null,
     val lanSampleNanos: Long? = null,
-    val quickSampleNanos: Long? = null,
     val pairingCode: String? = null,
     val comparingRoutes: Boolean = false,
     val messageCopied: Boolean = false,

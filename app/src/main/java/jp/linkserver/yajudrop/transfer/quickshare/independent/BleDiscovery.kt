@@ -5,9 +5,9 @@ import android.bluetooth.*
 import android.bluetooth.BluetoothGattCharacteristic.*
 import android.bluetooth.le.*
 import android.content.Context
-import android.os.ParcelUuid
 import android.os.SystemClock
 import jp.linkserver.yajudrop.transfer.TransferStopped
+import jp.linkserver.yajudrop.transfer.quickshare.DiscoveryScan
 import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -16,7 +16,7 @@ import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-private val service = ParcelUuid.fromString("0000fef3-0000-1000-8000-00805f9b34fb")
+private val service = DiscoveryScan.quick
 private val slots = List(15) { UUID(0x3000L, Long.MIN_VALUE + it) }
 private val slotZero = slots.first()
 private val upstream = UUID.fromString("00000100-0004-1000-8000-001a11000101")
@@ -39,22 +39,46 @@ internal class BleDiscovery(
     private val mtu = ConcurrentHashMap<BluetoothDevice, Int>()
     private val notify = BluetoothGattCharacteristic(downstream, PROPERTY_NOTIFY or PROPERTY_INDICATE, 0)
     private var ad: AdvertiseCallback? = null
+    private var extended: AdvertisingSetCallback? = null
     private var scan: ScanCallback? = null
-    private var handleResult: ((ScanResult) -> Unit)? = null
-    private var stopPending: Job? = null
     private var probing: Job? = null
-    val scanning get() = scan != null && handleResult != null
-    val listening get() = ad != null
+    val scanning get() = scan != null
+    val listening get() = ad != null || extended != null
     @Volatile private var accepting = true
 
-    private val header = Advertisement.header(slot)
+    private var listener: BluetoothServerSocket? = null
+    private lateinit var header: ByteArray
     private var registered = false
     private var retry: Job? = null
+
+    // Other sharing apps can register the same FEF3 slot on this device.
+    // Publish the complete record too, so discovery doesn't require a GATT lookup.
+    private fun advertiseRecord(sender: BluetoothLeAdvertiser) {
+        if (extended != null || manager.adapter?.isLeExtendedAdvertisingSupported != true) return
+        val params = AdvertisingSetParameters.Builder().setLegacyMode(false)
+            .setConnectable(true).setScannable(false)
+            .setInterval(AdvertisingSetParameters.INTERVAL_MEDIUM).build()
+        val record = listener?.let { Advertisement.withPsm(slot, it.psm) } ?: slot
+        val data = AdvertiseData.Builder().addServiceData(service, record).build()
+        val callback = object : AdvertisingSetCallback() {
+            override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
+                if (extended !== this) {
+                    if (set != null) runCatching { sender.stopAdvertisingSet(this) }
+                    return
+                }
+                if (status != ADVERTISE_SUCCESS) extended = null
+                linkTrace { "independent extended advertisement status=$status" }
+            }
+        }
+        extended = callback
+        runCatching { sender.startAdvertisingSet(params, data, null, null, null, callback) }
+            .onFailure { extended = null }
+    }
 
     // The system and a previous backend can still be releasing advertising
     // slots. Keep the same identity, and never restart a healthy advertiser.
     fun advertise(attempt: Int = 0) {
-        if (!accepting || !registered || ad != null) return
+        if (!accepting || (!registered && listener == null) || ad != null) return
         val sender = manager.adapter?.bluetoothLeAdvertiser ?: return
         val options = AdvertiseSettings.Builder().setConnectable(true)
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED).build()
@@ -80,6 +104,7 @@ internal class BleDiscovery(
         }
         ad = callback
         runCatching { sender.startAdvertising(options, data, callback) }.onFailure { ad = null }
+        runCatching { advertiseRecord(sender) }.onFailure { linkTrace { "independent extended advertisement unavailable" } }
     }
 
     private val callbacks = object : BluetoothGattServerCallback() {
@@ -142,22 +167,79 @@ internal class BleDiscovery(
         }
     }
 
+    // The PSM belongs to this app even when several apps offer identical GATT services.
+    private val opening = ConcurrentHashMap.newKeySet<BluetoothSocket>()
+
+    private fun listen(channel: BluetoothServerSocket) = scope.launch(Dispatchers.IO) {
+        try {
+            while (isActive) {
+                val socket = channel.accept()
+                if (opening.size >= 4) {
+                    socket.close()
+                    continue
+                }
+                opening.add(socket)
+                if (!accepting || !isActive) {
+                    opening.remove(socket)
+                    socket.close()
+                    break
+                }
+                launch { serve(socket) }
+            }
+        } catch (_: java.io.IOException) {
+            if (accepting) linkTrace { "independent L2CAP listener stopped" }
+        }
+    }
+
+    private suspend fun serve(socket: BluetoothSocket) = coroutineScope<Unit> {
+        // Reading from a BluetoothSocket is blocking. Close incomplete handshakes
+        // on timeout or when leaving the foreground, without closing an active transfer.
+        val timeout = launch {
+            delay(10_000)
+            if (opening.remove(socket)) runCatching { socket.close() }
+        }
+        try {
+            val packets = Wire(socket.inputStream, socket.outputStream, Wire.BLE, release = socket::close)
+            if (!Advertisement.negotiate(packets, slot)) return@coroutineScope
+            BleStream(packets) { wire ->
+                timeout.cancel()
+                scope.launch {
+                    if (opening.remove(socket) && accepting) accept(wire) else wire.close()
+                }
+            }.use { stream ->
+                while (isActive) stream.unpack(packets.read())
+            }
+        } catch (_: Exception) {
+            // A disconnect or a switch to Wi-Fi Direct ends this socket only.
+            ensureActive()
+        } finally {
+            timeout.cancel()
+            opening.remove(socket)
+            runCatching { socket.close() }
+        }
+    }
+
     fun start() {
+        val channel = runCatching { manager.adapter?.listenUsingInsecureL2capChannel() }.getOrNull()
+        listener = channel
+        header = Advertisement.header(slot, channel?.psm ?: 0)
+        if (channel != null) listen(channel)
         runCatching {
-            val host = manager.openGattServer(context, callbacks) ?: return
+            val host = checkNotNull(manager.openGattServer(context, callbacks))
             server = host
-            host.addService(BluetoothGattService(service.uuid, BluetoothGattService.SERVICE_TYPE_PRIMARY).apply {
+            check(host.addService(BluetoothGattService(service.uuid, BluetoothGattService.SERVICE_TYPE_PRIMARY).apply {
                 addCharacteristic(BluetoothGattCharacteristic(slotZero, PROPERTY_READ, PERMISSION_READ))
                 addCharacteristic(BluetoothGattCharacteristic(upstream, PROPERTY_WRITE or PROPERTY_WRITE_NO_RESPONSE, PERMISSION_WRITE))
                 notify.addDescriptor(BluetoothGattDescriptor(ccc, BluetoothGattDescriptor.PERMISSION_WRITE or BluetoothGattDescriptor.PERMISSION_READ))
                 addCharacteristic(notify)
-            })
+            }))
         }.onFailure { linkTrace { "independent GATT unavailable" } }
+        if (channel != null) advertise()
     }
 
     fun scan(onPeer: (BluetoothDevice, Advertisement.Identity) -> Unit) {
-        stopPending?.cancel()
-        val scanner = manager.adapter?.bluetoothLeScanner ?: return
+        if (scanning) return
+        val adapter = manager.adapter ?: return
         // The same address can carry a legacy hint and the complete extended
         // advertisement. Suppress repeats of a packet, not the other format.
         val recent = mutableMapOf<Pair<BluetoothDevice, Int>, Long>()
@@ -197,50 +279,37 @@ internal class BleDiscovery(
                 }
             }
         }
-        handleResult = ::receive
-        if (scan != null) return
         val callback = object : ScanCallback() {
             override fun onScanFailed(errorCode: Int) {
                 if (scan === this) scan = null
                 linkTrace { "independent scan error=$errorCode" }
             }
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                if (scan === this) handleResult?.invoke(result)
+                if (scan === this) receive(result)
             }
         }
-        scan = callback
-        val filter = ScanFilter.Builder().setServiceData(service, byteArrayOf()).build()
-        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setLegacy(manager.adapter?.isLeExtendedAdvertisingSupported != true).build()
-        runCatching { scanner.startScan(listOf(filter), settings, callback) }.onFailure { scan = null }
+        runCatching { DiscoveryScan.subscribe(adapter, callback) }.onSuccess { scan = callback }
     }
 
     fun stopScan() {
         probing?.cancel()
         probing = null
-        handleResult = null
-        // Android throttles frequent registrations. A quick return to the picker
-        // reuses only the scanner, never the old results or GATT requests.
-        if (scan != null) stopPending = scope.launch {
-            delay(2500)
-            releaseScanner()
-        }
-    }
-
-    private fun releaseScanner() {
         val old = scan ?: return
         scan = null
-        runCatching { manager.adapter?.bluetoothLeScanner?.stopScan(old) }
+        DiscoveryScan.unsubscribe(old)
     }
 
     fun stop() {
         accepting = false
+        runCatching { listener?.close() }
+        listener = null
+        opening.forEach { if (opening.remove(it)) runCatching { it.close() } }
         retry?.cancel()
         stopScan()
-        stopPending?.cancel()
-        releaseScanner()
         ad?.let { runCatching { manager.adapter?.bluetoothLeAdvertiser?.stopAdvertising(it) } }
         ad = null
+        extended?.let { runCatching { manager.adapter?.bluetoothLeAdvertiser?.stopAdvertisingSet(it) } }
+        extended = null
         // A background transfer can still be using the GATT socket.
         if (!scope.isActive || peers.isEmpty()) release()
         else scope.coroutineContext.job.invokeOnCompletion { release() }
@@ -279,8 +348,20 @@ internal class BleDiscovery(
             gatt?.writeCharacteristic(tx) == true
         }, { connection.complete(it) }, ::releaseGatt)
 
+        private var released = false
+
         fun open() {
-            gatt = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE) ?: throw TransferStopped()
+            val client = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE)
+                ?: throw TransferStopped()
+            // A failure callback can close the stream before connectGatt
+            // returns. Never hold our lock across a Bluetooth service call.
+            synchronized(this) {
+                if (!released) {
+                    gatt = client
+                    return
+                }
+            }
+            dispose(client)
         }
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (status != 0 || newState == BluetoothProfile.STATE_DISCONNECTED) close()
@@ -346,10 +427,21 @@ internal class BleDiscovery(
             stream.sent(status == 0)
         }
         private fun releaseGatt() {
+            val client = synchronized(this) {
+                released = true
+                gatt.also { gatt = null }
+            }
             records.close()
             connection.completeExceptionally(TransferStopped())
-            gatt?.close()
-            gatt = null
+            if (client != null) dispose(client)
+        }
+
+        private fun dispose(client: BluetoothGatt) {
+            try {
+                client.disconnect()
+            } finally {
+                client.close()
+            }
         }
         override fun close() = stream.close()
     }

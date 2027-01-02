@@ -22,7 +22,7 @@ internal class OpenYjtnpTransport(
     private val playback: (LogoSignal, Long) -> Unit = { _, _ -> },
     private val rotation: (NearbyExtra) -> Unit = {},
 ) : RadioTransport {
-    private val service = ParcelUuid.fromString("f422c519-e47a-4ae8-9044-9c67657ba701")
+    private val service = DiscoveryScan.nearby
     // Reserve the low 56 bits of the response UUID for the rest of the
     // rotating ID, leaving all 13 bytes of legacy service data for the alias.
     private val prefix = java.util.UUID.fromString("f422c519-e47a-4ae9-9100-000000000000")
@@ -34,7 +34,6 @@ internal class OpenYjtnpTransport(
     private val adapter get() = context.getSystemService(BluetoothManager::class.java).adapter
     private var listener: BluetoothServerSocket? = null
     private var advertiser: BluetoothLeAdvertiser? = null
-    private var scanner: BluetoothLeScanner? = null
     private val ready = CompletableDeferred<Unit>()
     private val advertising = object : AdvertiseCallback() {
         override fun onStartSuccess(settings: AdvertiseSettings) { ready.complete(Unit) }
@@ -75,10 +74,12 @@ internal class OpenYjtnpTransport(
                             session.run(socket, false) { session.receive(it, offer, withdraw) }
                         } catch (e: Exception) {
                             linkTrace { "BLE incoming ended type=${e.javaClass.simpleName}" }
-                        } finally {
-                            busy.set(false)
-                            runCatching { socket.close() }
                         }
+                    }.invokeOnCompletion {
+                        // Also runs when shutdown wins between accept() and
+                        // dispatching the child, before its body ever executes.
+                        runCatching { socket.close() }
+                        busy.set(false)
                     }
                 }
             } catch (_: IOException) {
@@ -99,7 +100,7 @@ internal class OpenYjtnpTransport(
         // Keep the listener, advertisements and any healthy L2CAP connections.
         // Some controllers stop delivering extended results without an error.
         if (!scanning || listener == null || SystemClock.elapsedRealtime() - lastScanStart < 12_000) return
-        stopDiscovery()
+        stopScan(refresh = true)
         targets.keys.toList().forEach(lost)
         scope.launch(Dispatchers.Main.immediate) {
             linkTrace { "calibration refreshing scan" }
@@ -157,8 +158,6 @@ internal class OpenYjtnpTransport(
 
     override suspend fun discover() {
         if (scanning) return
-        val ble = adapter.bluetoothLeScanner ?: throw TransferStopped()
-        scanner = ble
         targets.clear()
         val hints = linkedMapOf<String, NearbyExtra>()
         // A controller may suppress duplicate legacy packets for longer than the
@@ -240,17 +239,9 @@ internal class OpenYjtnpTransport(
                 failed()
             }
         }
+        DiscoveryScan.subscribe(adapter, callback)
         scan = callback
         lastScanStart = SystemClock.elapsedRealtime()
-        val filter = ScanFilter.Builder().setServiceData(service, byteArrayOf()).build()
-        val filters = mutableListOf(filter,
-            ScanFilter.Builder().setServiceData(NearbyExtras.playback, byteArrayOf()).build())
-        if (extended) {
-            filters += ScanFilter.Builder().setServiceData(NearbyExtras.service, byteArrayOf()).build()
-            filters += ScanFilter.Builder().setServiceData(NearbyExtras.calibration, byteArrayOf()).build()
-        }
-        ble.startScan(filters, ScanSettings.Builder().setLegacy(!extended)
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
         linkTrace { "discovery started private=true ble" }
         expiry = scope.launch(Dispatchers.Main) {
             while (isActive) {
@@ -261,11 +252,13 @@ internal class OpenYjtnpTransport(
         }
     }
 
-    override fun stopDiscovery() {
+    override fun stopDiscovery() = stopScan(refresh = false)
+
+    private fun stopScan(refresh: Boolean) {
         expiry?.cancel()
         val old = scan ?: return
         scan = null
-        runCatching { scanner?.stopScan(old) }
+        DiscoveryScan.unsubscribe(old, refresh)
     }
 
     override fun stopAdvertising() {
@@ -295,13 +288,19 @@ internal class OpenYjtnpTransport(
                 val start = SystemClock.elapsedRealtime()
                 for (attempt in 0..1) {
                     try {
-                        dest.device.createInsecureL2capChannel(dest.psm).use { socket ->
+                        val channel = try {
+                            dest.device.createInsecureL2capChannel(dest.psm)
+                        } catch (e: IOException) {
+                            currentCoroutineContext().ensureActive()
+                            throw LinkUnavailable().apply { initCause(e) }
+                        }
+                        channel.use { socket ->
                             val session = BleSession(context, alias, id)
-                            session.run(socket, true) { session.send(peer, payload, events, trial, it) }
+                            session.run(socket, true, trial) { session.send(peer, payload, events, trial, it) }
                         }
                         break
                     } catch (e: LinkUnavailable) {
-                        // Only connect() failed. No TLS or offer bytes have been sent.
+                        // Only socket creation or connect() failed. No TLS or offer bytes have been sent.
                         if (attempt != 0 || SystemClock.elapsedRealtime() - start > 1500) throw e
                         linkTrace { "BLE socket retry before handshake" }
                         delay(180)

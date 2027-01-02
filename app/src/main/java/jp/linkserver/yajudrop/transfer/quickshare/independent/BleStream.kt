@@ -6,13 +6,17 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-/** Weave v1 fragments carry Nearby BLE v2 socket packets. GATT callbacks never wait for I/O. */
+/** Nearby BLE v2 packets use Weave fragments on GATT and length-prefixed frames on L2CAP. */
 internal class BleStream(
     private val client: Boolean,
     private val submit: (ByteArray) -> Boolean,
     private val connected: (Wire) -> Unit,
     private val disconnect: () -> Unit,
+    private val framed: Boolean = false,
 ) : AutoCloseable {
+    constructor(packets: Wire, connected: (Wire) -> Unit) :
+        this(false, { packets.write(it); true }, connected, packets::close, framed = true)
+
     var mtu = 23
     private var limit = 20
     private var ready = false
@@ -22,7 +26,7 @@ internal class BleStream(
     private var partial: ByteArrayOutputStream? = null
     private val incoming = ArrayBlockingQueue<ByteArray>(64)
     private val outgoing = ArrayDeque<Pair<ByteArray, CompletableFuture<Unit>?>>()
-    private var closed = false
+    @Volatile private var closed = false
     private val source = object : InputStream() {
         private var data = ByteArrayInputStream(byteArrayOf())
         override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
@@ -118,7 +122,7 @@ internal class BleStream(
         writeByteArray(type + 1, bytes)
     }
 
-    private fun unpack(bytes: ByteArray) {
+    internal fun unpack(bytes: ByteArray) {
         require(bytes.size > 3)
         val prefix = bytes.copyOf(3)
         val payload = bytes.copyOfRange(3, bytes.size)
@@ -144,7 +148,17 @@ internal class BleStream(
         }
     }
 
-    @Synchronized private fun message(bytes: ByteArray, done: CompletableFuture<Unit>? = null) {
+    private fun message(bytes: ByteArray, done: CompletableFuture<Unit>? = null) {
+        if (framed) {
+            // Serialize ACKs with application writes, but allow close to interrupt blocked I/O.
+            synchronized(submit) {
+                if (closed || !submit(bytes)) throw EOFException()
+            }
+            done?.complete(Unit)
+        } else fragment(bytes, done)
+    }
+
+    @Synchronized private fun fragment(bytes: ByteArray, done: CompletableFuture<Unit>?) {
         var offset = 0
         while (offset < bytes.size) {
             val end = minOf(bytes.size, offset + limit - 1)

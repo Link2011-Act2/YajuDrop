@@ -27,7 +27,7 @@ internal class NearbyConnection(
         private set
     private var supportsDirect = false
     private var peer5GHz = false
-    private var peerCanHost5 = false
+    private var peerOwnerStation: Int? = null
     private var peerChannels = emptySet<Int>()
 
     @Suppress("DEPRECATION")
@@ -91,7 +91,7 @@ internal class NearbyConnection(
                 peerChannels = metadata.directClientChannels()
                 val peerStation = metadata.int(6, -1)
                 val owner = metadata.optional(12)?.let { Fields(it).int(1, 0) == 1 } == true
-                peerCanHost5 = owner && peer5GHz && peerStation in 5000..5895
+                peerOwnerStation = peerStation.takeIf { owner && peer5GHz && it in 5000..5895 }
                 linkTrace { "independent peer supports5=$peer5GHz station=$peerStation owner=$owner cliMHz=$peerChannels" }
             }
             val period = request.number(8, interval)
@@ -285,7 +285,8 @@ internal class NearbyConnection(
     suspend fun approved(endpointId: String) = upgrade.approved(endpointId)
 
     suspend fun hostUpgrade() {
-        if (supportsDirect && !fast) upgrade.host(checkNotNull(remoteId), peer5GHz, peerChannels, peerCanHost5)
+        if (supportsDirect && !fast) upgrade.host(checkNotNull(remoteId), peer5GHz, peerChannels, peerOwnerStation,
+            peerNeedsAccept = remoteTarget.isNotEmpty())
     }
 
     private fun disconnect(ack: Boolean) = frame(6, proto {

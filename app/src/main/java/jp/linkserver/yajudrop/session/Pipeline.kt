@@ -76,7 +76,7 @@ internal class Pipeline(
         }
     }
 
-    suspend fun execute() {
+    suspend fun execute(beforeDone: () -> Unit = {}) {
         job = currentCoroutineContext().job
         check(dir.mkdirs())
         try {
@@ -104,6 +104,9 @@ internal class Pipeline(
             val current = frame.value!!
             if (options.history) prefs.record(Record(System.currentTimeMillis(), request.action,
                 current.title, current.count, current.peer, current.route, visible, originalOnWire))
+            // Temporary large-file cleanup can outlive the visible transfer.
+            // A restart after DONE must not report an interrupted send.
+            beforeDone()
             meter.phase(Phase.DONE) { it.copy(saved = visible, encodedCopies = saved.drop(outputs.size)) }
         } finally {
             dir.deleteRecursively()
@@ -144,27 +147,57 @@ internal class Pipeline(
             meter.phase(Phase.CONNECT)
         }
         val transport = hub.connection(peer.route)
-        val other = request.alternative
-        val radio = hub.connection(Route.NEARBY) as? OpenYjtnpTransport
-        val comparing = other != null && transport is LanTransport && radio != null
-        fun route(value: Route, lan: Long?, quick: Long?) {
+        fun route(value: Route, sample: Long?, reason: String) {
+            linkTrace { "route selected=$value reason=$reason lanNs=$sample" }
             meter.phase(if (value == Route.LAN) Phase.APPROVAL else Phase.CONNECT) {
-                it.copy(route = value, comparingRoutes = comparing, lanSampleNanos = lan, quickSampleNanos = quick)
+                it.copy(route = value, comparingRoutes = request.automaticLan && value == Route.LAN,
+                    lanSampleNanos = sample)
             }
         }
-        if (comparing) {
-            autoSend(peer.canCompare, { transport.sample(peer) },
-                { started ->
-                    transport.sendGuarded(peer, payload, this) {
+        if (request.automaticLan) {
+            val lan = transport as? LanTransport
+            autoSend(size, peer.canCompare,
+                sampleLan = {
+                    linkTrace { "LAN probe start" }
+                    (lan ?: throw LinkUnavailable()).sample(peer, size >= 8L * MIB && hub.alternative(peer) != null)
+                },
+                sendLan = { started ->
+                    (lan ?: throw LinkUnavailable()).sendGuarded(peer, payload, this) {
                         started()
                         frame.update { it?.copy(comparingRoutes = false) }
+                        hub.endTransferScan()
                     }
                 },
-                { trial -> radio.send(other, payload, this, trial) }, ::route)
+                findRadio = { hub.awaitNearby(peer) },
+                sendRadio = { other, trial ->
+                    val radio = hub.connection(Route.NEARBY) as? OpenYjtnpTransport ?: throw LinkUnavailable()
+                    radio.send(other, payload, this, trial)
+                },
+                selected = { value, sample, reason ->
+                    if (value == Route.NEARBY) hub.endTransferScan()
+                    route(value, sample, reason)
+                },
+                hasRadio = { hub.alternative(peer) != null },
+                trace = { message -> linkTrace { message } },
+                // Both routes encode after approval. Direct opens in parallel with
+                // the PNG animation, so charge only the part that can outlast it.
+                overlap = if (motion) (MORPH_MS + 2 * LANDING_MS) / 1000.0 else 0.0)
+        } else if (options.automatic && transport is OpenYjtnpTransport && peer.direct && peer.discoveryId.isNotEmpty()) {
+            route(peer.route, null, "nearby first")
+            nearbyFirst({ trial -> transport.send(peer, payload, this, trial) }) {
+                val other = hub.awaitLan(peer) ?: return@nearbyFirst false
+                val lan = hub.connection(Route.LAN) as? LanTransport ?: return@nearbyFirst false
+                // Verify the certificate and current session before sending any file metadata.
+                val check = withTimeoutOrNull(1500) { lan.sample(other, false) } ?: return@nearbyFirst false
+                check.release()
+                withContext(Dispatchers.Main.immediate) { hub.protectTransfer(Route.LAN) }
+                route(Route.LAN, check.nanos, "BLE socket unavailable, LAN verified")
+                lan.send(other, payload, this)
+                true
+            }
         } else {
-            val destination = if (transport == null && other != null) other else peer
-            route(destination.route, null, null)
-            (hub.connection(destination.route) ?: throw TransferStopped()).send(destination, payload, this)
+            route(peer.route, null, "single route")
+            (transport ?: throw TransferStopped()).send(peer, payload, this)
         }
         commit()
         settle(0)
@@ -192,7 +225,7 @@ internal class Pipeline(
         settle(MORPH_MS)
         val actual = previews.actual(file)
         meter.phase(Phase.READY) { it.copy(cover = actual) }
-        if (motion) delay(260)
+        if (motion) delay(LANDING_MS)
     }
 
     private fun pngName() = "YajuDrop-${UUID.randomUUID().toString().take(8)}.png"

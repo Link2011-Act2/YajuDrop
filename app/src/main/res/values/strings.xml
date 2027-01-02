@@ -360,7 +360,7 @@
         <item quantity="other">残り約%1$d秒</item>
     </plurals>
     <string name="quick_backend">Quick Shareの通信方式</string>
-    <string name="quick_auto">自動（GMSを優先）</string>
+    <string name="quick_auto">自動（独立版を優先）</string>
     <string name="quick_google">Google Play 開発者サービス</string>
     <string name="quick_independent">独立版</string>
 </resources>

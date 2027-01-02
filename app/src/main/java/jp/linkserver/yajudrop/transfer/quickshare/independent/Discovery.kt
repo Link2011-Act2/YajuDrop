@@ -91,7 +91,12 @@ internal class Discovery(
         }
         runCatching { lock?.acquire() }
         ble.start()
-        signal.start()
+        // The independent receiver only uses incoming wake-up hints to retry
+        // failed advertising. A working advertiser needs no second BLE scan.
+        scope.launch {
+            delay(2000)
+            if (advertising && !ble.listening) signal.start()
+        }
         val info = NsdServiceInfo().apply {
             serviceName = Advertisement.name(id)
             serviceType = Advertisement.SERVICE

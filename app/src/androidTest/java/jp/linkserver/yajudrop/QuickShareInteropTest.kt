@@ -18,6 +18,7 @@ import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.RadioTransport
 import jp.linkserver.yajudrop.transfer.Route
 import jp.linkserver.yajudrop.transfer.quickshare.QuickShareTransport
+import jp.linkserver.yajudrop.transfer.quickshare.googleAvailable
 import jp.linkserver.yajudrop.transfer.quickshare.independent.IndependentTransport
 import jp.linkserver.yajudrop.transfer.lan.LocalClient
 import jp.linkserver.yajudrop.transfer.lan.androidIdentity
@@ -68,19 +69,19 @@ class QuickShareInteropTest {
         }
     }
 
-    /** Run on a clean AOSP image with -e expectBackend INDEPENDENT, or GOOGLE on a GMS phone. */
+    /** Automatic selection prefers the independent backend even on a GMS phone. */
     @Test fun automaticBackendAndSwitch() {
         val expected = args.getString("expectBackend") ?: return
         val original = app.prefs.options.value
         val hub = app.hub
-        val google = expected == QuickBackend.GOOGLE.name
+        val google = googleAvailable(app)
         fun select(choice: QuickBackend) {
             rule.runOnUiThread { app.prefs.update(original.copy(quickBackend = choice)) }
             rule.waitUntil(35000) {
                 val radio = hub.connection(Route.QUICK_SHARE)
                 when (choice) {
                     QuickBackend.AUTO -> hub.quickState.value.ready &&
-                        if (google) radio is QuickShareTransport else radio is IndependentTransport
+                        if (expected == QuickBackend.GOOGLE.name) radio is QuickShareTransport else radio is IndependentTransport
                     QuickBackend.GOOGLE -> if (google) radio is QuickShareTransport
                         else radio == null && hub.quickState.value.warning != null
                     QuickBackend.INDEPENDENT -> radio is IndependentTransport
@@ -93,7 +94,8 @@ class QuickShareInteropTest {
             // Nearby starts concurrently with Quick Share on a cold launch.
             rule.waitUntil(35000) { hub.nearbyState.value.ready }
             val other = checkNotNull(hub.connection(Route.NEARBY))
-            select(if (google) QuickBackend.INDEPENDENT else QuickBackend.GOOGLE)
+            select(QuickBackend.INDEPENDENT)
+            select(QuickBackend.GOOGLE)
             select(QuickBackend.AUTO)
             assertSame(other, hub.connection(Route.NEARBY))
         } finally {
@@ -337,7 +339,8 @@ class QuickShareInteropTest {
             fixture = file
             rule.runOnUiThread {
                 app.prefs.update(options.copy(alias = "YajuDrop-QA", automatic = false, route = Route.LAN,
-                    quickBackend = args.getString("quickBackend")?.let(QuickBackend::valueOf) ?: options.quickBackend))
+                    quickBackend = if (args.getString("restartQuick") == "true") QuickBackend.GOOGLE
+                        else args.getString("quickBackend")?.let(QuickBackend::valueOf) ?: options.quickBackend))
                 app.select(listOf(file.uri))
             }
             rule.waitUntil(30_000) { app.files.value.preview != null &&
@@ -646,7 +649,10 @@ class QuickShareInteropTest {
                     Route.entries.forEach { rule.onNode(hasText(app.getString(it.titleRes)) and isSelectable()).assertDoesNotExist() }
                     rule.waitUntil(15_000) { (hub.connection(Route.QUICK_SHARE) as? RadioTransport)?.scanning == true }
                 } else {
-                    rule.onNode(hasText(app.getString(route.titleRes)) and isSelectable()).performClick()
+                    // The route selector can enter composition after the preview is ready.
+                    val selector = hasText(app.getString(route.titleRes)) and isSelectable()
+                    rule.waitUntil(12_000) { rule.onAllNodes(selector).fetchSemanticsNodes().size == 1 }
+                    rule.onNode(selector).performClick()
                     rule.onNode(hasText(app.getString(route.titleRes)) and isSelected()).assertIsDisplayed()
                 }
                 rule.waitUntil(50_000) {
@@ -662,6 +668,7 @@ class QuickShareInteropTest {
                     status("merged")
                 }
                 status("discovered in ${android.os.SystemClock.elapsedRealtime() - scanStart}ms")
+                if (args.getString("discoveryOnly") == "true") return
                 // Exercise the same list item after one or more advertising refreshes.
                 args.getString("discoveryDelayMs")?.let {
                     Thread.sleep(it.toLong().also { delay -> require(delay in 0..60_000L) })
@@ -691,7 +698,7 @@ class QuickShareInteropTest {
                         }
                         val result = checkNotNull(app.frame.value)
                         route = checkNotNull(result.route)
-                        status("chosen $route LAN=${result.lanSampleNanos} QS=${result.quickSampleNanos}")
+                        status("chosen $route LAN=${result.lanSampleNanos}")
                         if (route == Route.NEARBY && app.frame.value?.pairingCode != null) status("compare PIN")
                     }
                 } else {
@@ -825,7 +832,15 @@ class QuickShareInteropTest {
                 }
                 status("recreated at ${previous.percent}%")
             }
+            if (!send && route == Route.QUICK_SHARE) {
+                // A dismissed or expired offer never starts a transfer. Do not wait for
+                // the entire large-file timeout when there is no transfer to observe.
+                rule.waitUntil(90_000) { app.frame.value != null }
+            }
             val result = waitForResult(timeout)
+            if (result.phase == Phase.DONE) {
+                assertFalse(app.getSharedPreferences("session", android.content.Context.MODE_PRIVATE).contains("active"))
+            }
             if (cancelIntent != null) {
                 val manager = app.getSystemService(android.app.NotificationManager::class.java)
                 rule.waitUntil(8_000) { manager.activeNotifications.none { it.id == TransferService.PROGRESS_ID } }
@@ -837,9 +852,9 @@ class QuickShareInteropTest {
                 }
             }
             assertEquals(route, result.route)
-            if (send && racing && result.lanSampleNanos != null && result.quickSampleNanos != null) {
-                assertEquals(if (result.lanSampleNanos <= result.quickSampleNanos) Route.LAN else Route.NEARBY,
-                    result.route)
+            if (send && racing && result.lanSampleNanos != null) {
+                assertTrue(result.lanSampleNanos > 0)
+                assertTrue(result.route == Route.LAN || result.route == Route.NEARBY)
             }
             val phase = when (expected) {
                 "cancel" -> Phase.CANCELLED
@@ -971,8 +986,14 @@ class QuickShareInteropTest {
                 app.clearSelection()
                 app.prefs.update(options)
             }
+            // The instrumentation process may exit while a backgrounded activity still
+            // has pending apply() writes. Flush the restored options before exiting.
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val preferences = context.getSharedPreferences("yajudrop", android.content.Context.MODE_PRIVATE)
+            val restored = preferences.edit().commit()
             saved.forEach { app.contentResolver.delete(it.uri, null, null) }
             generated.deleteRecursively()
+            assertTrue("Could not save restored preferences", restored)
         }
     }
 

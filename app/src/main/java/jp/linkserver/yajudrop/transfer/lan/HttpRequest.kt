@@ -7,7 +7,7 @@ import java.io.*
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets.US_ASCII
 
-/** One HTTP/1.x request per TLS connection. Never buffer a file body with the headers. */
+/** One HTTP/1.x request. Only the negotiated probe permits a second request. Never buffer a file body with the headers. */
 internal class HttpRequest(socket: InputStream, private val output: OutputStream) {
     private val input = socket.buffered(65536)
     val method: String
@@ -98,10 +98,10 @@ private fun InputStream.line(max: Int): String {
     throw HttpError(400)
 }
 
-internal fun OutputStream.reply(code: Int, json: JSONObject? = null) {
+internal fun OutputStream.reply(code: Int, json: JSONObject? = null, keepAlive: Boolean = false) {
     val data = json?.toString()?.toByteArray() ?: byteArrayOf()
     val status = if (code == 200) "OK" else "Error"
-    write(("HTTP/1.1 $code $status\r\nConnection: close\r\nContent-Type: application/json\r\n" +
+    write(("HTTP/1.1 $code $status\r\nConnection: ${if (keepAlive) "keep-alive" else "close"}\r\nContent-Type: application/json\r\n" +
         "Content-Length: ${data.size}\r\n\r\n").toByteArray(US_ASCII))
     write(data)
     flush()

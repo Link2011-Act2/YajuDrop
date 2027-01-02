@@ -33,6 +33,27 @@ data class Discovery(
     }
 }
 
+internal fun Peer.canUseNearby() = route == Route.LAN && yaju && discoveryId.isNotEmpty()
+
+internal fun Discovery.alternativeFor(peer: Peer): Peer? {
+    if (!peer.canUseNearby()) return null
+    return peers.singleOrNull {
+        it.route == Route.NEARBY && it.direct && it.discoveryId == peer.discoveryId &&
+            (it.alias == peer.alias || it.alias == peer.alias.utf8Prefix(13).trim())
+    }
+}
+
+// Only a unique, pinned YajuDrop LAN endpoint can replace an unavailable
+// radio. A public Quick Share advertisement or a matching name is insufficient.
+internal fun Discovery.lanForRadio(peer: Peer): Peer? {
+    if (peer.route != Route.NEARBY || !peer.direct || peer.discoveryId.isEmpty()) return null
+    val target = peers.singleOrNull { it.route == Route.LAN && it.discoveryId == peer.discoveryId } ?: return null
+    return target.takeIf {
+        it.yaju && it.canCompare && it.fingerprint.length == 64 &&
+            (peer.alias == it.alias || peer.alias == it.alias.utf8Prefix(13).trim())
+    }
+}
+
 class NetworkHub(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -77,11 +98,22 @@ class NetworkHub(
         if (quick.needsStart()) quick.start()
     }
 
-    internal fun alternative(peer: Peer?): Peer? {
-        if (!prefs.options.value.automatic || peer == null || peer.route != Route.LAN ||
-            !peer.yaju || peer.discoveryId.isEmpty()) return null
-        return nearby.state.value.peers.singleOrNull {
-            it.direct && it.discoveryId == peer.discoveryId && (it.alias == peer.alias || it.alias == peer.alias.utf8Prefix(13).trim())
+    internal fun alternative(peer: Peer): Peer? =
+        if (prefs.options.value.automatic) nearbyState.value.alternativeFor(peer) else null
+
+    internal suspend fun awaitNearby(peer: Peer): Peer? {
+        val state = nearbyState.first {
+            it.alternativeFor(peer) != null || (!it.starting && !it.ready) || it.warning != null
+        }
+        return state.alternativeFor(peer)
+    }
+
+    internal suspend fun awaitLan(peer: Peer): Peer? {
+        val receiver = connection(Route.LAN) as? LanTransport ?: return null
+        lanState.value.lanForRadio(peer)?.let { return it }
+        if (!receiver.rediscover()) return null
+        return withTimeoutOrNull(900) {
+            lanState.first { it.lanForRadio(peer) != null || !it.ready }.lanForRadio(peer)
         }
     }
 
@@ -187,10 +219,16 @@ class NetworkHub(
         if (item != null && claim(item)) item.reject()
     }
 
-    fun stopSearch() {
-        searching = emptySet()
-        nearby.stopScan()
+    // Preserve the current scan subscription across the tap. Restarting it for each
+    // candidate both loses advertisements and consumes Android's scan quota.
+    fun stopSearch(keepNearby: Boolean = false) {
+        searching = if (keepNearby) setOf(Route.NEARBY) else emptySet()
+        if (keepNearby) nearby.syncScan() else nearby.stopScan()
         quick.stopScan()
+    }
+
+    internal fun endTransferScan() {
+        scope.launch { if (busy() && Route.NEARBY in searching) stopSearch() }
     }
 
     fun protectTransfer(route: Route?) {
@@ -230,7 +268,7 @@ class NetworkHub(
 
         fun syncScan() {
             val transport = connection as? RadioTransport ?: return
-            if (route !in searching || !visible() || busy()) {
+            if (route !in searching || !visible() || (busy() && route != Route.NEARBY)) {
                 stopScan()
             } else if (!transport.scanning && search?.isActive != true) {
                 search = scope.launch {
@@ -281,7 +319,7 @@ class NetworkHub(
             }
         }
 
-        fun start(recovering: Boolean = false, fallback: Boolean = false) {
+        fun start(recovering: Boolean = false, googleFallback: Boolean = false) {
             // A permission change or Activity recreation can call listen() again
             // while a different route's dialog is still on screen.
             val offered = incoming.value?.peer?.route
@@ -309,6 +347,12 @@ class NetworkHub(
             }
             fun warn(msg: String) {
                 state.update { if (token == generation.get()) it.copy(warning = msg) else it }
+            }
+            fun tryGoogle(): Boolean {
+                if (token != generation.get() || backend != QuickBackend.AUTO || googleFallback ||
+                    busy() || incoming.value != null || !visible() || !googleAvailable(context)) return false
+                start(googleFallback = true)
+                return true
             }
             fun pending(item: Incoming): Boolean {
                 if (item.peer.route != route || token != generation.get() || !visible() || busy()) return false
@@ -354,20 +398,17 @@ class NetworkHub(
                                 if (token == generation.get() && visible() && !busy()) rotations.tryEmit(it)
                             }
                         } else {
-                            val google = !fallback && backend != QuickBackend.INDEPENDENT && googleAvailable(context)
-                            when {
-                                google -> QuickShareTransport(context, name, ::found, ::lost, ::pending,
-                                    { claim(it) }, {
-                                        if (token == generation.get() && backend == QuickBackend.AUTO &&
-                                            !busy() && incoming.value == null && visible()) start(fallback = true)
-                                        else warn(context.getString(R.string.discovery_failed))
-                                    }, stopped, local = info)
-                                backend == QuickBackend.GOOGLE -> {
+                            if (backend == QuickBackend.GOOGLE || googleFallback) {
+                                if (!googleAvailable(context)) {
                                     state.value = Discovery(route, warning = context.getString(R.string.play_services_required), retryable = false)
                                     return@launch
                                 }
-                                else -> IndependentTransport(context, info, ::found, ::lost, ::pending,
-                                    { claim(it) }, { warn(context.getString(R.string.discovery_failed)) }, stopped)
+                                QuickShareTransport(context, name, ::found, ::lost, ::pending,
+                                    { claim(it) }, { warn(context.getString(R.string.discovery_failed)) }, stopped, local = info)
+                            } else {
+                                IndependentTransport(context, info, ::found, ::lost, ::pending, { claim(it) },
+                                    { if (!tryGoogle()) warn(context.getString(R.string.discovery_failed)) },
+                                    { if (!tryGoogle()) stopped() })
                             }
                         }
                         transport = listener
@@ -376,10 +417,8 @@ class NetworkHub(
                             listener.start()
                         } catch (e: Exception) {
                             ensureActive()
-                            if (listener !is QuickShareTransport || backend != QuickBackend.AUTO) throw e
-                            // stop() releases the binding before opening independent listeners.
-                            if (token == generation.get()) start(fallback = true)
-                            return@launch
+                            if (listener is IndependentTransport && tryGoogle()) return@launch
+                            throw e
                         }
                         startingRadio = null
                         null

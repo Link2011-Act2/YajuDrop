@@ -1,6 +1,7 @@
 package jp.linkserver.yajudrop.transfer.quickshare
 
 import android.content.Context
+import androidx.core.content.edit
 import android.net.wifi.WifiAvailableChannel
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -8,6 +9,7 @@ import android.os.SystemClock
 import jp.linkserver.yajudrop.transfer.DIRECT_READ_MS
 import jp.linkserver.yajudrop.transfer.TRANSFER_IDLE_MS
 import jp.linkserver.yajudrop.transfer.PeerChanged
+import jp.linkserver.yajudrop.transfer.RadioProfile
 import jp.linkserver.yajudrop.transfer.lan.PeerTrust
 import jp.linkserver.yajudrop.transfer.lan.androidIdentity
 import kotlinx.coroutines.*
@@ -39,23 +41,53 @@ internal class DirectLink(
     private val read: suspend () -> ByteArray,
     private val encodingGrace: Long = 0,
 ) {
+    var band = 0
+        private set
+
     companion object {
+        @Suppress("DEPRECATION")
+        fun profile(context: Context, local: DirectCapability, remote: DirectCapability): RadioProfile {
+            val mhz = try {
+                context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.frequency ?: 0
+            } catch (_: SecurityException) { 0 }
+            val band = when (mhz) {
+                in 2412..2484 -> 2
+                in 5000..5895 -> 5
+                else -> 0
+            }
+            val candidate = local == DirectCapability.FIVE || candidates(context).isNotEmpty()
+            return RadioProfile(band, candidate, remote)
+        }
+
         // Public WifiManager channel queries require inclusion of DFS channels.
         private const val FIVE_GHZ_WITH_DFS = 6
 
-        private fun candidates(context: Context): Set<Int> {
+        @Suppress("DEPRECATION")
+        private fun candidates(context: Context, negotiating: Boolean = false): Set<Int> {
             if (Build.VERSION.SDK_INT < 34) return emptySet()
             return try {
                 val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
                 // These are scan hints only. Some drivers report no GO entries
                 // even for groups they can create. Never assume a channel is
                 // allowed for hosting just because a client can scan it.
-                wifi.getUsableChannels(FIVE_GHZ_WITH_DFS, WifiAvailableChannel.OP_MODE_WIFI_DIRECT_CLI)
-                    .map { it.frequencyMhz }.filter { it in 5000..5895 }
-                    .toSortedSet().take(DirectChannels.MAX_COUNT).toSet()
+                val mode = WifiAvailableChannel.OP_MODE_WIFI_DIRECT_CLI
+                val client = wifi.getUsableChannels(FIVE_GHZ_WITH_DFS, mode)
+                val station = wifi.connectionInfo.frequency
+                val usable = DirectChannels.candidates(station, client.map { it.frequencyMhz })
+                if (usable.isNotEmpty() || (!negotiating && !DirectChannels.fast5GHz(station))) return usable
+                // An unassociated client may only report DFS channels as usable.
+                // Advertise regulatory client hints after approval only. The peer
+                // can offer its active channel and Android still decides admission.
+                val allowed = wifi.getAllowedChannels(FIVE_GHZ_WITH_DFS, mode)
+                DirectChannels.clientHints(station, allowed.map { it.frequencyMhz }, negotiating).also {
+                    if (negotiating) linkTrace { "channel exchange allowed client hints=${it.size}" }
+                    else linkTrace { "prediction allowed station hint=${it.isNotEmpty()}" }
+                }
             } catch (_: SecurityException) {
                 emptySet()
             } catch (_: UnsupportedOperationException) {
+                emptySet()
+            } catch (_: IllegalArgumentException) {
                 emptySet()
             }
         }
@@ -69,8 +101,8 @@ internal class DirectLink(
                 if (!wifi.isWifiEnabled || !wifi.is5GHzBandSupported) return null
                 val frequency = wifi.connectionInfo.frequency
                 when {
-                    frequency in 5000..5895 -> DirectCapability.FIVE
-                    Build.VERSION.SDK_INT >= 34 && frequency <= 0 -> DirectCapability.CHANNELS
+                    Build.VERSION.SDK_INT >= 34 -> DirectCapability.CHANNELS
+                    DirectChannels.fast5GHz(frequency) -> DirectCapability.FIVE
                     else -> DirectCapability.AUTO
                 }
             } catch (_: SecurityException) { null }
@@ -84,7 +116,7 @@ internal class DirectLink(
     suspend fun open(host: Boolean, negotiateChannels: Boolean, transfer: StreamTransfer): Boolean {
         if (negotiateChannels) {
             // Exchange only after both users accept. Never publish channel lists in discovery.
-            val local = withContext(Dispatchers.IO) { candidates(context) }
+            val local = withContext(Dispatchers.IO) { candidates(context, negotiating = true) }
             send(DirectOffer.encode(DirectChannels.encode(local)))
             val peer = DirectChannels.decode(message())
             linkTrace { "channel exchange common=${local.intersect(peer).size}" }
@@ -114,12 +146,27 @@ internal class DirectLink(
                 fallback -> 0
                 preferred != 0 -> preferred
                 else -> context.applicationContext.getSystemService(WifiManager::class.java)
-                    .connectionInfo.frequency.takeIf { it in 5000..5895 } ?: 0
+                    .connectionInfo.frequency.takeIf(DirectChannels::fast5GHz) ?: 0
             }
             val scanAll = !host && DirectOffer.scanAll(frequency, SystemClock.elapsedRealtime() - waitingSince)
-            return context.withDirectGroup(name, password, host, frequency, fallback, scanAll) { link ->
+            // On a negotiated channel let the other device try hosting before
+            // automatic selection can move us to an unusable channel.
+            return context.withDirectGroup(name, password, host, frequency, fallback, scanAll,
+                retryBand = preferred == 0) { link ->
+                // A scan across all bands can join on a different channel
+                // from the one announced by the owner before association.
+                band = if (link.frequency >= 5000) 5 else 2
                 if (offer == null) {
-                    val identity = withContext(Dispatchers.IO) { androidIdentity() }
+                    if (!fallback && !DirectChannels.fast5GHz(link.frequency)) {
+                        throw IOException("Slow Wi-Fi Direct channel")
+                    }
+                    val identity = withContext(Dispatchers.IO) {
+                        // YajuDrop clears this journal on normal completion.
+                        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit(commit = true) {
+                            putString(OWNED_GROUP, name)
+                        }
+                        androidIdentity()
+                    }
                     val tls = identity.context(PeerTrust())
                     withContext(Dispatchers.IO) { ServerSocket(0, 1, link.local) }.use { listener ->
                         listener.soTimeout = 3000
@@ -226,7 +273,7 @@ internal class DirectLink(
                         }
                         socket.soTimeout = DIRECT_READ_MS + encodingGrace.toInt()
                         deadline.set(SystemClock.elapsedRealtime() + TRANSFER_IDLE_MS + encodingGrace)
-                        linkTrace { "authenticated transfer start" }
+                        linkTrace { "authenticated transfer start band=$band" }
                         var first = true
                         transfer(socket) {
                             if (first) {

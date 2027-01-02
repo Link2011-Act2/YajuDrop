@@ -9,7 +9,77 @@ import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.lan.androidIdentity
 import kotlinx.coroutines.*
 import java.io.*
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+internal const val LEGACY_PROBE_MS = 15_000L
+private const val SELECTION_MS = 3500L
+
+internal suspend fun <T : Any, R> whileDeciding(
+    decision: Deferred<T?>,
+    requireYes: () -> Unit,
+    answer: (Boolean) -> Unit,
+    awaitInput: (() -> Boolean) -> Unit,
+    abort: () -> Unit,
+    transfer: suspend (T) -> R,
+): R = coroutineScope {
+    val accepted = CompletableDeferred<Unit>()
+    val reader = launch(Dispatchers.IO) {
+        try {
+            requireYes()
+            accepted.complete(Unit)
+            val declining = decision.isCompleted && decision.await() == null
+            awaitInput { declining || !decision.isCompleted }
+        } catch (e: IOException) {
+            // EOF is expected once the sender has read our refusal.
+            if (!decision.isCompleted || decision.await() != null) throw e
+        }
+    }
+    try {
+        val destination = decision.await()
+        answer(destination != null)
+        if (destination == null) {
+            // Closing L2CAP immediately can discard the queued refusal. The
+            // existing reader observes peer close without a second TLS read.
+            withTimeoutOrNull(800) { reader.join() }
+            throw Rejected()
+        }
+        accepted.await()
+        transfer(destination)
+    } finally {
+        // A cancelled coroutine cannot interrupt a blocking Bluetooth read.
+        if (!reader.isCompleted) abort()
+    }
+}
+
+// Once Direct is authenticated the sender has no more control records
+// to send. EOF can interrupt a stranded Wi-Fi read. On BLE-only transfers
+// the data reader owns the same stream until the receipt has been written.
+internal suspend fun receivePayload(
+    closeData: (() -> Unit)?,
+    awaitClose: () -> Unit,
+    abort: () -> Unit,
+    stageAndAcknowledge: () -> Unit,
+) = coroutineScope {
+    val peer = launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        try {
+            awaitClose()
+        } catch (_: IOException) {
+            // EOF after the receipt is the normal end of this exchange.
+        } finally {
+            closeData?.invoke()
+        }
+    }
+    try {
+        if (closeData != null) peer.start()
+        stageAndAcknowledge()
+        // Android can discard the queued receipt on immediate L2CAP close.
+        withTimeoutOrNull(1500) { peer.join() }
+    } finally {
+        peer.cancel()
+        if (!peer.isCompleted) abort()
+    }
+}
 
 /** One mutually authenticated control stream and, optionally, a P2P data socket. */
 internal class BleSession(private val context: Context, private val alias: String, private val id: String) {
@@ -20,18 +90,25 @@ internal class BleSession(private val context: Context, private val alias: Strin
     private fun budget(ms: Long) = deadline.set(SystemClock.elapsedRealtime() + ms)
     private val capability = DirectLink.capability(context)
     private var remote: DirectCapability? = null
+    private var profile: RadioProfile? = null
 
     @Suppress("MissingPermission")
-    suspend fun run(socket: BluetoothSocket, sending: Boolean, body: suspend (String) -> Unit) =
+    suspend fun run(socket: BluetoothSocket, sending: Boolean, trial: QuickTrial? = null,
+        body: suspend (String) -> Unit) =
         withContext(Dispatchers.IO) {
             socket.use {
                 abort = { runCatching { socket.close() } }
+                val opening = trial?.opening ?: AtomicBoolean()
                 budget(5500)
                 val guard = launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         while (isActive) {
                             delay(200)
-                            if (SystemClock.elapsedRealtime() >= deadline.get()) throw java.net.SocketTimeoutException()
+                            if (SystemClock.elapsedRealtime() >= deadline.get()) {
+                                // A stalled connect has sent no application bytes.
+                                if (opening.get()) throw LinkUnavailable()
+                                throw java.net.SocketTimeoutException()
+                            }
                         }
                     } finally {
                         runCatching { socket.close() }
@@ -39,18 +116,31 @@ internal class BleSession(private val context: Context, private val alias: Strin
                 }
                 try {
                     if (sending) {
+                        fun checkGate() {
+                            if (trial?.selected?.isCancelled == true) throw CancellationException("LAN selected")
+                        }
+                        opening.set(true)
                         try {
+                            checkGate()
                             socket.connect()
                         } catch (e: IOException) {
                             currentCoroutineContext().ensureActive()
+                            checkGate()
                             throw LinkUnavailable().apply { initCause(e) }
+                        } finally {
+                            opening.set(false)
                         }
+                        currentCoroutineContext().ensureActive()
+                        if (trial?.selected?.isCancelled == true) linkTrace { "BLE socket drained after LAN selection" }
+                        checkGate()
                     }
                     linkTrace { "request initiated incoming=${!sending} ble" }
                     tls = BleTls(androidIdentity(), sending, socket.inputStream, socket.outputStream)
                     linkTrace { "control connected ble" }
                     val pin = tls.authenticate()
-                    budget(5000)
+                    // Older senders may still send a 24 KiB sample and wait
+                    // up to 11 s for its acknowledgement after authentication.
+                    budget(LEGACY_PROBE_MS)
                     linkTrace { "control paired ble" }
                     body(pin)
                 } catch (e: Exception) {
@@ -95,14 +185,22 @@ internal class BleSession(private val context: Context, private val alias: Strin
     suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents, trial: QuickTrial?, pin: String) {
         val target = parse(read().decodeToString(throwOnInvalidSequence = true))
         if (peer.discoveryId != target.discoveryId || (peer.alias != target.alias && peer.alias != target.alias.utf8Prefix(13).trim())) throw PeerChanged()
+        if (payload.encodedSize >= DIRECT_MIN && capability != null) {
+            remote?.let {
+                val key = DirectLink.profile(context, capability, it)
+                profile = key
+                val estimate = DirectHistory.sending.predict(key)
+                trial?.estimate = estimate
+                linkTrace { "prediction direct rate=${estimate.rate} p5=${estimate.fiveChance} setup=${estimate.setup} " +
+                    "risk=${estimate.risk} n=${estimate.samples} ap=${key.stationBand} candidate=${key.fiveCandidate} remote=${key.remote}" }
+            }
+        }
         if (trial != null) {
-            budget(11000)
-            val packet = LinkSample.packet()
-            val start = System.nanoTime()
-            write(packet)
-            if (!read().contentEquals(LinkSample.ack(LinkSample.id(packet)))) throw PeerChanged()
-            trial.elapsed.complete((System.nanoTime() - start).coerceAtLeast(1))
-            withTimeout(8000) { trial.selected.await() }
+            // The verified hello is enough to prepare this path. Do not
+            // estimate Direct throughput using a BLE upload or create a group.
+            trial.ready.complete(capability != null && remote != null)
+            withTimeout(SELECTION_MS) { trial.selected.await() }
+            currentCoroutineContext().ensureActive()
         }
         val size = payload.encodedSize
         write("$size ${payload.name} ${hello()}".encodeToByteArray())
@@ -129,10 +227,11 @@ internal class BleSession(private val context: Context, private val alias: Strin
 
     suspend fun receive(pin: String, offer: (Incoming) -> Boolean, withdraw: (Incoming) -> Unit) {
         write(hello().encodeToByteArray())
+        budget(LEGACY_PROBE_MS)
         var packet = read(LinkSample.SIZE)
         if (LinkSample.isRequest(packet)) {
             write(LinkSample.ack(LinkSample.id(packet)))
-            budget(10000)
+            budget(LEGACY_PROBE_MS)
             packet = read()
         }
         // Long encodes keep the control stream alive without making an offer.
@@ -166,31 +265,10 @@ internal class BleSession(private val context: Context, private val alias: Strin
         try {
             linkTrace { "confirmation receiver" }
             if (!withContext(Dispatchers.Main.immediate) { offer(incoming) }) throw Busy()
-            val destination = coroutineScope {
-                val accepted = async(Dispatchers.IO) { requireYes() }
-                warm(length, this)
-                val dest = decision.await()
-                answer(dest != null)
-                if (dest == null) {
-                    abort()
-                    throw Rejected()
-                }
-                accepted.await()
-                dest
-            }
-            val file = destination.dir.quickFile(0)
-            val staged = checkNotNull(transfer(file, parts[1], length, destination.events, false))
-            // Android can discard the queued receipt if L2CAP closes immediately
-            // after write(). The sender closes once it has read that receipt.
-            coroutineScope {
-                val limit = launch { delay(1500); abort() }
-                try {
-                    tls.input.read()
-                } catch (_: IOException) {
-                    // The complete, length-checked container is already staged.
-                } finally {
-                    limit.cancel()
-                }
+            warm(length, CoroutineScope(currentCoroutineContext()))
+            val staged = whileDeciding(decision, ::requireYes, ::answer, { waiting -> tls.awaitInput(waiting) }, abort) { dest ->
+                val file = dest.dir.quickFile(0)
+                checkNotNull(transfer(file, parts[1], length, dest.events, false))
             }
             result.complete(staged)
         } catch (e: Exception) {
@@ -202,7 +280,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
     }
 
     private fun warm(size: Long, scope: CoroutineScope) {
-        if (size >= 256 * 1024 && capability != null && remote != null) radio = context.prepareRadio(scope)
+        if (size >= DIRECT_MIN && capability != null && remote != null) radio = context.prepareRadio(scope)
     }
 
     private suspend fun transfer(file: File, name: String, size: Long, events: TransferEvents, sending: Boolean,
@@ -222,7 +300,8 @@ internal class BleSession(private val context: Context, private val alias: Strin
                 last = now
             }
         }
-        fun copy(input: InputStream, output: (ByteArray, Int) -> Unit, fast: Boolean, activity: () -> Unit = {}) {
+        suspend fun copy(input: InputStream, output: (ByteArray, Int) -> Unit, fast: Boolean,
+            activity: () -> Unit = {}, closeData: (() -> Unit)? = null) {
             events.bytes(0, size, fast)
             if (sending) {
                 val total = file.inputStream().use { source ->
@@ -244,7 +323,8 @@ internal class BleSession(private val context: Context, private val alias: Strin
                     }
                 }
                 if (total != size) throw TransferStopped()
-            } else {
+                requireYes()
+            } else receivePayload(closeData, { tls.input.read() }, abort) {
                 val bounded = object : FilterInputStream(input) {
                     var left = size
                     override fun read(b: ByteArray, off: Int, len: Int): Int {
@@ -260,22 +340,37 @@ internal class BleSession(private val context: Context, private val alias: Strin
                 bounded.reset()
                 part = bounded.stage(file, name, "image/png", size) { activity(); progress(it, fast) }
                 if (part?.entry?.size != size) throw TransferStopped()
+                answer(true)
             }
-            // Acknowledge staging over the independent BLE link before releasing Wi-Fi.
-            if (sending) requireYes() else answer(true)
             if (!fast) linkTrace { "transfer complete" }
         }
         val local = capability
         val other = remote
-        if (size >= 256 * 1024 && local != null && other != null) {
+        if (size >= DIRECT_MIN && local != null && other != null) {
             val host = DirectOffer.host(sending, local == DirectCapability.FIVE, other == DirectCapability.FIVE)
             linkTrace { "channel selection host=$host" }
             val direct = DirectLink(context, { write(it) }, { read() }, grace)
             val channels = local == DirectCapability.CHANNELS && other == DirectCapability.CHANNELS
+            val started = SystemClock.elapsedRealtime()
             if (direct.open(host, channels) { socket, activity ->
+                val setup = SystemClock.elapsedRealtime() - started
                 ready?.await()
-                copy(socket.inputStream, { b, n -> socket.outputStream.write(b, 0, n); activity() }, true, activity)
+                val first = SystemClock.elapsedRealtime()
+                copy(socket.inputStream, { b, n -> socket.outputStream.write(b, 0, n); activity() }, true, activity) {
+                    runCatching { socket.close() }
+                }
+                val elapsed = SystemClock.elapsedRealtime() - first
+                currentCoroutineContext().ensureActive()
+                profile?.let {
+                    DirectHistory.sending.record(it, direct.band, setup, size, elapsed)
+                    linkTrace { "observed direct band=${direct.band} setupMs=$setup bytes=$size dataMs=$elapsed" }
+                }
             }) return part
+            currentCoroutineContext().ensureActive()
+            profile?.let {
+                DirectHistory.sending.record(it, 0, SystemClock.elapsedRealtime() - started, 0, 0)
+                linkTrace { "observed direct exhausted" }
+            }
         }
         linkTrace { "BLE stream" }
         ready?.await()

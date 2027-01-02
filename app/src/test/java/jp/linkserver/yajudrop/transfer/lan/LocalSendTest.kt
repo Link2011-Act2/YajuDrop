@@ -41,7 +41,8 @@ class LocalSendTest {
             target.start()
             val peer = client.register("127.0.0.1", target.me.port)
             assertTrue(peer.canCompare)
-            assertTrue(client.sample(peer) > 0L)
+            assertTrue(client.sample(peer).nanos > 0L)
+            assertNull(client.sample(peer, true).refine)
             try {
                 client.sample(peer.copy(discoveryId = "b".repeat(22)))
                 fail("Stale session accepted")
@@ -50,6 +51,25 @@ class LocalSendTest {
                 client.sample(peer.copy(fingerprint = sender.fingerprint))
                 fail("Wrong certificate accepted")
             } catch (_: SSLException) {}
+            assertFalse(offer.isCompleted)
+        }
+    }
+
+    @Test fun optionalBurstRequiresNegotiationAndNeverOffersAFile() = runBlocking {
+        LocalServer(receiver, "Sample", InetAddress.getByName("127.0.0.1"), 0, {},
+            { offer.complete(it) }, { throw it }, discoveryId = "a".repeat(22), directAvailable = { true }).use { target ->
+            target.start()
+            val peer = client.register("127.0.0.1", target.me.port)
+            assertNull(client.sample(peer).refine)
+            val messages = mutableListOf<String>()
+            val measurement = client.sample(peer, true) { messages.add(it) }
+            try {
+                assertTrue(checkNotNull(measurement.refine)() > 0)
+                assertEquals(2, messages.size)
+                assertTrue(messages.last().contains("bytes=196608"))
+            } finally {
+                measurement.release()
+            }
             assertFalse(offer.isCompleted)
         }
     }

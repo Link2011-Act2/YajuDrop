@@ -96,8 +96,7 @@ internal class IndependentTransport(
                     link.bulk(intro.size) {
                         ReceivingFiles(intro, directory, RadioProgress(events)).use { files ->
                             events.bytes(0, intro.size, link.fast)
-                            // Send ACCEPT after setup, or immediately after requesting
-                            // a role change so the sender can start hosting.
+                            // Only a YajuDrop sender needs early acceptance to host.
                             link.hostUpgrade()
                             link.control(ShareProtocol.response(ShareProtocol.ACCEPT))
                             while (!files.complete) {

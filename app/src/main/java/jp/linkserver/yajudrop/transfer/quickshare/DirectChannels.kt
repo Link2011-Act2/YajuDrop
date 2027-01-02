@@ -8,6 +8,24 @@ internal object DirectChannels {
     private const val PREFIX = "channels "
     const val MAX_COUNT = 40 // fits a single bounded DirectOffer message
 
+    // A DFS group can have an IP address while radar checks still block joins
+    // for a minute, well past both transports' upgrade deadlines.
+    fun fast5GHz(mhz: Int) = mhz in 5000..5895 && mhz !in 5260..5720
+
+    fun candidates(station: Int, client: Collection<Int>): Set<Int> {
+        // A single-radio peer may need its P2P group on the associated AP channel.
+        // Both ends must plan from exactly the sets exchanged on the wire.
+        if (fast5GHz(station) && station in client) return setOf(station)
+        return client.filter(::fast5GHz).toSortedSet().take(MAX_COUNT).toSet()
+    }
+
+    // After reassociation, usable channels can lag behind the station.
+    // Before approval only the current, allowed client channel is evidence.
+    fun clientHints(station: Int, allowed: Collection<Int>, negotiating: Boolean): Set<Int> =
+        if (negotiating) candidates(station, allowed)
+        else if (fast5GHz(station) && station in allowed) setOf(station)
+        else emptySet()
+
     fun encode(channels: Set<Int>): String {
         require(channels.size <= MAX_COUNT && channels.all { it in 5000..5895 })
         return PREFIX + channels.sorted().joinToString(",")
@@ -27,7 +45,7 @@ internal object DirectChannels {
     data class Plan(val host: Boolean, val frequency: Int)
 
     fun plan(originalHost: Boolean, local: Set<Int>, peer: Set<Int>): List<Plan> {
-        val common = local.intersect(peer).sorted()
+        val common = local.intersect(peer).filter(::fast5GHz).sorted()
         if (common.isEmpty()) return listOf(Plan(originalHost, 0))
         // The more flexible scanner can follow the more constrained owner.
         // Ties use the already negotiated roles, independent of message order.

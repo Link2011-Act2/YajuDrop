@@ -6,6 +6,8 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import jp.linkserver.yajudrop.transfer.*
+import jp.linkserver.yajudrop.transfer.quickshare.DirectLink
+import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
 import kotlinx.coroutines.*
 import java.net.*
 import java.util.concurrent.ConcurrentHashMap
@@ -33,7 +35,9 @@ class LanTransport(
     internal fun start(link: LanLink, discoveryId: String): Peer {
         val address = link.address
         val id = androidIdentity()
-        fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer, { stopped() }, withdraw, discoveryId)
+        fun startServer(port: Int) = LocalServer(id, alias, address, port, found, offer, { stopped() }, withdraw, discoveryId) {
+            DirectLink.capability(context) != null
+        }
         val host = try { startServer(PORT) } catch (_: BindException) { startServer(0) }
         server = host
         client = LocalClient(host.me, id, link.network.socketFactory)
@@ -132,7 +136,11 @@ class LanTransport(
     suspend fun register(host: String, port: Int, pin: String? = null) =
         client.register(host, port, pin).also { require(it.fingerprint != me?.fingerprint); found(it) }
 
-    internal suspend fun sample(peer: Peer) = client.sample(peer)
+    internal suspend fun sample(peer: Peer, extended: Boolean): LanSample {
+        val supported = extended && DirectLink.capability(context) != null
+        val result = client.sample(peer, supported) { msg -> linkTrace { msg } }
+        return if (extended && !supported) result.copy(direct = false) else result
+    }
     internal suspend fun sendGuarded(peer: Peer, payload: Outgoing, events: TransferEvents, onRequest: () -> Unit) =
         client.send(peer, payload, events, onRequest)
 

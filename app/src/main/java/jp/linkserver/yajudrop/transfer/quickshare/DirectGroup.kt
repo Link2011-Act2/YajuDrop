@@ -90,6 +90,42 @@ internal fun Context.prepareRadio(scope: CoroutineScope): AutoCloseable? {
     }
 }
 
+internal const val OWNED_GROUP = "ownedDirectGroup"
+
+internal fun abandonedGroup(expected: String, current: String?, owner: Boolean, empty: Boolean) =
+    owner && empty && current == expected && expected.matches(Regex("DIRECT-[0-9a-f]{16}"))
+
+// Some Android stacks keep a group owner alive after process death.
+// Only reclaim this interrupted session's own empty group at startup.
+@SuppressLint("MissingPermission")
+internal suspend fun Context.recoverDirectGroup(expected: String) {
+    if (Build.VERSION.SDK_INT < 31) return
+    try {
+        val manager = getSystemService(WifiP2pManager::class.java) ?: return
+        val channel = manager.initialize(applicationContext, Looper.getMainLooper(), null) ?: return
+        try {
+            withTimeoutOrNull(1500) {
+                val result = CompletableDeferred<WifiP2pGroup?>()
+                manager.requestGroupInfo(channel) { result.complete(it) }
+                val group = result.await() ?: return@withTimeoutOrNull
+                if (!abandonedGroup(expected, group.networkName, group.isGroupOwner, group.clientList.isEmpty()))
+                    return@withTimeoutOrNull
+                val released = CompletableDeferred<Unit>()
+                manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() { released.complete(Unit) }
+                    override fun onFailure(reason: Int) { released.complete(Unit) }
+                })
+                released.await()
+            }
+        } finally {
+            channel.close()
+        }
+    } catch (e: RuntimeException) {
+        // Wi-Fi or its permission may no longer be available at startup.
+        currentCoroutineContext().ensureActive()
+    }
+}
+
 /** A non-persistent, session-specific group. Never evict somebody else's group. */
 @Suppress("DEPRECATION") // Wi-Fi Direct reports negotiation failure through NetworkInfo.
 @SuppressLint("MissingPermission") // Same Wi-Fi runtime permissions as Quick Share.
@@ -199,7 +235,8 @@ internal suspend fun <T> Context.withDirectGroup(
                 // A late GO can report the requested 5 GHz channel even after
                 // firmware has moved it to 2.4 GHz. Enforce the formation budget
                 // across createGroup and polling, before sending any credentials.
-                val overdue = !fallback && android.os.SystemClock.elapsedRealtime() - started >= limit
+                val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                val overdue = !fallback && elapsed >= limit
                 if (host && !formed && overdue) throw IOException("P2P group creation timed out")
                 if (current == null) {
                     // A failed negotiation can leave requestGroupInfo() null for
@@ -215,7 +252,11 @@ internal suspend fun <T> Context.withDirectGroup(
                             else -> Unit
                         }
                     }
-                    if (formed || overdue) {
+                    // On a negotiated 5 GHz channel Android can still be
+                    // connecting when the initial discovery window expires.
+                    // Keep the outer formation deadline and fail fast on FAILED.
+                    val negotiating = !host && !retryBand && joining && elapsed < limit + 1200
+                    if (formed || (overdue && !negotiating)) {
                         linkTrace { "group unavailable host=$host formed=$formed" }
                         throw IOException("P2P group unavailable")
                     }

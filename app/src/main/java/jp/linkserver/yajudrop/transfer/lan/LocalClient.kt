@@ -10,6 +10,8 @@ import okio.BufferedSink
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.net.Proxy
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
@@ -84,21 +86,56 @@ class LocalClient(private val me: Peer, private val identity: Identity,
         return result.peer(host, fp ?: throw PeerChanged(), port)
     }
 
-    internal suspend fun sample(peer: Peer): Long {
-        val packet = LinkSample.packet()
-        val expected = LinkSample.id(packet)
-        var started = 0L
-        val probe = object : RequestBody() {
-            override fun contentType() = "application/octet-stream".toMediaType()
-            override fun contentLength() = packet.size.toLong()
-            override fun writeTo(sink: BufferedSink) {
-                started = System.nanoTime()
-                sink.write(packet)
+    internal suspend fun sample(peer: Peer, extended: Boolean = false, trace: (String) -> Unit = {}): LanSample {
+        require(peer.canCompare && peer.yaju && peer.discoveryId.isNotEmpty() && peer.fingerprint.length == 64)
+        val pool = ConnectionPool(1, 700, TimeUnit.MILLISECONDS)
+        val check = client(peer.fingerprint).newBuilder().connectionPool(pool)
+            .callTimeout(6, TimeUnit.SECONDS).build()
+        var elapsed = 0L
+        var written = 0L
+        suspend fun measure(burst: Boolean): JSONObject {
+            val packet = LinkSample.packet()
+            val copies = if (burst) LinkSample.BURST / packet.size else 1
+            var started = 0L
+            val probe = object : RequestBody() {
+                override fun contentType() = "application/octet-stream".toMediaType()
+                override fun contentLength() = packet.size.toLong() * copies
+                override fun isOneShot() = true
+                override fun writeTo(sink: BufferedSink) {
+                    started = System.nanoTime()
+                    repeat(copies) { sink.write(packet) }
+                    written = System.nanoTime() - started
+                }
             }
+            val begin = System.nanoTime()
+            val reply = try {
+                request(check, peer.address, peer.port, if (burst) "yaju-burst" else "yaju-probe",
+                    query = if (!burst && extended) mapOf("stage" to "2") else emptyMap(), body = probe)
+            } catch (e: InterruptedIOException) {
+                // OkHttp's call deadline is an InterruptedIOException, unlike a
+                // socket timeout. Preserve the cause for the identity checks.
+                currentCoroutineContext().ensureActive()
+                throw SocketTimeoutException().apply { initCause(e) }
+            }
+            if (reply.optString("ack") != LinkSample.id(packet) || reply.optString("session") != peer.discoveryId)
+                throw PeerChanged()
+            elapsed = (System.nanoTime() - started).coerceAtLeast(1)
+            trace("sample bytes=${probe.contentLength()} setupNs=${started - begin} bodyNs=$elapsed writeNs=$written tailNs=${reply.optLong("tailNs", 0)}")
+            return reply
         }
-        val reply = request(client(peer.fingerprint), peer.address, peer.port, "yaju-probe", body = probe)
-        if (reply.optString("ack") != expected || reply.optString("session") != peer.discoveryId) throw PeerChanged()
-        return (System.nanoTime() - started).coerceAtLeast(1)
+        val reply = measure(false)
+        val burst = if (extended) reply.optInt("burst", -1) else -1
+        val tail = LinkSample.duration(reply.optLong("tailNs", 0), elapsed, written, false)
+        return LanSample(elapsed, tail,
+            direct = when (burst) {
+                0 -> false
+                LinkSample.BURST -> true
+                else -> null
+            },
+            refine = if (burst != LinkSample.BURST) null else suspend {
+                val next = measure(true)
+                LinkSample.duration(next.optLong("tailNs", 0), elapsed, written, true)
+            }, release = pool::evictAll)
     }
 
     suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents, onRequest: (() -> Unit)? = null) {

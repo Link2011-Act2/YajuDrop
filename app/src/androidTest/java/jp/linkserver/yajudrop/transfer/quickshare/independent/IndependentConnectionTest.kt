@@ -10,12 +10,40 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 
 @RunWith(AndroidJUnit4::class)
 class IndependentConnectionTest {
+    @Test fun directListenerAcceptsIPv4AndClosesWhenCancelled() = runBlocking(Dispatchers.IO) {
+        val local = InetAddress.getByName("127.0.0.1") as Inet4Address
+        val offered = CompletableDeferred<Int>()
+        val pending = launch {
+            withDirectClient(local, { port, _ -> offered.complete(port) }) { fail("Unexpected client") }
+        }
+        val port = withTimeout(3000) { offered.await() }
+        withTimeout(3000) { pending.cancelAndJoin() }
+        ServerSocket(port, 1, local).close()
+
+        val endpoint = CompletableDeferred<Int>()
+        val peer = async {
+            Socket(local, endpoint.await()).use { socket ->
+                socket.soTimeout = 3000
+                assertEquals(42, socket.getInputStream().read())
+                socket.getOutputStream().write(7)
+            }
+        }
+        withDirectClient(local, { next, _ -> endpoint.complete(next) }) { socket ->
+            socket.soTimeout = 3000
+            val response = async { socket.getInputStream().read() }
+            socket.getOutputStream().write(42)
+            assertEquals(7, response.await())
+        }
+        peer.await()
+    }
+
     @Test fun encryptedBatchWithEmptyFile() = runBlocking(Dispatchers.IO) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val address = InetAddress.getLoopbackAddress()

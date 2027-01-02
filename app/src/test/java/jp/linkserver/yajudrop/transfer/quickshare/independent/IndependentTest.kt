@@ -15,7 +15,7 @@ class IndependentTest {
     @Test fun roleChangeAllowsAcceptanceBeforeHostSetupButDefersFileTraffic() = runBlocking {
         val receiver = UpgradeApproval()
         val sender = UpgradeApproval()
-        val accept = async(start = CoroutineStart.UNDISPATCHED) { receiver.awaitAccept() }
+        val accept = async(start = CoroutineStart.UNDISPATCHED) { receiver.awaitAccept(peerNeedsAccept = true) }
         assertFalse(accept.isCompleted)
         receiver.roleChange.complete(Unit)
         sender.roleChange.complete(Unit)
@@ -28,9 +28,18 @@ class IndependentTest {
         withTimeout(1000) { send.await() }
     }
 
+    @Test fun stockSenderWaitsForSetupEvenAfterRoleChange() = runBlocking {
+        val receiver = UpgradeApproval()
+        receiver.roleChange.complete(Unit)
+        val accept = async(start = CoroutineStart.UNDISPATCHED) { receiver.awaitAccept(peerNeedsAccept = false) }
+        assertFalse(accept.isCompleted)
+        receiver.ready.complete(Unit)
+        withTimeout(1000) { accept.await() }
+    }
+
     @Test fun ordinaryUpgradeWaitsForSetupBeforeAcceptance() = runBlocking {
         val receiver = UpgradeApproval()
-        val accept = async(start = CoroutineStart.UNDISPATCHED) { receiver.awaitAccept() }
+        val accept = async(start = CoroutineStart.UNDISPATCHED) { receiver.awaitAccept(peerNeedsAccept = true) }
         assertFalse(accept.isCompleted)
         receiver.ready.complete(Unit)
         withTimeout(1000) {
@@ -153,7 +162,7 @@ class IndependentTest {
         assertNull(ownerFrequency(-1, null, setOf(2412, 2437)))
         assertEquals(5240, ownerFrequency(5240, emptySet(), setOf(2412, 5240)))
         assertEquals(5240, ownerFrequency(5240, null, supported))
-        assertEquals(0, ownerFrequency(-1, null, setOf(5660)))
+        assertNull(ownerFrequency(-1, null, setOf(5660)))
     }
 
     @Test fun disconnectedOwnerDistinguishesUnavailableAndEmptyChannelReports() {
@@ -161,8 +170,34 @@ class IndependentTest {
         assertNull(ownerFrequency(-1, emptySet(), peer))
         assertNull(ownerFrequency(2412, emptySet(), emptySet()))
         assertEquals(0, ownerFrequency(-1, null, peer))
-        assertEquals(5660, ownerFrequency(-1, setOf(5180, 5660), peer))
+        assertNull(ownerFrequency(-1, setOf(5180, 5660), peer))
         assertEquals(5240, ownerFrequency(5240, emptySet(), peer))
+    }
+
+    @Test fun ownerAvoidsRadarChecksThatOutlastTheJoinDeadline() {
+        val owner = (5500..5720 step 20).toSet()
+        val client = setOf(2412, 5180, 5240, 5260, 5660, 5720)
+        assertNull(ownerFrequency(-1, owner, client))
+        assertEquals(5240, ownerFrequency(-1, owner, client, peerStation = 5240))
+        assertEquals(5180, ownerFrequency(-1, owner + 5180, client, peerStation = 5200))
+        assertNull(ownerFrequency(-1, owner, client, peerStation = 5660))
+        assertEquals(5180, ownerFrequency(-1, owner + 5180, client))
+        assertEquals(5240, ownerFrequency(5660, owner + 5240, client))
+        assertNull(ownerFrequency(5260, owner, client))
+        assertEquals(5745, ownerFrequency(-1, owner + 5745, client + 5745))
+    }
+
+    @Test fun onlyProbeTheUnlistedPeerStationWhenNoCommonFastChannelExists() {
+        val owner = (5500..5720 step 20).toSet()
+        val peer = setOf(2412, 2462, 5660, 5680, 5700, 5720)
+        val preferred = ownerFrequency(-1, owner, peer, peerStation = 5240)
+        assertEquals(5240, preferred)
+        assertTrue(canOffer5GHz(5240, preferred, peer))
+        assertFalse(canOffer5GHz(5180, preferred, peer))
+        assertFalse(canOffer5GHz(5240, 0, peer))
+        assertFalse(canOffer5GHz(5660, preferred, peer))
+        assertNull(ownerFrequency(-1, owner, peer, peerStation = 5660))
+        assertNull(ownerFrequency(-1, owner, peer))
     }
 
     @Test fun roleChangeUsesOnlyRecognizedDirectChannelHints() {
@@ -221,6 +256,58 @@ class IndependentTest {
         assertEquals(1, metadata.int(1))
         assertEquals(1, metadata.message(12).int(2))
         assertEquals(0, metadata.message(12).int(1, 0))
+    }
+
+    private fun frames(vararg messages: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        val wire = Wire(ByteArrayInputStream(byteArrayOf()), out, Wire.BLE) {}
+        messages.forEach(wire::write)
+        return out.toByteArray()
+    }
+
+    @Test fun l2capDiscoveryCanReadTheRecordWithoutGatt() {
+        val info = LinkRoles.advertise(Endpoint.encode("OPPO Pad Mini"), false)
+        val slot = Advertisement.slot("abcd", info)
+        val extended = Advertisement.withPsm(slot, 151)
+        val header = Advertisement.header(slot, 151)
+        assertArrayEquals(byteArrayOf(1, 0, -105), extended.takeLast(3).toByteArray())
+        assertArrayEquals(byteArrayOf(0, -105), header.takeLast(2).toByteArray())
+        assertArrayEquals(info, Advertisement.parse(extended).info)
+        assertEquals(1, Advertisement.slots(header))
+        val input = frames(byteArrayOf(1, 0, 3, 0, 0, 0),
+            byteArrayOf(1, 0, 3) + Advertisement.hash, byteArrayOf(2))
+        val out = ByteArrayOutputStream()
+        val packets = Wire(ByteArrayInputStream(input), out, Wire.BLE) {}
+        assertFalse(Advertisement.negotiate(packets, slot))
+        assertArrayEquals(frames(byteArrayOf(22), byteArrayOf(21, 0, slot.size.toByte()) + slot), out.toByteArray())
+    }
+
+    @Test fun l2capConnectionUsesBlePacketsWithoutWeaveFragments() {
+        val out = ByteArrayOutputStream()
+        val packets = Wire(ByteArrayInputStream(frames(byteArrayOf(3))), out, Wire.BLE) {}
+        assertTrue(Advertisement.negotiate(packets, byteArrayOf()))
+        assertArrayEquals(frames(byteArrayOf(23)), out.toByteArray())
+        val intro = ByteArray(3) + proto {
+            writeEnum(1, 1)
+            writeByteArray(2, proto { writeByteArray(1, Advertisement.hash); writeEnum(2, 2) })
+        }
+        lateinit var connection: Wire
+        BleStream(packets) { connection = it }.use { stream ->
+            stream.unpack(intro)
+            val message = "test".encodeToByteArray()
+            stream.unpack(Advertisement.hash + frames(message))
+            assertArrayEquals(message, connection.read())
+            out.reset()
+            connection.write(message)
+            assertArrayEquals(frames(Advertisement.hash + frames(message)), out.toByteArray())
+        }
+    }
+
+    @Test fun malformedL2capQueriesCannotStartTransfers() {
+        for (bad in listOf(byteArrayOf(3, 0), byteArrayOf(1, 0, 4), byteArrayOf(21))) {
+            val packets = Wire(ByteArrayInputStream(frames(bad)), ByteArrayOutputStream(), Wire.BLE) {}
+            assertThrows(IllegalArgumentException::class.java) { Advertisement.negotiate(packets, byteArrayOf()) }
+        }
     }
 
     @Test fun advertisements() {

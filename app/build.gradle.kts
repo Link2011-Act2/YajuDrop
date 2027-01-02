@@ -61,6 +61,7 @@ dependencies {
     testImplementation(libs.okhttp.tls)
     testImplementation(libs.json)
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.android.junit)
     androidTestImplementation(libs.ui.test)
     androidTestImplementation(libs.espresso)

@@ -65,8 +65,8 @@ Wi-Fi Directの試験ではWi-Fiを有効にしたまま片方だけアクセス
 両端末のPINを照合する。Bluetoothだけで完了した場合と区別するため、転送中の回線変更と
 Wi-Fi Directインターフェースを確認する。
 
-`QuickShareInteropTest#automaticBackendAndSwitch` は、Google Play開発者サービスのない
-AOSPでは `-e expectBackend INDEPENDENT`、利用可能な端末では `-e expectBackend GOOGLE` を指定する。
+`QuickShareInteropTest#automaticBackendAndSwitch` は、Google Play開発者サービスの有無にかかわらず
+`-e expectBackend INDEPENDENT` を指定する。手動で両方式を選んだ後、自動で独立版に戻ることを検査する。
 `transfer.quickshare.independent.IndependentConnectionTest` は同一端末のTCPループバックで
 暗号化・取り消し・拒否・再接続を検査する。これらと純正端末への実転送は別々に記録する。
 
@@ -185,6 +185,36 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 `-e scanRounds 6` を付ける。相手は受信画面を開いたままにする。試験は接続要求を送らず、
 Quick ShareとLocalSendを往復し、各回の再発見、前回の候補の消去、Quick Share待機の継続を確認する。
 
+### 独立版と別の共有アプリが同じ端末で待機する場合
+
+受信端末をWi-Fiアクセスポイントから切断し、Bluetoothはオンにする。FEF3を使う別の共有アプリと
+YajuDropの独立版を別々の端末名で待機させる。送信端末の標準Quick ShareからYajuDropの端末名を選ぶ。
+YajuDropに受信確認が届き、照合番号が一致することを確認してテスト用の短いメッセージを受信する。
+両端の完了表示と受信した本文を確認する。広告の検出だけで接続成功と判定しない。
+
+### Nearbyの5 GHz Wi-Fi Direct切り替え
+
+Android 14以降の2台で、片方だけを5180～5240 MHzのAPに接続し、もう片方はWi-Fiをオンにして
+APから切断する。`-e transport NEARBY -e blocks 256 -e expectDirect true -e reportPhases true` で
+送受信を入れ替えて試す。APと同じ周波数が両端末の参加候補にある場合は、片方が作成できなくても
+もう片方が作成し、両端の `group formed frequency` が一致することを確認する。両端の
+`high bandwidth true` と受信側の `digest verified` まで確認する。
+
+### 標準Quick Shareから独立版へのWi-Fi Direct切り替え
+
+受信端末はWi-FiをオンにしてAPから切断し、送信端末は5 GHzのAPに接続する。
+短いメッセージと8 MiBのテストファイルを別々に送る。受信側の5 GHzグループ作成候補が
+5260～5720 MHzだけの場合も、送信側のAPの周波数が5180～5240 MHzで受信側の参加候補にあれば、
+その周波数での作成を試すことを確認する。送信側の参加候補にAPの周波数がない場合は、
+`independent probe unlisted peer station` と実際の転送周波数を照合する。
+接続情報の送信前に作成できなかった場合は、相手への作成依頼または2.4 GHzでの作成を確認する。
+受信側の `independent upgraded medium=8` と送信側の `WIFI_DIRECT` での転送を照合する。
+受信側が `Direct listening ipv6=true` の場合は、`Direct accepted ipv6` で実際の接続を確認し、
+送信側のグループ参加後に `ESTABLISH_CONNECTION_FAILED` が発生していないか調べる。
+自動選択の検査は `-e quickBackend AUTO` を使い、手動の独立版指定と区別する。
+グループ形成やIP取得のログだけでは切り替え完了と判定しない。
+送受信したファイルのサイズとSHA-256が一致し、終了後にグループが解放されることを確認する。
+
 ### 同名のファイルを標準Quick Shareから受け取る
 
 別々のフォルダに同じ日本語名でサイズの違う試験ファイルを作り、標準Quick Shareで一緒に送る。
@@ -279,7 +309,7 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 - 探索と受信待機が復帰し、LocalSendの待受が置き換わっていないことを検査する。
   `-e repeatFailure true` を追加すると、再度停止した際に自動起動を繰り返さず、
   再検索ボタンで復帰できることを確認する。
-- 実機2台の転送中は `-e expect disconnect -e dropRadioAt 10` を送信側か受信側の試験に加える。
+- 実機2台の転送中は `-e quickBackend GOOGLE -e expect disconnect -e dropRadioAt 10` を送信側か受信側の試験に加える。
   10%以上転送した時点で停止させ、転送失敗、未完了の結果を公開しないこと、
   確認画面の破棄と待機の復帰を確認する。通常の試験ではプロセスを終了しない。
 
@@ -302,7 +332,13 @@ adb shell am instrument -w -r -e class jp.linkserver.yajudrop.QuickShareInteropT
 - 共通LANありでは両側に `-e transport LAN -e race true`、送信側に `-e expectBoth true -e expectYaju true`。
   両方式で同一相手の検出を待ち、一覧の1件への統合、YajuDrop表示、IPとポートを確認する。
   端末IDを照合して送信する。Nearbyが選ばれた場合は両端末で番号も照合する。
-  `quick=chosen` のLANとQSは24 KiBに対する応答時間（ns）。未測定はnull。
+  `quick=chosen` のLANは24 KiBに対する応答時間（ns）。未測定はnull。
+  Debugの `YajuLink` で `sample` のサイズと接続・書き込み・受信時間、`prediction` の予測、
+  `route selected` の理由、`observed direct` の接続時間と本転送時間を確認できる。
+  追加測定は対応端末だけで最大1回。実績の反映は送信側プロセスを維持して比較する。
+  LAN広告だけ届く隔離環境では、LAN表示直後と5秒後の両方でタップし、タップ後に届いた
+  OpenYJTNP広告も使えること、受信要求が1回であること、復元後のSHA-256を確認する。
+  受信承認前に送信側を終了した場合は、受信要求が消えて次の送信を受けられることも確認する。
   `-e reportPhases true` でREADYからCONNECTまたはAPPROVALまでの時間を確認できる。
 - 接続失敗を試す場合、受信側だけ `-e dropBeforeOffer LAN` または `-e dropBeforeOffer NEARBY` を追加する。
   送信側の端末ID確認画面で受信側に対し `adb shell run-as jp.linkserver.yajudrop touch cache/drop-before-offer`

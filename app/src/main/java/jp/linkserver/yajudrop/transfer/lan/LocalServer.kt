@@ -21,6 +21,7 @@ class LocalServer(
     private val failure: (Exception) -> Unit,
     private val withdraw: (Incoming) -> Unit = {},
     discoveryId: String = "",
+    private val directAvailable: () -> Boolean = { false },
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val current = AtomicReference<Upload?>()
@@ -90,9 +91,23 @@ class LocalServer(
                 "yaju-probe" -> {
                     requireHttp(me.canCompare && cert != null && req.length == LinkSample.SIZE.toLong())
                     val packet = ByteArray(LinkSample.SIZE)
-                    DataInputStream(req.body).readFully(packet)
+                    val input = DataInputStream(req.body)
+                    input.readFully(packet, 0, LinkSample.WARMUP)
+                    val start = System.nanoTime()
+                    input.readFully(packet, LinkSample.WARMUP, packet.size - LinkSample.WARMUP)
+                    val tail = System.nanoTime() - start
                     requireHttp(LinkSample.isRequest(packet))
-                    out.reply(200, JSONObject().put("ack", LinkSample.id(packet)).put("session", me.discoveryId))
+                    val ack = JSONObject().put("ack", LinkSample.id(packet)).put("session", me.discoveryId)
+                    if (req.query["stage"] == "2") {
+                        val enabled = directAvailable()
+                        ack.put("tailNs", tail).put("burst", if (enabled) LinkSample.BURST else 0)
+                        if (enabled) {
+                            out.reply(200, ack, keepAlive = true)
+                            burst(socket, packet)
+                            return
+                        }
+                    }
+                    out.reply(200, ack)
                 }
                 "register" -> {
                     val peer = req.json().peer(ip, cert)
@@ -155,6 +170,32 @@ class LocalServer(
                 is JSONException, is IllegalArgumentException -> 400
                 else -> 500
             })
+        }
+    }
+
+    // Exactly one bounded continuation on this same client-certified socket.
+    // No generic HTTP keep-alive, upload allocation, or approval side effects.
+    private suspend fun burst(socket: SSLSocket, packet: ByteArray) = coroutineScope {
+        val limit = launch {
+            delay(750)
+            runCatching { socket.close() }
+        }
+        try {
+            socket.soTimeout = 600
+            val req = HttpRequest(socket.inputStream, socket.outputStream)
+            requireHttp(req.method == "POST" && req.path == "yaju-burst" &&
+                req.length == LinkSample.BURST.toLong() && advertising)
+            val input = DataInputStream(req.body)
+            input.readFully(packet)
+            requireHttp(LinkSample.isRequest(packet))
+            val start = System.nanoTime()
+            repeat(LinkSample.BURST / packet.size - 1) { input.readFully(packet) }
+            val elapsed = System.nanoTime() - start
+            requireHttp(LinkSample.isRequest(packet))
+            socket.outputStream.reply(200, JSONObject().put("ack", LinkSample.id(packet))
+                .put("session", me.discoveryId).put("tailNs", elapsed))
+        } finally {
+            limit.cancel()
         }
     }
 
