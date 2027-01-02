@@ -11,16 +11,19 @@ import kotlinx.coroutines.channels.Channel
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
+import java.io.SequenceInputStream
+import java.util.Collections
 import java.util.UUID
 
-/** Opt-in two-phone transport test. Never publishes received content or touches user preferences. */
+/** Opt-in two-phone transport test. Use -e direct yes on both phones for a 64 MiB Direct check. */
 class NearbyPairTest {
     @Test fun exchange() {
         val args = InstrumentationRegistry.getArguments()
         val key = args.getString("pairKey")
         assumeTrue(key?.matches(Regex("[a-f0-9]{8}")) == true)
         val first = args.getString("first") == "yes"
-        val full = args.getString("full") == "yes"
+        val direct = args.getString("direct") == "yes"
+        val full = direct || args.getString("full") == "yes"
         val rounds = args.getString("rounds", "3").toInt()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dir = File(context.cacheDir, UUID.randomUUID().toString()).apply { mkdir() }
@@ -40,7 +43,19 @@ class NearbyPairTest {
             android.os.Bundle().apply { putString("sample", message) })
         var start = 0L
         val events = object : TransferEvents {
-            override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {}
+            var currentLink: TransferLink? = null
+            override fun link(info: TransferLink) {
+                currentLink = info
+                report("medium=${info.medium} frequency=${info.frequency} ipv6=${info.ipv6} owner=${info.groupOwner}")
+            }
+            override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {
+                if (direct && done > 0) {
+                    check(highBandwidth == true) { "Expected Wi-Fi Direct" }
+                    val link = checkNotNull(currentLink)
+                    check(link.medium == TransferMedium.DIRECT && link.frequency > 0 && link.ipv6 != null)
+                    checkNotNull(link.groupOwner)
+                }
+            }
             override fun preset(id: String) {}
             override suspend fun confirm(alias: String, digits: String): Boolean {
                 check(alias == partner && digits.length == 4)
@@ -49,8 +64,15 @@ class NearbyPairTest {
             }
         }
         try {
-            val part = key!!.byteInputStream().stage(File(dir, "fixture"), "test.txt", "text/plain")
+            val data = key!!.repeat(if (direct) 128 * 1024 else 1).encodeToByteArray()
+            val blocks = List(if (direct) 64 else 1) { data.inputStream() }
+            val part = SequenceInputStream(Collections.enumeration(blocks)).use {
+                it.stage(File(dir, "fixture"), "test.txt", "text/plain")
+            }
             file.outputStream().use { OpenINMU.encode(Preset.MUR.png(context), Preset.MUR.id, listOf(part), it) }
+            val expected = sha()
+            file.inputStream().use { it.pump(MAX_CONTENT) { bytes, n, _ -> expected.update(bytes, 0, n) } }
+            val digest = expected.digest()
             runBlocking {
                 radio.start()
                 val began = elapsedRealtime()
@@ -85,6 +107,7 @@ class NearbyPairTest {
                     }
                 }
                 repeat(rounds * 2) { index ->
+                    events.currentLink = null
                     if (first == (index % 2 == 0)) {
                         delay(1200)
                         peer = peers.tryReceive().getOrNull() ?: peer
@@ -93,7 +116,7 @@ class NearbyPairTest {
                         report("sentMs=" + (elapsedRealtime() - start))
                     } else {
                         val result = withTimeout(25000) { offers.receive().receive(dir, events).single() }
-                        check(result.file.readBytes().contentEquals(file.readBytes()))
+                        check(result.entry.sha256.contentEquals(digest))
                         result.file.delete()
                         report("verified")
                     }

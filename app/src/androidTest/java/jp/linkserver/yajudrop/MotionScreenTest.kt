@@ -19,6 +19,8 @@ import jp.linkserver.yajudrop.data.FilePreview
 import jp.linkserver.yajudrop.data.Preset
 import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.Route
+import jp.linkserver.yajudrop.transfer.TransferLink
+import jp.linkserver.yajudrop.transfer.TransferMedium
 import jp.linkserver.yajudrop.ui.Approval
 import jp.linkserver.yajudrop.ui.MotionStage
 import jp.linkserver.yajudrop.ui.PairButtons
@@ -472,6 +474,34 @@ class MotionScreenTest {
         } finally {
             rule.mainClock.autoAdvance = true
         }
+    }
+
+    @Test fun diagnosticsFollowTheActiveTransferAndLeaveCancelReachable() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as YajuDrop
+        var enabled by mutableStateOf(false)
+        var frame by mutableStateOf(initial(Action.SEND, Phase.TRANSFER, 35).copy(
+            route = Route.NEARBY, transferLink = TransferLink(TransferMedium.BLE)))
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                Box(Modifier.size(340.dp, 510.dp)) { ProgressScreen(app, frame, true, enabled) }
+            }
+        }
+        rule.onNodeWithText("BLE", substring = true).assertDoesNotExist()
+        rule.runOnIdle { enabled = true }
+        rule.onNodeWithText("BLE", substring = true).assertIsDisplayed()
+        rule.runOnIdle {
+            frame = frame.copy(transferLink = TransferLink(TransferMedium.DIRECT, 5500, false, groupOwner = true))
+        }
+        rule.onNodeWithText("Wi-Fi Direct · 親機 · IPv4", substring = true).assertIsDisplayed()
+        rule.runOnIdle { frame = frame.copy(transferLink = frame.transferLink!!.copy(groupOwner = false)) }
+        val panel = rule.onNodeWithText("Wi-Fi Direct · 子機 · IPv4\n5500 MHz · ch 100 · 幅", substring = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val cancel = rule.onNodeWithText("キャンセル").assertIsDisplayed().assertHasClickAction()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(panel.top >= cancel.bottom)
+        assertTrue(panel.right > cancel.center.x && panel.right <= cancel.right)
+        rule.runOnIdle { frame = frame.copy(phase = Phase.VERIFY) }
+        rule.onNodeWithText("5500 MHz", substring = true).assertDoesNotExist()
     }
 
     @Test fun confirmationRequiredForFullProgressAndCancelTracksCommit() {

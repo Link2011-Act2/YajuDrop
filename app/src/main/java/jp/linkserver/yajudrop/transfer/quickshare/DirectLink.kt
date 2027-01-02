@@ -40,9 +40,13 @@ internal class DirectLink(
     private val send: suspend (ByteArray) -> Unit,
     private val read: suspend () -> ByteArray,
     private val encodingGrace: Long = 0,
+    private val dualStack: Boolean = false,
 ) {
-    var band = 0
+    var isOwner = false
         private set
+    var frequencyMhz = 0
+        private set
+    val band get() = if (frequencyMhz >= 5000) 5 else 2
 
     companion object {
         @Suppress("DEPRECATION")
@@ -71,16 +75,22 @@ internal class DirectLink(
                 // even for groups they can create. Never assume a channel is
                 // allowed for hosting just because a client can scan it.
                 val mode = WifiAvailableChannel.OP_MODE_WIFI_DIRECT_CLI
-                val client = wifi.getUsableChannels(FIVE_GHZ_WITH_DFS, mode)
+                val client = wifi.getUsableChannels(FIVE_GHZ_WITH_DFS, mode).map { it.frequencyMhz }
                 val station = wifi.connectionInfo.frequency
-                val usable = DirectChannels.candidates(station, client.map { it.frequencyMhz })
-                if (usable.isNotEmpty() || (!negotiating && !DirectChannels.fast5GHz(station))) return usable
+                val usable = DirectChannels.candidates(station, client)
+                if (!negotiating && (usable.isNotEmpty() || !DirectChannels.fast5GHz(station))) return usable
                 // An unassociated client may only report DFS channels as usable.
                 // Advertise regulatory client hints after approval only. The peer
                 // can offer its active channel and Android still decides admission.
-                val allowed = wifi.getAllowedChannels(FIVE_GHZ_WITH_DFS, mode)
-                DirectChannels.clientHints(station, allowed.map { it.frequencyMhz }, negotiating).also {
-                    if (negotiating) linkTrace { "channel exchange allowed client hints=${it.size}" }
+                val allowed = try {
+                    wifi.getAllowedChannels(FIVE_GHZ_WITH_DFS, mode).map { it.frequencyMhz }
+                } catch (_: UnsupportedOperationException) {
+                    client
+                } catch (_: SecurityException) {
+                    client
+                }
+                DirectChannels.clientHints(station, allowed, negotiating, client).also {
+                    if (negotiating) linkTrace { "channel exchange station=$station usable=${client.size} hints=${it.size}" }
                     else linkTrace { "prediction allowed station hint=${it.isNotEmpty()}" }
                 }
             } catch (_: SecurityException) {
@@ -113,17 +123,30 @@ internal class DirectLink(
         DirectOffer.decode(read())
     }
 
-    suspend fun open(host: Boolean, negotiateChannels: Boolean, transfer: StreamTransfer): Boolean {
+    var rankedOwner = false
+        private set
+
+    suspend fun open(host: Boolean, negotiateChannels: Boolean, owner: DirectOwner?, bytes: Long,
+        transfer: StreamTransfer): Boolean {
         if (negotiateChannels) {
             // Exchange only after both users accept. Never publish channel lists in discovery.
             val local = withContext(Dispatchers.IO) { candidates(context, negotiating = true) }
-            send(DirectOffer.encode(DirectChannels.encode(local)))
-            val peer = DirectChannels.decode(message())
-            linkTrace { "channel exchange common=${local.intersect(peer).size}" }
-            for (plan in DirectChannels.plan(host, local, peer)) {
+            val channels = DirectChannels.encode(local)
+            send(DirectOffer.encode(if (owner == null) channels else "${owner.rate} $channels"))
+            val response = message()
+            val peer = DirectChannels.decode(if (owner == null) response else response.substringAfter(' '))
+            val preferred = owner?.let {
+                val remote = response.substringBefore(' ').toInt()
+                require(remote in -1..DirectOwner.MAX_RATE)
+                it.prefer(remote, bytes, local.size, peer.size)
+            }
+            linkTrace { "channel exchange common=${local.intersect(peer).size} preferOwner=$preferred" }
+            for (plan in DirectChannels.plan(host, local, peer, preferred)) {
+                rankedOwner = preferred != null && plan.host
                 if (attempt(plan.host, false, plan.frequency, transfer)) return true
             }
         } else if (attempt(host, false, 0, transfer)) return true
+        rankedOwner = false
         return attempt(host, true, 0, transfer)
     }
 
@@ -132,7 +155,7 @@ internal class DirectLink(
         val offer = if (host) null else {
             val message = message()
             if (message == DirectOffer.SKIP) return false
-            DirectOffer.parse(message).also {
+            DirectOffer.parse(message, dualStack).also {
                 if (fallback != (it.frequency < 5000)) throw PeerChanged()
             }
         }
@@ -155,9 +178,10 @@ internal class DirectLink(
                 retryBand = preferred == 0) { link ->
                 // A scan across all bands can join on a different channel
                 // from the one announced by the owner before association.
-                band = if (link.frequency >= 5000) 5 else 2
+                isOwner = link.isOwner
+                frequencyMhz = link.frequency
                 if (offer == null) {
-                    if (!fallback && !DirectChannels.fast5GHz(link.frequency)) {
+                    if (!fallback && link.frequency != preferred && !DirectChannels.fast5GHz(link.frequency)) {
                         throw IOException("Slow Wi-Fi Direct channel")
                     }
                     val identity = withContext(Dispatchers.IO) {
@@ -168,21 +192,24 @@ internal class DirectLink(
                         androidIdentity()
                     }
                     val tls = identity.context(PeerTrust())
-                    withContext(Dispatchers.IO) { ServerSocket(0, 1, link.local) }.use { listener ->
-                        listener.soTimeout = 3000
-                        val group = DirectOffer.Group(name, password, link.frequency, listener.localPort,
-                            identity.fingerprint, DirectOffer.secret())
-                        committed = true
-                        send(DirectOffer.encode(group.message()))
-                        when (message()) {
-                            DirectOffer.SKIP -> return@withDirectGroup false
-                            DirectOffer.JOINED -> Unit
-                            else -> throw PeerChanged()
-                        }
-                        retryHandshake {
-                            linkTrace { "TCP accept" }
-                            val socket = withContext(Dispatchers.IO) { listener.accept() }
-                            secure(socket, tls, group, true, transfer)
+                    withContext(Dispatchers.IO) { ServerSocket(0, 1, link.local) }.use { v4 ->
+                        (if (dualStack) v4.listenIPv6() else null).use { v6 ->
+                            val group = DirectOffer.Group(name, password, link.frequency, v4.localPort,
+                                identity.fingerprint, DirectOffer.secret(), v6?.inetAddress as? Inet6Address)
+                            committed = true
+                            send(DirectOffer.encode(group.message()))
+                            val listener = when (message()) {
+                                DirectOffer.SKIP -> return@withDirectGroup false
+                                DirectOffer.JOINED -> v4
+                                DirectOffer.JOINED_V6 -> v6 ?: throw PeerChanged()
+                                else -> throw PeerChanged()
+                            }
+                            listener.soTimeout = 3000
+                            retryHandshake {
+                                linkTrace { "TCP accept" }
+                                val socket = withContext(Dispatchers.IO) { listener.accept() }
+                                secure(socket, tls, group, true, transfer)
+                            }
                         }
                     }
                 } else {
@@ -191,10 +218,11 @@ internal class DirectLink(
                     }
                     retryHandshake {
                         linkTrace { "TCP connect" }
-                        link.withOwnerSocket(offer.port) { socket ->
+                        link.withOwnerSocket(offer.port, ipv6 = offer.ipv6) { socket ->
                             if (!committed) {
                                 committed = true
-                                send(DirectOffer.encode(DirectOffer.JOINED))
+                                val joined = if (socket.inetAddress is Inet6Address) DirectOffer.JOINED_V6 else DirectOffer.JOINED
+                                send(DirectOffer.encode(joined))
                             }
                             secure(socket, tls, offer, false, transfer)
                         }

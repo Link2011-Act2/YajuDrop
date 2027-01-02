@@ -92,6 +92,14 @@ class NetworkHub(
             .also { advertisement = name to it }
     }
     private var lanLink: LanLink? = null
+    internal val lanNetwork get() = lanLink?.network
+
+    internal fun highBandLan(): Boolean {
+        val network = lanLink?.takeIf { it.wifi }?.network ?: return false
+        val caps = context.getSystemService(ConnectivityManager::class.java).getNetworkCapabilities(network)
+        val wifi = caps?.transportInfo as? android.net.wifi.WifiInfo ?: return false
+        return wifi.frequency >= 5000
+    }
 
     fun restoreShareListener() {
         if (!visible() || busy() || !quick.enabled || incoming.value != null) return

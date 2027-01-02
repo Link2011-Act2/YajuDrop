@@ -94,7 +94,7 @@ suspend fun Context.share(files: List<Saved>) {
 }
 
 @Composable
-fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
+fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean, developerMode: Boolean = false) {
     val done = frame.phase.ended
     BackHandler(enabled = done) { app.dismiss() }
     PyriteScreenScaffold(stringResource(frame.action.labelRes), navigationIcon = {
@@ -130,6 +130,9 @@ fun ProgressScreen(app: YajuDrop, frame: Frame, reduced: Boolean) {
                         OutlinedButton(app::cancel, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                             Text(stringResource(R.string.cancel))
                         }
+                    }
+                    if (developerMode && frame.phase == Phase.TRANSFER) {
+                        TransferDiagnostics(app, frame, Modifier.align(Alignment.End).padding(top = 6.dp))
                     }
                 }
             }

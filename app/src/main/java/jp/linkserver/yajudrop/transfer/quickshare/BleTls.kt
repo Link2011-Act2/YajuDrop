@@ -23,10 +23,20 @@ internal class BleTls(
         enabledProtocols = arrayOf("TLSv1.3")
         if (!client) needClientAuth = true
         // With a legacy peer TLS negotiates no ALPN and the wire format stays unchanged.
-        sslParameters = sslParameters.apply { applicationProtocols = arrayOf(NAMES_PROTOCOL) }
+        sslParameters = sslParameters.apply { applicationProtocols = arrayOf(OWNER_RATES, DUAL_STACK, NAMES_PROTOCOL) }
     }
-    private companion object { const val NAMES_PROTOCOL = "yajudrop-names/1" }
-    val previewNames get() = engine.applicationProtocol == NAMES_PROTOCOL
+    private companion object {
+        const val NAMES_PROTOCOL = "yajudrop-names/1"
+        const val DUAL_STACK = "yajudrop-names/2"
+        const val OWNER_RATES = "yajudrop-names/3"
+    }
+    val ownerRates get() = engine.applicationProtocol == OWNER_RATES
+    val dualStack get() = ownerRates || engine.applicationProtocol == DUAL_STACK
+    lateinit var peerFingerprint: String
+        private set
+    var ownerTieBreak = false
+        private set
+    val previewNames get() = dualStack || engine.applicationProtocol == NAMES_PROTOCOL
     private val incoming = ByteBuffer.allocate(32768).apply { limit(0) }
     private val outgoing = ByteBuffer.allocate(32768)
     private val plain = ByteBuffer.allocate(32768).apply { limit(0) }
@@ -115,6 +125,8 @@ internal class BleTls(
         val own = (session.localCertificates.single() as X509Certificate).fingerprint()
         val remote = (session.peerCertificates.single() as X509Certificate).fingerprint()
         if (own == remote) throw PeerChanged()
+        peerFingerprint = remote
+        ownerTieBreak = own < remote
         val ids = if (client) own + remote else remote + own
         val hash = MessageDigest.getInstance("SHA-256")
         val nonce = ByteArray(32).also(SecureRandom()::nextBytes)

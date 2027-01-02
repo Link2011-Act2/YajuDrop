@@ -37,7 +37,25 @@ class DirectOfferTest {
         }
     }
 
-    @Test fun privateOfferIsBoundedAndHasNoDestinationAddress() {
+    @Test fun onlyNegotiatedLinkLocalIPv6CanExtendAnOffer() {
+        val address = java.net.InetAddress.getByName("fe80::1234") as java.net.Inet6Address
+        val offer = DirectOffer.Group("DIRECT-0123456789abcdef", DirectOffer.secret(), 2412, 49123,
+            "AB".repeat(32), DirectOffer.secret(), address)
+        val encoded = DirectOffer.encode(offer.message())
+        assertTrue(DirectOffer.matches(encoded))
+        assertEquals(address, DirectOffer.parse(DirectOffer.decode(encoded), dualStack = true).ipv6)
+        assertThrows(IllegalArgumentException::class.java) { DirectOffer.parse(offer.message()) }
+        val base = offer.message().substringBeforeLast(' ')
+        assertNull(DirectOffer.parse(base, dualStack = true).ipv6)
+        for (invalid in listOf("::", "::1", "ff02::1", "2001:db8::1", "192.0.2.1")) {
+            val bytes = java.net.InetAddress.getByName(invalid).address
+            assertNull(DirectOffer.linkLocalAddress(bytes))
+            val value = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+            assertThrows(IllegalArgumentException::class.java) { DirectOffer.parse("$base $value", dualStack = true) }
+        }
+    }
+
+    @Test fun legacyPrivateOfferIsBoundedAndHasNoDestinationAddress() {
         val offer = DirectOffer.Group("DIRECT-0123456789abcdef", DirectOffer.secret(), 5240, 49123,
             "AB".repeat(32), DirectOffer.secret())
         val packet = DirectOffer.encode(offer.message())

@@ -1,6 +1,7 @@
 package jp.linkserver.yajudrop.transfer.quickshare.independent
 
 import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
+import jp.linkserver.yajudrop.transfer.quickshare.listenIPv6
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -8,7 +9,6 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 
@@ -20,14 +20,7 @@ internal suspend fun withDirectClient(
     connected: suspend (Socket) -> Unit,
 ) {
     ServerSocket(0, 1, local).use { v4 ->
-        val v6 = try {
-            NetworkInterface.getByInetAddress(local)?.inetAddresses?.toList()
-                ?.filterIsInstance<Inet6Address>()?.firstOrNull { it.isLinkLocalAddress }
-                ?.let { ServerSocket(v4.localPort, 1, it) }
-        } catch (_: IOException) {
-            null
-        }
-        v6.use {
+        v4.listenIPv6().use { v6 ->
             linkTrace { "independent Direct listening ipv6=${v6 != null}" }
             offer(v4.localPort, v6?.inetAddress as? Inet6Address)
             coroutineScope {

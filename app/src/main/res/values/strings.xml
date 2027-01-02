@@ -170,6 +170,11 @@
 
     <string name="device_name">端末名</string>
     <string name="edit_device_name">端末名を編集</string>
+    <string name="developer_mode">開発者モード</string>
+    <string name="developer_mode_summary">転送中に通信方式や周波数を表示します</string>
+    <string name="transfer_width">幅 %1$s</string>
+    <string name="direct_owner">親機</string>
+    <string name="direct_client">子機</string>
     <string name="plain_external">臭み消しモード</string>
     <string name="plain_external_summary">YajuDrop以外には男優に変換せず送信します</string>
     <string name="save_received_png">受信した男優も保存</string>

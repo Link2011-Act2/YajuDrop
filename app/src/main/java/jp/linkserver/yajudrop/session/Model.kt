@@ -62,6 +62,7 @@ data class Frame(
     val verification: String? = null,
     val comparingRoutes: Boolean = false,
     val messageCopied: Boolean = false,
+    val transferLink: TransferLink? = null,
 ) {
     val awaitingCopy get() = phase == Phase.DONE && messageText != null && !messageCopied
 

@@ -2,6 +2,7 @@ package jp.linkserver.yajudrop.transfer.quickshare.independent
 
 import com.google.protobuf.CodedInputStream
 import com.google.protobuf.CodedOutputStream
+import jp.linkserver.yajudrop.transfer.quickshare.DirectGroup
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -120,10 +121,20 @@ internal class Wire(
     private val beforeSwitchClose: (() -> Unit)? = null,
     private val release: () -> Unit,
 ) : AutoCloseable {
-    constructor(socket: Socket, medium: Int = LAN) :
-        this(socket.getInputStream(), socket.getOutputStream(), medium, release = socket::close) {
-        if (medium == LAN) lanPeer = socket.inetAddress as? java.net.Inet4Address
+    constructor(socket: Socket, group: DirectGroup? = null) :
+        this(socket.getInputStream(), socket.getOutputStream(), if (group == null) LAN else DIRECT, release = socket::close) {
+        if (group == null) lanPeer = socket.inetAddress as? java.net.Inet4Address
+        frequency = group?.frequency ?: 0
+        groupOwner = group?.isOwner
+        ipv6 = socket.localAddress is java.net.Inet6Address
     }
+
+    var groupOwner: Boolean? = null
+        private set
+    var frequency: Int = 0
+        private set
+    var ipv6: Boolean? = null
+        private set
 
     var lanPeer: java.net.Inet4Address? = null
         private set

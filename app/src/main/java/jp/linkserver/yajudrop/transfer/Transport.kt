@@ -126,7 +126,17 @@ internal fun highBandwidth(quality: Int): Boolean? = when (quality) {
     else -> null
 }
 
+enum class TransferMedium { DIRECT, BLE, BLUETOOTH, LAN }
+
+data class TransferLink(
+    val medium: TransferMedium,
+    val frequency: Int = 0,
+    val ipv6: Boolean? = null,
+    val groupOwner: Boolean? = null,
+)
+
 interface TransferEvents {
+    fun link(info: TransferLink) {}
     fun bytes(done: Long, total: Long, highBandwidth: Boolean? = null)
     /** Only after the transport has reported success for every file. */
     fun verifying(done: Long, total: Long) {}

@@ -104,7 +104,8 @@ internal class NearbyConnection(
             remoteTarget = LinkRoles.target(info)
             requireNotNull(Endpoint.name(info))
         }
-        linkTrace { "independent request client=$client medium=${wire.medium} direct=$supportsDirect" }
+        linkTrace { "independent request client=$client medium=${wire.medium}" +
+            if (client) "" else " peerDirect=$supportsDirect" }
         secure = handshake(wire, client)
         wire.write(frame(2, proto {
             writeInt32(1, 0)
@@ -159,6 +160,7 @@ internal class NearbyConnection(
                 linkEncryption = linkOnly
                 val prior = wire
                 wire = next
+                reportLink()
                 prior.closeAfterSwitch()
                 linkTrace { "independent upgraded medium=${wire.medium} linkEncryption=$linkOnly" }
             }
@@ -259,9 +261,24 @@ internal class NearbyConnection(
         }
     }
 
+    @Volatile private var observer: TransferEvents? = null
+
+    @Synchronized private fun reportLink() {
+        val events = observer ?: return
+        val current = wire
+        val medium = when (current.medium) {
+            Wire.DIRECT -> TransferMedium.DIRECT
+            Wire.LAN -> TransferMedium.LAN
+            Wire.BLUETOOTH -> TransferMedium.BLUETOOTH
+            Wire.BLE -> TransferMedium.BLE
+            else -> return
+        }
+        events.link(TransferLink(medium, current.frequency, current.ipv6, current.groupOwner))
+    }
+
     // Use only the authenticated connection's actual peer, never an address
     // advertised in metadata. TDLS keeps the TCP stream and SecureMessage intact.
-    suspend fun bulk(bytes: Long, transfer: suspend () -> Unit) {
+    suspend fun bulk(bytes: Long, events: TransferEvents, transfer: suspend () -> Unit) {
         context.bulkWifiLock(bytes).use {
             val peer = wire.lanPeer?.takeIf {
                 bytes >= 8L * 1024 * 1024 && (it.isSiteLocalAddress || it.isLinkLocalAddress)
@@ -275,8 +292,11 @@ internal class NearbyConnection(
                     }
             }.onFailure { linkTrace { "independent TDLS unavailable" } }.getOrNull()
             try {
+                observer = events
+                reportLink()
                 transfer()
             } finally {
+                observer = null
                 if (wifi != null && peer != null) runCatching { wifi.setTdlsEnabled(peer, false) }
             }
         }

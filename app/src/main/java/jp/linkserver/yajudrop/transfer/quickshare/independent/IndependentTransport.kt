@@ -93,7 +93,7 @@ internal class IndependentTransport(
                         link.control(ShareProtocol.response(ShareProtocol.NO_SPACE))
                         throw NoSpace()
                     }
-                    link.bulk(intro.size) {
+                    link.bulk(intro.size, events) {
                         ReceivingFiles(intro, directory, RadioProgress(events)).use { files ->
                             events.bytes(0, intro.size, link.fast)
                             // Only a YajuDrop sender needs early acceptance to host.
@@ -180,7 +180,7 @@ internal class IndependentTransport(
                         }
                     }
                     link.approved(endpointId)
-                    link.bulk(intro.size) {
+                    link.bulk(intro.size, events) {
                         link.sendFiles {
                             payload.afterApproval()
                             events.bytes(0, intro.size, link.fast)

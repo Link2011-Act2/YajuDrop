@@ -66,6 +66,11 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
             }
         }
         SettingsGroup {
+            item("developerMode") {
+                SettingsSwitchItem(stringResource(R.string.developer_mode), options.developerMode,
+                    { update(options.copy(developerMode = it)) },
+                    summary = stringResource(R.string.developer_mode_summary))
+            }
             if (calibrate != null) item("speakerSync") {
                 SettingsNavigationItem(stringResource(R.string.calibration), calibrate,
                     summary = stringResource(R.string.calibration_hint),

@@ -10,8 +10,11 @@ import android.os.Looper
 import kotlinx.coroutines.*
 import java.io.IOException
 import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 
 // Limit the performance lock to bulk transfers on platforms that still
@@ -32,16 +35,46 @@ internal fun Context.bulkWifiLock(bytes: Long): AutoCloseable? {
     }
 }
 
+private fun Inet4Address.directIPv6() = NetworkInterface.getByInetAddress(this)?.inetAddresses?.toList()
+    ?.filterIsInstance<Inet6Address>()?.firstOrNull { it.isLinkLocalAddress && it.scopeId > 0 }
+
+internal fun ServerSocket.listenIPv6(): ServerSocket? = try {
+    (inetAddress as? Inet4Address)?.directIPv6()?.let { ServerSocket(localPort, 1, it) }
+} catch (_: IOException) {
+    null
+}
+
 internal class DirectGroup(val owner: Inet4Address, val local: Inet4Address, val frequency: Int) {
+    val isOwner get() = local == owner
+
+    // Once JOINED is sent the owner will only accept TLS retries on that listener.
+    private var connectedPath: Pair<InetAddress, InetAddress>? = null
+
+    private fun path(ipv6: Inet6Address?): Pair<InetAddress, InetAddress> {
+        connectedPath?.let { return it }
+        // IPv4 source binding can still select a VPN. Scope link-local addresses
+        // to the newly formed group, never to an interface supplied by the peer.
+        if (ipv6?.isLinkLocalAddress == true) local.directIPv6()?.let { source ->
+            return source to Inet6Address.getByAddress(null, ipv6.address, source.scopeId)
+        }
+        return local to owner
+    }
+
     // DHCP can publish an address before Android installs the route. Retry
     // connect only, never the authenticated transfer inside the block.
-    suspend fun withOwnerSocket(port: Int, timeoutMs: Int = 600, block: suspend (Socket) -> Unit) {
+    suspend fun withOwnerSocket(port: Int, timeoutMs: Int = 600, ipv6: Inet6Address? = null,
+        block: suspend (Socket) -> Unit) {
         for (attempt in 0..2) {
             Socket().use { socket ->
                 try {
                     withContext(Dispatchers.IO) {
-                        socket.bind(InetSocketAddress(local, 0))
-                        socket.connect(InetSocketAddress(owner, port), timeoutMs)
+                        // The link-local address can change while Android finishes
+                        // provisioning. Try the stable DHCP path first, then IPv6.
+                        val path = path(if (attempt == 0) null else ipv6)
+                        linkTrace { "Direct connect ipv6=${path.second is Inet6Address}" }
+                        socket.bind(InetSocketAddress(path.first, 0))
+                        socket.connect(InetSocketAddress(path.second, port), timeoutMs)
+                        connectedPath = path
                     }
                 } catch (e: IOException) {
                     if (attempt == 2) throw e

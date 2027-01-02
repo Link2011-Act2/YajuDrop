@@ -6,6 +6,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import jp.linkserver.yajudrop.transfer.TransferStopped
 import jp.linkserver.yajudrop.transfer.quickshare.DirectChannels
+import jp.linkserver.yajudrop.transfer.quickshare.DirectGroup
 import jp.linkserver.yajudrop.transfer.quickshare.DirectOffer
 import jp.linkserver.yajudrop.transfer.quickshare.linkTrace
 import jp.linkserver.yajudrop.transfer.quickshare.withDirectGroup
@@ -170,9 +171,9 @@ internal class Upgrade(
         }
     }
 
-    private suspend fun switch(socket: Socket, linkEncryption: Boolean = false, introduction: (Wire) -> Unit) {
+    private suspend fun switch(socket: Socket, group: DirectGroup, linkEncryption: Boolean = false, introduction: (Wire) -> Unit) {
         socket.soTimeout = 6000
-        val next = Wire(socket, Wire.DIRECT)
+        val next = Wire(socket, group)
         introduction(next)
         socket.soTimeout = 0
         output.withLock {
@@ -288,7 +289,7 @@ internal class Upgrade(
                 }) { socket ->
                     currentCoroutineContext().ensureActive()
                     linkTrace { "independent Direct accepted ipv6=${socket.localAddress is Inet6Address}" }
-                    switch(socket) { next ->
+                    switch(socket, link) { next ->
                         val hello = Offline(next.read(8192))
                         require(hello.type == 4 && hello.body.int(1) == 4)
                         require(hello.body.message(3).string(1) == remoteId)
@@ -338,8 +339,8 @@ internal class Upgrade(
         // channel. Only honor an authenticated Direct offer, never guess the
         // framing from incoming bytes or retry a failed MAC in another mode.
         val linkEncryption = path.int(7, 0) == 1
-        // Never connect to an arbitrary address from an offer. Bind to the newly
-        // formed group and use only the owner address reported by Android.
+        // Accept only link-local IPv6 scoped to this P2P group, or Android's IPv4 owner.
+        val ipv6 = credentials.optional(6)?.let(DirectOffer::linkLocalAddress)
         // Stock can take several seconds to finish provisioning the group.
         val frequency = credentials.int(4, 0).takeIf { it in 2412..2484 || it in 5000..5895 }
         var joined = false
@@ -349,8 +350,9 @@ internal class Upgrade(
             joinTimeoutMs = timeout,
         ) { link ->
             joined = true
-            link.withOwnerSocket(port, timeoutMs = 1000) { socket ->
-                switch(socket, linkEncryption) { next ->
+            linkTrace { "independent Direct offer ipv6=${ipv6 != null}" }
+            link.withOwnerSocket(port, timeoutMs = 1000, ipv6 = ipv6) { socket ->
+                switch(socket, link, linkEncryption) { next ->
                     next.write(event(4, endpoint = localId, linkEncryption = linkEncryption))
                     if (path.int(9, 0) == 1) {
                         val ack = Offline(next.read(8192))

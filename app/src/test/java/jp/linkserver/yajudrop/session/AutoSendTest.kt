@@ -32,6 +32,7 @@ class AutoSendTest {
         afterQuick: suspend () -> Unit = {},
         direct: Boolean = true,
         available: Boolean = true,
+        preferLan: Boolean = false,
     ) = autoSend(bytes, compare, {
         probes++
         LanSample(sample())
@@ -47,7 +48,21 @@ class AutoSendTest {
         trial.selected.await()
         quickOffers++
         afterQuick()
-    }, { route, _, _ -> routes += route }, { available })
+    }, { route, _, _ -> routes += route }, { available }, preferLan = preferLan)
+
+    @Test fun highBandLanSurvivesSlowProbeAndOptimisticRadioEstimate() = runTest {
+        send(bytes = 83_304_288, preferLan = true, sample = { delay(700); 116_348_698L },
+            beforeQuick = { fail("Unexpected Bluetooth connection") })
+        assertEquals(listOf(Route.LAN), routes)
+        assertEquals(1, lanOffers)
+    }
+
+    @Test fun highBandLanStillFallsBackBeforeOfferAndChecksIdentity() = runTest {
+        fails<PeerChanged> { send(preferLan = true, sample = { throw PeerChanged() }) }
+        send(preferLan = true, sample = { throw SocketTimeoutException() })
+        assertEquals(listOf(Route.NEARBY), routes)
+        assertEquals(1, quickOffers)
+    }
 
     private suspend inline fun <reified T : Exception> fails(block: suspend () -> Unit) {
         try {

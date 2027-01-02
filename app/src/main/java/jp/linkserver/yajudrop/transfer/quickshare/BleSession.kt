@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal const val LEGACY_PROBE_MS = 15_000L
 private const val SELECTION_MS = 3500L
+private const val CONTROL_HANDSHAKE_MS = 5500L
 
 internal suspend fun <T : Any, R> whileDeciding(
     decision: Deferred<T?>,
@@ -99,7 +100,10 @@ internal class BleSession(private val context: Context, private val alias: Strin
             socket.use {
                 abort = { runCatching { socket.close() } }
                 val opening = trial?.opening ?: AtomicBoolean()
-                budget(5500)
+                // Reopening L2CAP after repeated Direct transfers can take 8 s.
+                // Keep the shorter deadline while LAN is still competing.
+                val nearbyOnly = sending && (trial == null || trial.selected.isCompleted)
+                budget(if (nearbyOnly) 10_000L else CONTROL_HANDSHAKE_MS)
                 val guard = launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         while (isActive) {
@@ -123,6 +127,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
                         try {
                             checkGate()
                             socket.connect()
+                            if (nearbyOnly) budget(CONTROL_HANDSHAKE_MS)
                         } catch (e: IOException) {
                             currentCoroutineContext().ensureActive()
                             checkGate()
@@ -299,9 +304,13 @@ internal class BleSession(private val context: Context, private val alias: Strin
         var part: Part? = null
         val job = currentCoroutineContext().job
         var last = 0L
+        var firstData = 0L
         fun progress(bytes: Long, fast: Boolean) {
             job.ensureActive()
-            if (last == 0L) linkTrace { "first data sending=$sending" }
+            if (last == 0L) {
+                firstData = SystemClock.elapsedRealtime()
+                linkTrace { "first data sending=$sending" }
+            }
             val now = SystemClock.elapsedRealtime()
             if (now - last >= 60 || bytes == size) {
                 budget(TRANSFER_IDLE_MS)
@@ -358,18 +367,24 @@ internal class BleSession(private val context: Context, private val alias: Strin
         if (size >= DIRECT_MIN && local != null && other != null) {
             val host = DirectOffer.host(sending, local == DirectCapability.FIVE, other == DirectCapability.FIVE)
             linkTrace { "channel selection host=$host" }
-            val direct = DirectLink(context, { write(it) }, { read() }, grace)
+            val direct = DirectLink(context, { write(it) }, { read() }, grace, tls.dualStack)
             val channels = local == DirectCapability.CHANNELS && other == DirectCapability.CHANNELS
+            val owner = if (channels && tls.ownerRates)
+                DirectOwner(context, tls.peerFingerprint, tls.ownerTieBreak) else null
             val started = SystemClock.elapsedRealtime()
-            if (direct.open(host, channels) { socket, activity ->
+            if (direct.open(host, channels, owner, size) { socket, activity ->
+                events.link(TransferLink(TransferMedium.DIRECT, direct.frequencyMhz,
+                    socket.localAddress is java.net.Inet6Address, groupOwner = direct.isOwner))
                 val setup = SystemClock.elapsedRealtime() - started
                 ready?.await()
                 val first = SystemClock.elapsedRealtime()
                 copy(socket.inputStream, { b, n -> socket.outputStream.write(b, 0, n); activity() }, true, activity) {
                     runCatching { socket.close() }
                 }
-                val elapsed = SystemClock.elapsedRealtime() - first
+                val end = SystemClock.elapsedRealtime()
+                val elapsed = end - first
                 currentCoroutineContext().ensureActive()
+                if (direct.rankedOwner && firstData > 0) owner?.record(size, end - firstData)
                 profile?.let {
                     DirectHistory.sending.record(it, direct.band, setup, size, elapsed)
                     linkTrace { "observed direct band=${direct.band} setupMs=$setup bytes=$size dataMs=$elapsed" }
@@ -383,6 +398,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
         }
         linkTrace { "BLE stream" }
         ready?.await()
+        events.link(TransferLink(TransferMedium.BLE))
         copy(tls.input, tls::send, false)
         return part
     }

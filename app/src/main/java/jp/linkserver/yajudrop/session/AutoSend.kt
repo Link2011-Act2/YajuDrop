@@ -92,10 +92,11 @@ internal suspend fun autoSend(
     },
     trace: (String) -> Unit = {},
     overlap: Double = 0.0,
+    preferLan: Boolean = false,
 ) = supervisorScope {
     val trial = QuickTrial()
     val candidate = CompletableDeferred<Peer?>()
-    val probe = if (compare && bytes >= DIRECT_MIN) async { sampleLan() } else null
+    val probe = if (compare && (preferLan || bytes >= DIRECT_MIN)) async { sampleLan() } else null
     val radio = async(start = CoroutineStart.LAZY) {
         try {
             val peer = findRadio()
@@ -123,7 +124,9 @@ internal suspend fun autoSend(
     try {
         if (probe != null) {
             // A fast LAN does not have to wait for discovery or authentication.
-            if (withTimeoutOrNull(headStartMs) { probe.join() } == null) {
+            // A BLE handshake does not prove that a 5 GHz group can form.
+            // On high-band Wi-Fi keep a verified LAN even after a slow first burst.
+            if (!preferLan && withTimeoutOrNull(headStartMs) { probe.join() } == null) {
                 radio.start()
                 select<Unit> {
                     probe.onJoin {}
@@ -147,7 +150,7 @@ internal suspend fun autoSend(
                 return@supervisorScope
             }
             sample = measured.nanos
-            val available = measured.direct != false && hasRadio() &&
+            val available = !preferLan && measured.direct != false && hasRadio() &&
                 (!trial.ready.isCompleted || trial.ready.await() == true)
             var rate = measured.coarseRate()
             var refined = false

@@ -331,7 +331,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         }
         val current = frame
         if (current != null) {
-            ProgressScreen(app, current, reduced)
+            ProgressScreen(app, current, reduced, options.developerMode)
         } else {
             val parent = when (page) {
                 Page.HOME -> null

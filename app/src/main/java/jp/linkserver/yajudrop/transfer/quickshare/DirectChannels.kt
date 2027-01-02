@@ -8,9 +8,11 @@ internal object DirectChannels {
     private const val PREFIX = "channels "
     const val MAX_COUNT = 40 // fits a single bounded DirectOffer message
 
-    // A DFS group can have an IP address while radar checks still block joins
-    // for a minute, well past both transports' upgrade deadlines.
+    // DFS may require a long radar check. Keep it out of predictions and
+    // automatic offers. Nearby can try a specific shared channel after approval.
     fun fast5GHz(mhz: Int) = mhz in 5000..5895 && mhz !in 5260..5720
+
+    private fun dfsChannel(mhz: Int) = mhz in 5500..5720 && mhz % 20 == 0
 
     fun candidates(station: Int, client: Collection<Int>): Set<Int> {
         // A single-radio peer may need its P2P group on the associated AP channel.
@@ -21,10 +23,21 @@ internal object DirectChannels {
 
     // After reassociation, usable channels can lag behind the station.
     // Before approval only the current, allowed client channel is evidence.
-    fun clientHints(station: Int, allowed: Collection<Int>, negotiating: Boolean): Set<Int> =
-        if (negotiating) candidates(station, allowed)
-        else if (fast5GHz(station) && station in allowed) setOf(station)
-        else emptySet()
+    fun clientHints(station: Int, allowed: Collection<Int>, negotiating: Boolean,
+        usable: Collection<Int> = emptyList()): Set<Int> {
+        if (!negotiating) return if (fast5GHz(station) && station in allowed) setOf(station) else emptySet()
+        // Seeing the station channel in the usable list does not mean the
+        // device can host there. Keep DFS alternatives during negotiation.
+        val hints = candidates(station, usable).ifEmpty { candidates(station, allowed) }
+        val dfs = usable.filter(::dfsChannel).toSortedSet()
+        // With an active 5 GHz AP, the usable list can omit channels the
+        // station can still join. Probe just the lowest allowed DFS channel
+        // if the other device also reports it usable. Android decides admission.
+        if (station in hints) {
+            allowed.filter(::dfsChannel).minOrNull()?.let { dfs.add(it) }
+        }
+        return (hints + dfs).take(MAX_COUNT).toSet()
+    }
 
     fun encode(channels: Set<Int>): String {
         require(channels.size <= MAX_COUNT && channels.all { it in 5000..5895 })
@@ -44,12 +57,28 @@ internal object DirectChannels {
 
     data class Plan(val host: Boolean, val frequency: Int)
 
-    fun plan(originalHost: Boolean, local: Set<Int>, peer: Set<Int>): List<Plan> {
-        val common = local.intersect(peer).filter(::fast5GHz).sorted()
-        if (common.isEmpty()) return listOf(Plan(originalHost, 0))
+    fun plan(originalHost: Boolean, local: Set<Int>, peer: Set<Int>, preferredOwner: Boolean? = null): List<Plan> {
+        val shared = local.intersect(peer)
+        val dfs = shared.filter(::dfsChannel).sorted()
+        val fast = shared.filter(::fast5GHz).sorted()
+        // An associated station narrows its non-DFS hints to the AP channel.
+        // If it cannot host there, the other radio can host a shared DFS group
+        // without moving the station off its AP.
+        if (preferredOwner == null && dfs.isNotEmpty() && fast.size == 1) {
+            val localPinned = local.count(::fast5GHz) == 1
+            val peerPinned = peer.count(::fast5GHz) == 1
+            if (localPinned != peerPinned) {
+                // Keep a second shared DFS channel if the probe is rejected.
+                return listOf(Plan(localPinned, fast.single())) + dfs.take(2).map { Plan(peerPinned, it) }
+            }
+            // Both stations may need to stay on the same AP channel.
+            if (localPinned) return listOf(Plan(originalHost, fast.single()), Plan(!originalHost, fast.single()))
+        }
+        val common = dfs.ifEmpty { fast }
+        if (common.isEmpty()) return listOf(Plan(preferredOwner ?: originalHost, 0))
         // The more flexible scanner can follow the more constrained owner.
         // Ties use the already negotiated roles, independent of message order.
-        val host = if (local.size == peer.size) originalHost else local.size < peer.size
+        val host = preferredOwner ?: if (local.size == peer.size) originalHost else local.size < peer.size
         return listOf(Plan(host, common.first()), Plan(!host, common.getOrElse(1) { common.first() }))
     }
 }

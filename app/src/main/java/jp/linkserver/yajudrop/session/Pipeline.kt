@@ -39,6 +39,11 @@ internal class Pipeline(
         meter.progress(n, total)
     }
 
+    override fun link(info: TransferLink) {
+        if (!options.developerMode) return
+        frame.update { if (job.isActive) it?.copy(transferLink = info) else it }
+    }
+
     override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {
         if (!job.isActive) return
         if (frame.value?.phase?.connecting == true) meter.phase(Phase.TRANSFER)
@@ -159,21 +164,31 @@ internal class Pipeline(
                     lanSampleNanos = sample)
             }
         }
-        if (request.automaticLan) {
-            val lan = transport as? LanTransport
-            autoSend(size, peer.canCompare,
+        val nearby = options.automatic && transport is OpenYjtnpTransport && peer.direct && peer.discoveryId.isNotEmpty()
+        val preferLan = (request.automaticLan || nearby) && hub.highBandLan()
+        // A BLE advertisement can be tapped before multicast discovery finishes.
+        // Only switch to a unique fingerprint-pinned peer in the same session.
+        val lanPeer = when {
+            request.automaticLan -> peer
+            nearby && preferLan -> hub.awaitLan(peer)
+            else -> null
+        }
+        if (lanPeer != null) {
+            val lan = hub.connection(Route.LAN) as? LanTransport
+            if (nearby) withContext(Dispatchers.Main.immediate) { hub.protectTransfer(Route.LAN) }
+            autoSend(size, lanPeer.canCompare,
                 sampleLan = {
                     linkTrace { "LAN probe start" }
-                    (lan ?: throw LinkUnavailable()).sample(peer, size >= 8L * MIB && hub.alternative(peer) != null)
+                    (lan ?: throw LinkUnavailable()).sample(lanPeer, !preferLan && size >= 8L * MIB && hub.alternative(lanPeer) != null)
                 },
                 sendLan = { started ->
-                    (lan ?: throw LinkUnavailable()).sendGuarded(peer, payload, this) {
+                    (lan ?: throw LinkUnavailable()).sendGuarded(lanPeer, payload, this) {
                         started()
                         frame.update { it?.copy(comparingRoutes = false) }
                         hub.endTransferScan()
                     }
                 },
-                findRadio = { hub.awaitNearby(peer) },
+                findRadio = { if (nearby) peer else hub.awaitNearby(lanPeer) },
                 sendRadio = { other, trial ->
                     val radio = hub.connection(Route.NEARBY) as? OpenYjtnpTransport ?: throw LinkUnavailable()
                     radio.send(other, payload, this, trial)
@@ -182,7 +197,8 @@ internal class Pipeline(
                     if (value == Route.NEARBY) hub.endTransferScan()
                     route(value, sample, reason)
                 },
-                hasRadio = { hub.alternative(peer) != null },
+                hasRadio = { hub.alternative(lanPeer) != null },
+                preferLan = preferLan,
                 trace = { message -> linkTrace { message } },
                 // Both routes encode after approval. Direct opens in parallel with
                 // the PNG animation, so charge only the part that can outlast it.

@@ -5,6 +5,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectChannelsTest {
+    @Test fun ownerChoiceIsIndependentOfSenderAndReversesOnFailure() {
+        val a = setOf(5500, 5660, 5680)
+        val b = setOf(5660, 5680)
+        for (send in listOf(true, false)) {
+            fun plan(local: Int, remote: Int, bulk: Boolean = true): List<DirectChannels.Plan> {
+                val size = if (bulk) 64L shl 20 else 1024L
+                val primary = DirectOwner.choose(local, remote, size, a.size, b.size, true)
+                val other = DirectOwner.choose(remote, local, size, b.size, a.size, false)
+                val result = DirectChannels.plan(send, a, b, primary)
+                assertEquals(result.map { it.copy(host = !it.host) }, DirectChannels.plan(!send, b, a, other))
+                return result
+            }
+            assertFalse(plan(0, 0).first().host)
+            assertTrue(plan(0, 78000).first().host)
+            assertFalse(plan(0, 78000, false).first().host)
+            assertFalse(plan(27000, 78000).first().host)
+            assertEquals(listOf(true, false), plan(78000, 27000).map { it.host })
+        }
+        assertNull(DirectOwner.choose(-1, 30000, 10000000, 2, 3, false))
+        assertNull(DirectOwner.choose(30000, -1, 10000000, 2, 3, true))
+        for (tie in listOf(true, false)) assertEquals(tie, DirectOwner.choose(0, 0, 10000000, 3, 3, tie))
+    }
+
     @Test fun onlyExplicitNearbyCapabilitiesEnableDirect() {
         assertNull(DirectCapability.parse("off"))
         assertEquals(DirectCapability.FIVE, DirectCapability.parse("five"))
@@ -20,7 +43,7 @@ class DirectChannelsTest {
             val local = DirectChannels.plan(host, a, b)
             val remote = DirectChannels.plan(!host, b, a)
             assertEquals(local.map { it.copy(host = !it.host) }, remote)
-            val common = a.intersect(b).filter(DirectChannels::fast5GHz)
+            val common = a.intersect(b)
             if (common.isEmpty()) {
                 assertEquals(listOf(DirectChannels.Plan(host, 0)), local)
             } else {
@@ -28,8 +51,59 @@ class DirectChannelsTest {
                 assertNotEquals(local.first().host, local.last().host)
                 assertTrue(local.all { it.frequency in common })
                 if (a.size < b.size) assertTrue(local.first().host)
-                if (common.size > 1) assertNotEquals(local.first().frequency, local.last().frequency)
+                if (common.size > 1 && common.all(DirectChannels::fast5GHz))
+                    assertNotEquals(local.first().frequency, local.last().frequency)
             }
+        }
+    }
+
+    @Test fun disconnectedPeersPreferSharedUsableDfsOverScanOnlyHints() {
+        val allowed = listOf(5180, 5200, 5220, 5240, 5500, 5660, 5680)
+        val a = DirectChannels.clientHints(-1, allowed, true, listOf(5500, 5660, 5680))
+        val b = DirectChannels.clientHints(-1, allowed, true, listOf(5660, 5680))
+        assertEquals(listOf(DirectChannels.Plan(false, 5660), DirectChannels.Plan(true, 5680)),
+            DirectChannels.plan(true, a, b))
+        assertEquals(listOf(5180, 5200), DirectChannels.plan(true, a, setOf(5180, 5200)).map { it.frequency })
+        assertEquals(setOf(5240, 5500, 5660), DirectChannels.clientHints(5240, allowed, true, listOf(5660)))
+        assertEquals(setOf(5180, 5200, 5220, 5240), DirectChannels.clientHints(-1, allowed, true))
+        assertTrue(DirectChannels.clientHints(-1, allowed, false, listOf(5660)).isEmpty())
+    }
+
+    @Test fun mixedPairCanReverseRolesOnSharedDfsAfterStationChannelIsRejected() {
+        val allowed = listOf(5180, 5200, 5220, 5240, 5500, 5660, 5680)
+        val station = DirectChannels.clientHints(5240, allowed, true, listOf(5660, 5680))
+        val mobile = DirectChannels.clientHints(-1, allowed, true, listOf(5500, 5660, 5680))
+        fun wire(hints: Set<Int>) = DirectChannels.decode(DirectChannels.encode(hints))
+        for (sender in listOf(true, false)) {
+            assertEquals(listOf(DirectChannels.Plan(sender, 5240), DirectChannels.Plan(!sender, 5240)),
+                DirectChannels.plan(sender, station, wire(station)))
+            assertEquals(listOf(DirectChannels.Plan(true, 5240), DirectChannels.Plan(false, 5500),
+                DirectChannels.Plan(false, 5660)),
+                DirectChannels.plan(sender, station, wire(mobile)))
+            assertEquals(listOf(DirectChannels.Plan(false, 5240), DirectChannels.Plan(true, 5500),
+                DirectChannels.Plan(true, 5660)),
+                DirectChannels.plan(!sender, mobile, wire(station)))
+        }
+    }
+
+    @Test fun stationProbeIsBoundedAndRequiresAPeerHint() {
+        val allowed = listOf(5180, 5240, 5520, 5500, 5660)
+        val station = DirectChannels.clientHints(5240, allowed, true, listOf(5660))
+        assertEquals(setOf(5240, 5500, 5660), station)
+        assertEquals(setOf(5240, 5500), DirectChannels.clientHints(5240, allowed, true))
+        assertEquals(setOf(5240, 5660), DirectChannels.clientHints(5240, listOf(5240, 5660), true, listOf(5660)))
+        val mobile = DirectChannels.clientHints(-1, allowed, true, listOf(5660))
+        assertEquals(listOf(5240, 5660), DirectChannels.plan(false, station, mobile).map { it.frequency })
+    }
+
+    @Test fun visibleStationChannelDoesNotSuppressDirectFallback() {
+        val allowed = listOf(5180, 5200, 5220, 5240, 5500, 5660)
+        val mobile = DirectChannels.clientHints(-1, allowed, true, listOf(5500, 5660))
+        for (usable in listOf(listOf(5240), listOf(5240, 5660), allowed)) {
+            val station = DirectChannels.clientHints(5240, allowed, true, usable)
+            val plan = DirectChannels.plan(true, station, mobile)
+            assertEquals(listOf(DirectChannels.Plan(true, 5240), DirectChannels.Plan(false, 5500)), plan.take(2))
+            assertEquals(plan.map { it.copy(host = !it.host) }, DirectChannels.plan(false, mobile, station))
         }
     }
 
