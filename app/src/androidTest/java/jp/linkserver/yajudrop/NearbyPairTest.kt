@@ -15,8 +15,48 @@ import java.io.SequenceInputStream
 import java.util.Collections
 import java.util.UUID
 
-/** Opt-in two-phone transport test. Use -e direct yes on both phones for a 64 MiB Direct check. */
+/** Opt-in two-phone transport test. Use -e direct yes and optionally -e mib 256 on both phones. */
 class NearbyPairTest {
+    @Test fun directCapabilities() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("probe") == "yes")
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 36)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val wifi = context.getSystemService(android.net.wifi.WifiManager::class.java)
+        val p2p = context.getSystemService(android.net.wifi.p2p.WifiP2pManager::class.java)
+        fun report(value: String) = InstrumentationRegistry.getInstrumentation().sendStatus(2,
+            android.os.Bundle().apply { putString("sample", value) })
+        report("6GHz=${wifi.is6GHzBandSupported} R2=${p2p.isWiFiDirectR2Supported} PCC=${p2p.isPccModeSupported}")
+        for (mode in listOf(android.net.wifi.WifiAvailableChannel.OP_MODE_WIFI_DIRECT_GO,
+            android.net.wifi.WifiAvailableChannel.OP_MODE_WIFI_DIRECT_CLI)) {
+            for (usable in listOf(true, false)) {
+                val channels = runCatching {
+                    if (usable) wifi.getUsableChannels(8, mode) else wifi.getAllowedChannels(8, mode)
+                }.map { list -> list.map { it.frequencyMhz } }
+                report("mode=$mode usable=$usable channels=$channels")
+            }
+        }
+    }
+
+    @Test fun sixGHzGroup() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("probe") == "yes")
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 36)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        runBlocking {
+            for (mhz in listOf(0, 5975)) {
+                val name = "DIRECT-" + UUID.randomUUID().toString().replace("-", "").take(16)
+                val result = runCatching {
+                    context.withDirectGroup(name, DirectOffer.secret(), true, mhz, retryBand = false, sixGHz = true) {
+                        it.frequency
+                    }
+                }
+                InstrumentationRegistry.getInstrumentation().sendStatus(2, android.os.Bundle().apply {
+                    putString("sample", "R2 requested=$mhz result=$result")
+                })
+                delay(700)
+            }
+        }
+    }
+
     @Test fun exchange() {
         val args = InstrumentationRegistry.getArguments()
         val key = args.getString("pairKey")
@@ -44,11 +84,26 @@ class NearbyPairTest {
         var start = 0L
         val events = object : TransferEvents {
             var currentLink: TransferLink? = null
+            var started = 0L
+            var last = 0L
+            var longestGap = 0L
+            var finished = 0L
             override fun link(info: TransferLink) {
                 currentLink = info
                 report("medium=${info.medium} frequency=${info.frequency} ipv6=${info.ipv6} owner=${info.groupOwner}")
             }
             override fun bytes(done: Long, total: Long, highBandwidth: Boolean?) {
+                if (direct) {
+                    val now = elapsedRealtime()
+                    if (done == 0L) {
+                        started = now
+                        longestGap = 0
+                    } else {
+                        longestGap = maxOf(longestGap, now - last)
+                        if (done == total) finished = now
+                    }
+                    last = now
+                }
                 if (direct && done > 0) {
                     check(highBandwidth == true) { "Expected Wi-Fi Direct" }
                     val link = checkNotNull(currentLink)
@@ -65,7 +120,9 @@ class NearbyPairTest {
         }
         try {
             val data = key!!.repeat(if (direct) 128 * 1024 else 1).encodeToByteArray()
-            val blocks = List(if (direct) 64 else 1) { data.inputStream() }
+            val mib = args.getString("mib", "64").toInt()
+            require(mib in 1..512)
+            val blocks = List(if (direct) mib else 1) { data.inputStream() }
             val part = SequenceInputStream(Collections.enumeration(blocks)).use {
                 it.stage(File(dir, "fixture"), "test.txt", "text/plain")
             }
@@ -112,11 +169,18 @@ class NearbyPairTest {
                         delay(1200)
                         peer = peers.tryReceive().getOrNull() ?: peer
                         start = elapsedRealtime()
-                        withTimeout(20000) { radio.send(peer, Outgoing(file, fileName), events) }
-                        report("sentMs=" + (elapsedRealtime() - start))
+                        withTimeout(20000L + (mib - 64).coerceAtLeast(0) * 100L) {
+                            radio.send(peer, Outgoing(file, fileName), events)
+                        }
+                        val end = elapsedRealtime()
+                        report("sentMs=" + (end - start))
+                        if (direct) report("send bytes=${file.length()} dataMs=${end - events.started} writeMs=${events.finished - events.started} gapMs=${events.longestGap}")
                     } else {
-                        val result = withTimeout(25000) { offers.receive().receive(dir, events).single() }
+                        val result = withTimeout(25000L + (mib - 64).coerceAtLeast(0) * 100L) {
+                            offers.receive().receive(dir, events).single()
+                        }
                         check(result.entry.sha256.contentEquals(digest))
+                        if (direct) report("receive readMs=${events.finished - events.started} gapMs=${events.longestGap}")
                         result.file.delete()
                         report("verified")
                     }

@@ -12,6 +12,8 @@ internal object DirectChannels {
     // automatic offers. Nearby can try a specific shared channel after approval.
     fun fast5GHz(mhz: Int) = mhz in 5000..5895 && mhz !in 5260..5720
 
+    fun isSixGHz(mhz: Int) = mhz == 5935 || mhz in 5955..7115 && (mhz - 5955) % 20 == 0
+
     private fun dfsChannel(mhz: Int) = mhz in 5500..5720 && mhz % 20 == 0
 
     fun candidates(station: Int, client: Collection<Int>): Set<Int> {
@@ -73,6 +75,22 @@ internal object DirectChannels {
             }
             // Both stations may need to stay on the same AP channel.
             if (localPinned) return listOf(Plan(originalHost, fast.single()), Plan(!originalHost, fast.single()))
+        }
+        // A negotiated owner means neither peer is associated with an AP.
+        // Try both radios on the same non-DFS primary before accepting a
+        // narrower DFS group. Android chooses the actual channel width.
+        if (preferredOwner != null && fast.isNotEmpty()) {
+            val primary = fast.first()
+            val wide = buildList {
+                add(Plan(preferredOwner, primary))
+                add(Plan(!preferredOwner, primary))
+                // A transient join failure need not force a narrow DFS link.
+                // Retry the preferred owner once on a different shared primary.
+                if (fast.size > 1) add(Plan(preferredOwner, fast.last()))
+            }
+            return wide + dfs.take(2).mapIndexed { index, mhz ->
+                Plan(if (index == 0) preferredOwner else !preferredOwner, mhz)
+            }
         }
         val common = dfs.ifEmpty { fast }
         if (common.isEmpty()) return listOf(Plan(preferredOwner ?: originalHost, 0))

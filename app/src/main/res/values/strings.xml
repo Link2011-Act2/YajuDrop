@@ -369,4 +369,6 @@
     <plurals name="remaining_seconds">
         <item quantity="other">残り約%1$d秒</item>
     </plurals>
+    <string name="width_scan">Wi-Fiの帯域幅を推定</string>
+    <string name="width_scan_summary">スキャンには正確な位置情報の許可が必要です</string>
 </resources>

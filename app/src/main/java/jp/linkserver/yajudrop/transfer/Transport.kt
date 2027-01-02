@@ -133,6 +133,7 @@ data class TransferLink(
     val frequency: Int = 0,
     val ipv6: Boolean? = null,
     val groupOwner: Boolean? = null,
+    val widthReport: WidthReport? = null,
 )
 
 interface TransferEvents {

@@ -57,10 +57,19 @@ class DirectChannelsTest {
         }
     }
 
-    @Test fun disconnectedPeersPreferSharedUsableDfsOverScanOnlyHints() {
+    @Test fun disconnectedPeersTryBothOwnersOnNonDfsBeforeDfs() {
         val allowed = listOf(5180, 5200, 5220, 5240, 5500, 5660, 5680)
         val a = DirectChannels.clientHints(-1, allowed, true, listOf(5500, 5660, 5680))
         val b = DirectChannels.clientHints(-1, allowed, true, listOf(5660, 5680))
+        for (preferred in listOf(true, false)) {
+            val plan = DirectChannels.plan(true, a, b, preferred)
+            assertEquals(listOf(5180, 5180, 5240, 5660, 5680), plan.map { it.frequency })
+            assertEquals(listOf(preferred, !preferred, preferred, preferred, !preferred), plan.map { it.host })
+            assertEquals(listOf(5180, 5180, 5660), DirectChannels.plan(true, a, setOf(5180, 5660), preferred)
+                .map { it.frequency })
+            assertEquals(plan.map { it.copy(host = !it.host) }, DirectChannels.plan(false, b, a, !preferred))
+        }
+        // Without reciprocal idle-state information keep the existing station plan.
         assertEquals(listOf(DirectChannels.Plan(false, 5660), DirectChannels.Plan(true, 5680)),
             DirectChannels.plan(true, a, b))
         assertEquals(listOf(5180, 5200), DirectChannels.plan(true, a, setOf(5180, 5200)).map { it.frequency })

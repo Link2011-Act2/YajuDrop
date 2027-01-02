@@ -22,6 +22,38 @@ import jp.linkserver.yajudrop.session.Frame
 import jp.linkserver.yajudrop.transfer.Route
 import jp.linkserver.yajudrop.transfer.TransferMedium
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import jp.linkserver.yajudrop.transfer.TransferLink
+
+@SuppressLint("MissingPermission")
+private class WidthScan(private val context: android.content.Context) {
+    private val wifi = context.getSystemService(android.net.wifi.WifiManager::class.java)
+    private var cached: Int? = null
+    private var requested = false
+
+    @Suppress("DEPRECATION")
+    fun lookup(frequency: Int, group: String? = null): Int? {
+        cached?.let { return it }
+        if (wifi == null || frequency <= 0 || context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
+        return try {
+            val bssid = if (group == null) wifi.connectionInfo?.bssid else null
+            if (group == null && (bssid == null || bssid == "02:00:00:00:00:00")) return null
+            val now = android.os.SystemClock.elapsedRealtime()
+            val match = wifi.scanResults.singleOrNull {
+                it.frequency == frequency && now - it.timestamp / 1000 in 0L..30000L &&
+                    if (group != null) it.SSID == group else it.BSSID == bssid
+            }
+            if (match == null && !requested) {
+                requested = true
+                wifi.startScan()
+            }
+            match?.channelWidth?.takeIf { channelWidth(it) != null }?.also { cached = it }
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+}
 
 internal fun channelWidth(code: Int?): String? = when (code) {
     ScanResult.CHANNEL_WIDTH_20MHZ -> "20 MHz"
@@ -43,22 +75,38 @@ internal fun channelNumber(mhz: Int): Int? = when {
 }
 
 // WifiInfo describes the station, even when the payload is using Wi-Fi Direct.
-// Use only the active P2P group's negotiated width for a Direct transfer.
+// Prefer negotiated width. Mark the matching group’s advertised width as approximate.
 @SuppressLint("MissingPermission")
 @Composable
-private fun directWidth(app: YajuDrop, frequency: Int): String? {
-    if (Build.VERSION.SDK_INT < 37) return null
-    val width by produceState<String?>(null, frequency) {
+internal fun directWidth(app: YajuDrop, frequency: Int, link: TransferLink): String? {
+    if (Build.VERSION.SDK_INT < 29) return null
+    val width by produceState<String?>(null, frequency, link) {
+        val report = link.widthReport
+        if (link.groupOwner == true && report != null) launch {
+            val received = channelWidth(report.exchange(null))
+            if (received != null && value == null) value = "≈$received"
+        }
+        var sent = false
+        val scan = WidthScan(app)
         val manager = app.getSystemService(WifiP2pManager::class.java) ?: return@produceState
         try {
             manager.initialize(app, app.mainLooper, null)?.use { channel ->
                 while (true) {
                     manager.requestGroupInfo(channel) { group ->
                         if (group == null || group.frequency != frequency) return@requestGroupInfo
-                        val info = if (group.isGroupOwner)
+                        val info = if (Build.VERSION.SDK_INT < 37) null else if (group.isGroupOwner)
                             group.clientList.singleOrNull()?.wifiP2pConnectionInfo
                         else group.wifiP2pGroupClientConnectionInfo
-                        value = channelWidth(info?.channelWidth)
+                        val actual = channelWidth(info?.channelWidth)
+                        if (actual != null) value = actual
+                        if (!group.isGroupOwner && !sent) {
+                            val code = if (actual != null) info?.channelWidth else scan.lookup(frequency, group.networkName)
+                            if (code != null) {
+                                if (actual == null) value = "≈${channelWidth(code)}"
+                                sent = true
+                                if (report != null) launch { report.exchange(code) }
+                            }
+                        }
                     }
                     delay(2000)
                 }
@@ -97,7 +145,17 @@ internal fun TransferDiagnostics(app: YajuDrop, frame: Frame, modifier: Modifier
     val title = listOfNotNull(route, medium, role, ip).joinToString(" · ")
     if (title.isEmpty()) return
     val frequency = link?.frequency ?: wifi?.frequency ?: 0
-    val width = if (link?.medium == TransferMedium.DIRECT) directWidth(app, frequency) else null
+    val width = when {
+        link?.medium == TransferMedium.DIRECT -> directWidth(app, frequency, link)
+        network != null && frequency > 0 -> produceState<String?>(null, network, frequency) {
+            val scan = WidthScan(app)
+            while (value == null) {
+                value = channelWidth(scan.lookup(frequency))?.let { "≈$it" }
+                delay(2000)
+            }
+        }.value
+        else -> null
+    }
     val detail = if (frequency > 0) {
         val channel = channelNumber(frequency)?.let { "ch $it" }
         val bandwidth = stringResource(R.string.transfer_width, width ?: "—")

@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectOfferTest {
+    @Test fun sixGHzUsesOnlyPrimaryChannelFrequencies() {
+        fun offer(mhz: Int) = DirectOffer.Group("DIRECT-0123456789abcdef", DirectOffer.secret(), mhz,
+            49123, "AB".repeat(32), DirectOffer.secret())
+        for (mhz in listOf(5935, 5955, 5975, 6415, 7115)) {
+            assertEquals(mhz, DirectOffer.parse(offer(mhz).message()).frequency)
+        }
+        for (mhz in listOf(5925, 5965, 7125)) {
+            assertThrows(IllegalArgumentException::class.java) { offer(mhz) }
+        }
+    }
+
     @Test fun publicPairingDoesNotEnableDirect() {
         val key = ShareProtocol.key()
         assertSame(ShareFrame.Key, ShareProtocol.decode(key))

@@ -48,7 +48,7 @@ internal class DirectHistory(private val clock: () -> Long = { System.nanoTime()
     // attempts (band 0). Cancellation, refusal and application errors never enter.
     @Synchronized
     fun record(profile: RadioProfile, band: Int, setupMs: Long, bytes: Long, dataMs: Long) {
-        if ((band != 0 && band != 2 && band != 5) || setupMs !in 1..120_000) return
+        if ((band != 0 && band != 2 && band != 5 && band != 6) || setupMs !in 1..120_000) return
         val now = clock()
         prune(now)
         val rate = if (band != 0 && bytes >= 8L * MIB && dataMs >= 100)
@@ -72,7 +72,7 @@ internal class DirectHistory(private val clock: () -> Long = { System.nanoTime()
             count++
             val weight = .32 * .5.pow((now - point.time) / 21_600_000.0)
             fun update(old: Double, value: Double) = old + weight * (value - old)
-            p = update(p, if (point.band == 5) 1.0 else 0.0)
+            p = update(p, if (point.band >= 5) 1.0 else 0.0)
             risk = update(risk, if (point.band == 0) 12.0 else 0.0)
             if (point.band == 0) {
                 five = update(five, profile.initialFiveRate)
@@ -83,7 +83,7 @@ internal class DirectHistory(private val clock: () -> Long = { System.nanoTime()
             val rate = point.rate ?: continue
             // Limit the influence of a single burst, pause or buffered write.
             fun smooth(old: Double) = update(old, rate.coerceIn(old / 3, old * 3)).coerceIn(.25, 160.0)
-            if (point.band == 5) five = smooth(five) else two = smooth(two)
+            if (point.band >= 5) five = smooth(five) else two = smooth(two)
         }
         return DirectEstimate(p, five, two, setup, risk, count)
     }

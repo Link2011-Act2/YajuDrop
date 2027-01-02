@@ -17,20 +17,26 @@ import javax.net.ssl.SSLException
 internal class BleTls(
     identity: Identity, private val client: Boolean,
     private val source: InputStream, private val sink: OutputStream,
+    sixGHzSupported: Boolean = false,
 ) {
     private val engine = identity.context(PeerTrust()).createSSLEngine().apply {
         useClientMode = client
         enabledProtocols = arrayOf("TLSv1.3")
         if (!client) needClientAuth = true
         // With a legacy peer TLS negotiates no ALPN and the wire format stays unchanged.
-        sslParameters = sslParameters.apply { applicationProtocols = arrayOf(OWNER_RATES, DUAL_STACK, NAMES_PROTOCOL) }
+        sslParameters = sslParameters.apply {
+            val base = arrayOf(OWNER_RATES, DUAL_STACK, NAMES_PROTOCOL)
+            applicationProtocols = if (sixGHzSupported) arrayOf(SIX_GHZ, *base) else base
+        }
     }
     private companion object {
         const val NAMES_PROTOCOL = "yajudrop-names/1"
         const val DUAL_STACK = "yajudrop-names/2"
         const val OWNER_RATES = "yajudrop-names/3"
+        const val SIX_GHZ = "yajudrop-names/4"
     }
-    val ownerRates get() = engine.applicationProtocol == OWNER_RATES
+    val sixGHz get() = engine.applicationProtocol == SIX_GHZ
+    val ownerRates get() = sixGHz || engine.applicationProtocol == OWNER_RATES
     val dualStack get() = ownerRates || engine.applicationProtocol == DUAL_STACK
     lateinit var peerFingerprint: String
         private set

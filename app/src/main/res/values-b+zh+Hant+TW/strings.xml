@@ -357,4 +357,6 @@
     <plurals name="remaining_seconds">
         <item quantity="other">約剩 %1$d 秒</item>
     </plurals>
+    <string name="width_scan">估算 Wi-Fi 頻道頻寬</string>
+    <string name="width_scan_summary">掃描需要精確位置權限</string>
 </resources>

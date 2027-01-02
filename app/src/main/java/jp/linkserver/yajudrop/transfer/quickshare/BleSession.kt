@@ -140,7 +140,8 @@ internal class BleSession(private val context: Context, private val alias: Strin
                         checkGate()
                     }
                     linkTrace { "request initiated incoming=${!sending} ble" }
-                    tls = BleTls(androidIdentity(), sending, socket.inputStream, socket.outputStream)
+                    tls = BleTls(androidIdentity(), sending, socket.inputStream, socket.outputStream,
+                        capability == DirectCapability.CHANNELS && DirectLink.supportsSixGHz(context))
                     linkTrace { "control connected ble" }
                     val pin = tls.authenticate()
                     // Older senders may still send a 24 KiB sample and wait
@@ -368,14 +369,15 @@ internal class BleSession(private val context: Context, private val alias: Strin
         if (size >= DIRECT_MIN && local != null && other != null) {
             val host = DirectOffer.host(sending, local == DirectCapability.FIVE, other == DirectCapability.FIVE)
             linkTrace { "channel selection host=$host" }
-            val direct = DirectLink(context, { write(it) }, { read() }, grace, tls.dualStack)
+            val direct = DirectLink(context, { write(it) }, { read() }, grace, tls.dualStack, tls.sixGHz)
             val channels = local == DirectCapability.CHANNELS && other == DirectCapability.CHANNELS
             val owner = if (channels && tls.ownerRates)
                 DirectOwner(context, tls.peerFingerprint, tls.ownerTieBreak) else null
             val started = SystemClock.elapsedRealtime()
-            if (direct.open(host, channels, owner, size) { socket, activity ->
+            if (direct.open(host, channels, owner, size) { socket, ticket, activity ->
                 events.link(TransferLink(TransferMedium.DIRECT, direct.frequencyMhz,
-                    socket.localAddress is java.net.Inet6Address, groupOwner = direct.isOwner))
+                    socket.localAddress is java.net.Inet6Address, groupOwner = direct.isOwner,
+                    widthReport = jp.linkserver.yajudrop.transfer.WidthReport(socket, ticket)))
                 val setup = SystemClock.elapsedRealtime() - started
                 ready?.await()
                 val first = SystemClock.elapsedRealtime()

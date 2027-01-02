@@ -23,7 +23,8 @@ internal object DirectOffer {
         init {
             require(name.matches(Regex("DIRECT-[a-f0-9]{16}")))
             require(password.matches(Regex("[A-Za-z0-9_-]{32}")))
-            require((frequency in 5000..5895 || frequency in 2412..2484) && port in 1024..65535)
+            require((DirectChannels.isSixGHz(frequency) || frequency in 5000..5895 || frequency in 2412..2484)
+                && port in 1024..65535)
             require(fingerprint.matches(Regex("[A-F0-9]{64}")))
             require(ticket.matches(Regex("[A-Za-z0-9_-]{32}")))
             require(ipv6 == null || ipv6.isLinkLocalAddress)

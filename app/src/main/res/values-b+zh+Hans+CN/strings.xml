@@ -357,4 +357,6 @@
     <plurals name="remaining_seconds">
         <item quantity="other">约剩 %1$d 秒</item>
     </plurals>
+    <string name="width_scan">估算 Wi-Fi 信道带宽</string>
+    <string name="width_scan_summary">扫描需要精确位置权限</string>
 </resources>

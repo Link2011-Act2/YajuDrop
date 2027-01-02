@@ -21,7 +21,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.*
 
-private typealias StreamTransfer = suspend (SSLSocket, () -> Unit) -> Unit
+private typealias StreamTransfer = suspend (SSLSocket, ByteArray, () -> Unit) -> Unit
 
 // Exchanged in the OpenYJTNP hello, separate from public Quick Share pairing.
 internal enum class DirectCapability(val wireName: String) {
@@ -41,14 +41,32 @@ internal class DirectLink(
     private val read: suspend () -> ByteArray,
     private val encodingGrace: Long = 0,
     private val dualStack: Boolean = false,
+    private val sixGHz: Boolean = false,
 ) {
     var isOwner = false
         private set
     var frequencyMhz = 0
         private set
-    val band get() = if (frequencyMhz >= 5000) 5 else 2
+    val band get() = when {
+        DirectChannels.isSixGHz(frequencyMhz) -> 6
+        frequencyMhz >= 5000 -> 5
+        else -> 2
+    }
 
     companion object {
+        fun supportsSixGHz(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < 36) return false
+            return try {
+                val p2p = context.getSystemService(android.net.wifi.p2p.WifiP2pManager::class.java)
+                context.applicationContext.getSystemService(WifiManager::class.java)?.is6GHzBandSupported == true &&
+                    p2p?.isWiFiDirectR2Supported == true && p2p.isPccModeSupported
+            } catch (_: UnsupportedOperationException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+
         @Suppress("DEPRECATION")
         fun profile(context: Context, local: DirectCapability, remote: DirectCapability): RadioProfile {
             val mhz = try {
@@ -141,7 +159,15 @@ internal class DirectLink(
                 it.prefer(remote, bytes, local.size, peer.size)
             }
             linkTrace { "channel exchange common=${local.intersect(peer).size} preferOwner=$preferred" }
-            for (plan in DirectChannels.plan(host, local, peer, preferred)) {
+            val plans = DirectChannels.plan(host, local, peer, preferred)
+            if (sixGHz) {
+                val first = plans.first().host
+                for (role in listOf(first, !first)) {
+                    rankedOwner = preferred != null && role
+                    if (attempt(role, false, 0, transfer, useSix = true)) return true
+                }
+            }
+            for (plan in plans) {
                 rankedOwner = preferred != null && plan.host
                 if (attempt(plan.host, false, plan.frequency, transfer)) return true
             }
@@ -150,13 +176,14 @@ internal class DirectLink(
         return attempt(host, true, 0, transfer)
     }
 
-    private suspend fun attempt(host: Boolean, fallback: Boolean, preferred: Int, transfer: StreamTransfer): Boolean {
+    private suspend fun attempt(host: Boolean, fallback: Boolean, preferred: Int, transfer: StreamTransfer,
+        useSix: Boolean = false): Boolean {
         val waitingSince = SystemClock.elapsedRealtime()
         val offer = if (host) null else {
             val message = message()
             if (message == DirectOffer.SKIP) return false
             DirectOffer.parse(message, dualStack).also {
-                if (fallback != (it.frequency < 5000)) throw PeerChanged()
+                if (fallback != (it.frequency < 5000) || useSix != DirectChannels.isSixGHz(it.frequency)) throw PeerChanged()
             }
         }
         val name = offer?.name ?: "DIRECT-" + UUID.randomUUID().toString().replace("-", "").take(16)
@@ -166,7 +193,7 @@ internal class DirectLink(
             @Suppress("DEPRECATION")
             val frequency = when {
                 offer != null -> offer.frequency
-                fallback -> 0
+                fallback || useSix -> 0
                 preferred != 0 -> preferred
                 else -> context.applicationContext.getSystemService(WifiManager::class.java)
                     .connectionInfo.frequency.takeIf(DirectChannels::fast5GHz) ?: 0
@@ -175,13 +202,13 @@ internal class DirectLink(
             // On a negotiated channel let the other device try hosting before
             // automatic selection can move us to an unusable channel.
             return context.withDirectGroup(name, password, host, frequency, fallback, scanAll,
-                retryBand = preferred == 0) { link ->
+                retryBand = preferred == 0 && !useSix, sixGHz = useSix) { link ->
                 // A scan across all bands can join on a different channel
                 // from the one announced by the owner before association.
                 isOwner = link.isOwner
                 frequencyMhz = link.frequency
                 if (offer == null) {
-                    if (!fallback && link.frequency != preferred && !DirectChannels.fast5GHz(link.frequency)) {
+                    if (!fallback && !useSix && link.frequency != preferred && !DirectChannels.fast5GHz(link.frequency)) {
                         throw IOException("Slow Wi-Fi Direct channel")
                     }
                     val identity = withContext(Dispatchers.IO) {
@@ -234,7 +261,8 @@ internal class DirectLink(
             linkTrace { "direct failed type=${e.javaClass.simpleName} committed=$committed" }
             currentCoroutineContext().ensureActive()
             if (committed || e !is IOException && e !is TimeoutCancellationException &&
-                e !is SecurityException && e !is UnsupportedOperationException) throw e
+                e !is SecurityException && e !is UnsupportedOperationException &&
+                !(useSix && e is IllegalArgumentException)) throw e
             send(DirectOffer.encode(DirectOffer.SKIP))
             return false
         }
@@ -303,7 +331,7 @@ internal class DirectLink(
                         deadline.set(SystemClock.elapsedRealtime() + TRANSFER_IDLE_MS + encodingGrace)
                         linkTrace { "authenticated transfer start band=$band" }
                         var first = true
-                        transfer(socket) {
+                        transfer(socket, ticket) {
                             if (first) {
                                 first = false
                                 socket.soTimeout = DIRECT_READ_MS

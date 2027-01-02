@@ -59,6 +59,17 @@ fun PreferencesScreen(options: Options, update: (Options) -> Unit, back: () -> U
                     { update(options.copy(developerMode = it)) },
                     summary = stringResource(R.string.developer_mode_summary))
             }
+            if (isIntDev && options.developerMode && android.os.Build.VERSION.SDK_INT >= 33) item("widthPermission") {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val fine = android.Manifest.permission.ACCESS_FINE_LOCATION
+                var granted by remember { mutableStateOf(context.checkSelfPermission(fine) == 0) }
+                val request = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+                ) { granted = it[fine] == true }
+                if (!granted) SettingsActionItem(stringResource(R.string.width_scan), {
+                    request.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, fine))
+                }, summary = stringResource(R.string.width_scan_summary))
+            }
             if (calibrate != null) item("speakerSync") {
                 SettingsNavigationItem(stringResource(R.string.calibration), calibrate,
                     summary = stringResource(R.string.calibration_hint),

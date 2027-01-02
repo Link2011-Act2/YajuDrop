@@ -166,6 +166,7 @@ internal suspend fun <T> Context.withDirectGroup(
     name: String, password: String, host: Boolean, frequency: Int = 0,
     fallback: Boolean = false, scanAll: Boolean = false, joinTimeoutMs: Long = 1800,
     retryBand: Boolean = true, opportunistic: Boolean = false,
+    sixGHz: Boolean = false,
     block: suspend (DirectGroup) -> T
 ): T {
     val manager = getSystemService(WifiP2pManager::class.java) ?: throw IOException("No P2P service")
@@ -218,9 +219,13 @@ internal suspend fun <T> Context.withDirectGroup(
             var requestedFrequency = frequency
             fun config() = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password)
                 .enablePersistentMode(false).apply {
+                    if (sixGHz && Build.VERSION.SDK_INT >= 36) {
+                        setPccModeConnectionType(WifiP2pConfig.PCC_MODE_CONNECTION_TYPE_R2_ONLY)
+                    }
                     when {
                         scanAll -> Unit // Use the negotiated SSID and passphrase on any supported channel.
                         requestedFrequency != 0 -> setGroupOperatingFrequency(requestedFrequency)
+                        sixGHz -> setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_6GHZ)
                         fallback -> setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ)
                         else -> setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
                     }
@@ -298,12 +303,13 @@ internal suspend fun <T> Context.withDirectGroup(
                 if (current.networkName != name || current.isGroupOwner != host) throw IOException("Unexpected group")
                 if (current.frequency == 0) continue
                 val bandMatches = when {
+                    sixGHz -> DirectChannels.isSixGHz(current.frequency)
                     scanAll -> current.frequency in 2412..2484 || current.frequency in 5000..5895
                     fallback -> current.frequency in 2412..2484
                     else -> current.frequency in 5000..5895
                 }
                 if (!bandMatches || !scanAll && requestedFrequency != 0 && current.frequency != requestedFrequency) {
-                    throw IOException("Unexpected P2P frequency")
+                    throw IOException("Unexpected P2P frequency ${current.frequency}")
                 }
                 if (!formed) linkTrace { "group formed frequency=${current.frequency}, waiting for IP" }
                 formed = true
