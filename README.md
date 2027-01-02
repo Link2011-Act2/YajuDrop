@@ -1,3 +1,7 @@
+<p align="center">
+    <img width="600" alt="logo_trans" src="https://github.com/user-attachments/assets/33a2910e-a015-4a61-9ccb-0d455fc69351" />
+</p>
+
 # YajuDrop: あらゆるデータは淫夢へと収束する
 
 意味がわからないと思いますが、自分もなぜこんなものを作ったのかわかりません ~~これもうわかんねぇな~~
