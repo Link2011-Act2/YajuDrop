@@ -307,7 +307,7 @@ internal class QuickRadio(
     }
 
     fun send(token: Long, endpoint: String, alias: String, target: String, directory: String, name: String, size: Long,
-        names: Array<String>, types: Array<String>, message: Boolean) {
+        names: Array<String>, types: Array<String>, message: Boolean, preview: String) {
         if (active != null) {
             notify { failed(token, QuickFailure.BUSY.ordinal) }
             return
@@ -321,7 +321,7 @@ internal class QuickRadio(
                 tryCallback(it, size)
             }
             if (!invited.isCompleted) withTimeout(60_000) { request(local, endpoint, mode) }
-            send(directory, name, size, names, types, message)
+            send(directory, name, size, names, types, message, preview)
         }
     }
 

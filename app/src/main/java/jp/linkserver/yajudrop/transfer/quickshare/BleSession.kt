@@ -204,6 +204,10 @@ internal class BleSession(private val context: Context, private val alias: Strin
         }
         val size = payload.encodedSize
         write("$size ${payload.name} ${hello()}".encodeToByteArray())
+        if (tls.previewNames) {
+            val preview = payload.namePreview().encodeToByteArray()
+            tls.send(java.nio.ByteBuffer.allocate(4 + preview.size).putInt(preview.size).put(preview).array())
+        }
         budget(70000)
         linkTrace { "confirmation sender" }
         coroutineScope {
@@ -250,6 +254,11 @@ internal class BleSession(private val context: Context, private val alias: Strin
             override val peer = parse(parts[2])
             override val digits = pin
             override val names = listOf(parts[1])
+            override val originalNames = if (tls.previewNames) {
+                val bytes = tls.input.readInt()
+                if (bytes !in 0..MAX_NAMES_BYTES) throw PeerChanged()
+                parseNames(ByteArray(bytes).also { tls.input.readFully(it) }.decodeToString(throwOnInvalidSequence = true))
+            } else emptyList()
             override val size = length
             override fun reject() { decision.complete(null) }
             override suspend fun receive(dir: File, events: TransferEvents): List<Part> {

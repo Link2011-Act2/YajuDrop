@@ -7,7 +7,7 @@ oneway interface IQuickEvents {
     void lost(String endpoint);
     void discoveryFailed();
     void offer(long session, String endpoint, String alias, String target, String digits,
-               in String[] names, in String[] types, long size);
+               in String[] names, in String[] types, long size, in String[] originalNames);
     void approved(long session);
     void confirm(long session, String digits);
     void cover(long session, @nullable String preset);

@@ -134,7 +134,8 @@ internal class QuickShareTransport(
                     if (payload.originals.sumOf { it.entry.name.length + it.entry.mime.length } > 32768)
                         throw UnsupportedShare()
                     call { send(owner, exchange.id, peer.address, peer.alias, peer.quickTarget,
-                        directory, payload.name, payload.encodedSize, names, types, payload.message) }
+                        directory, payload.name, payload.encodedSize, names, types, payload.message,
+                        ShareProtocol.preview(peer, payload)) }
                 }
             } finally {
                 preparation.cancel()
@@ -148,6 +149,7 @@ internal class QuickShareTransport(
         override val names: List<String> = emptyList(),
         val types: List<String> = emptyList(),
         override val size: Long? = null,
+        override val originalNames: List<String> = emptyList(),
     ) : Incoming {
         override val clipboard = types.singleOrNull() == CLIP_MIME
         val approved = CompletableDeferred<Unit>()
@@ -231,13 +233,13 @@ internal class QuickShareTransport(
         }
 
         override fun offer(session: Long, endpoint: String, alias: String, target: String, digits: String,
-            names: Array<String>, types: Array<String>, size: Long) = dispatch {
+            names: Array<String>, types: Array<String>, size: Long, originalNames: Array<String>) = dispatch {
             if (active != null) {
                 runCatching { call { answer(owner, session, false, "") } }
                 return@dispatch
             }
             val item = Exchange(session, quickPeer(alias, endpoint, target), digits,
-                names.toList(), types.toList(), size)
+                names.toList(), types.toList(), size, if (target.isNotEmpty()) originalNames.toList() else emptyList())
             active = item
             if (!onOffer(item)) item.reject()
         }

@@ -125,6 +125,8 @@ abstract class GenerateOssLicenses : DefaultTask() {
                 else -> error("Review the OSS license for $coordinate")
             }
         }
+        add("LocalSend · Verification icon order", "https://github.com/localsend/localsend/blob/v1.19.1/app/lib/util/fingerprint_alphabet.dart")
+        add("Material Icons · Google (subset)", "https://github.com/google/material-design-icons", "CC-BY-4.0")
         add("Material Symbols", "https://github.com/google/material-design-icons")
         val index = outputDir.file("licenses/index.json").get().asFile
         index.parentFile.mkdirs()

@@ -5,6 +5,10 @@ import com.google.protobuf.CodedOutputStream
 import jp.linkserver.yajudrop.container.MAX_CONTENT
 import jp.linkserver.yajudrop.container.MAX_FILES
 import jp.linkserver.yajudrop.transfer.PeerChanged
+import jp.linkserver.yajudrop.transfer.Outgoing
+import jp.linkserver.yajudrop.transfer.Peer
+import jp.linkserver.yajudrop.transfer.namePreview
+import jp.linkserver.yajudrop.transfer.parseNames
 import jp.linkserver.yajudrop.transfer.TRANSFER_IDLE_MS
 import jp.linkserver.yajudrop.transfer.encodingGraceMs
 import jp.linkserver.yajudrop.transfer.isTransferPngName
@@ -29,7 +33,8 @@ internal sealed interface ShareFrame {
     // This is a well-formed offer of a kind we cannot receive. Keep it in order
     // with the pairing frames so the receiver can send UNSUPPORTED before closing.
     data object UnsupportedOffer : ShareFrame
-    data class Introduction(val files: List<ShareFile>, val text: Boolean = false) : ShareFrame {
+    data class Introduction(val files: List<ShareFile>, val text: Boolean = false,
+        val originalNames: List<String> = emptyList()) : ShareFrame {
         val size = files.sumOf { it.size }
 
         // Only a single generated PNG is encoded after the recipient accepts.
@@ -58,6 +63,10 @@ internal object ShareProtocol {
     const val UNSUPPORTED = 4
     const val TIMEOUT = 5
     private const val MAX_FRAME = 32 * 1024
+    // Optional protobuf extension. Older YajuDrop readers skip unknown fields.
+    private const val NAMES_FIELD = 53317
+    fun preview(peer: Peer, payload: Outgoing) =
+        if (peer.quickTarget.isNotEmpty()) payload.namePreview(MAX_FRAME - 1024) else ""
     private val random = SecureRandom()
 
     // A public peer has no shared contact certificate. Use the protocol's random placeholders,
@@ -74,7 +83,7 @@ internal object ShareProtocol {
 
     fun introduction(file: ShareFile) = introduction(listOf(file))
 
-    fun introduction(files: List<ShareFile>, textTitle: String? = null): ByteArray {
+    fun introduction(files: List<ShareFile>, textTitle: String? = null, preview: String = ""): ByteArray {
         require(files.isNotEmpty() && (textTitle == null || files.size == 1))
         val result = frame(1, proto {
             for (file in files) {
@@ -100,6 +109,7 @@ internal object ShareProtocol {
             }
             writeBool(6, true)
             writeEnum(8, 1)
+            if (preview.isNotEmpty()) writeString(NAMES_FIELD, preview)
         })
         if (result.size > MAX_FRAME) throw UnsupportedShare()
         return result
@@ -208,6 +218,7 @@ internal object ShareProtocol {
     private fun parseIntroduction(bytes: ByteArray, messageName: String): ShareFrame {
         val files = mutableListOf<ShareFile>()
         var text = false
+        var preview: String? = null
         bytes.fields { tag ->
             when (tag) {
                 10 -> {
@@ -219,6 +230,10 @@ internal object ShareProtocol {
                     files += parseText(readByteArray(), messageName) ?: return ShareFrame.UnsupportedOffer
                     text = true
                 }
+                NAMES_FIELD * 8 + 2 -> {
+                    require(preview == null)
+                    preview = readStringRequireUtf8()
+                }
                 34, 42, 58 -> return ShareFrame.UnsupportedOffer // Wi-Fi credentials, apps, streams
                 26 -> if (readStringRequireUtf8().isNotEmpty()) return ShareFrame.UnsupportedOffer
                 64 -> if (readEnum() !in 0..1) return ShareFrame.UnsupportedOffer
@@ -227,7 +242,8 @@ internal object ShareProtocol {
             }
         }
         if (files.isEmpty()) return ShareFrame.UnsupportedOffer
-        return ShareFrame.Introduction(files, text)
+        if (preview != null) require(!text && files.singleOrNull()?.name?.isTransferPngName() == true)
+        return ShareFrame.Introduction(files, text, parseNames(preview.orEmpty()))
     }
 
     private fun parseText(bytes: ByteArray, messageName: String): ShareFile? {

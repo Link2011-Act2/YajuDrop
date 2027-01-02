@@ -685,8 +685,9 @@ class QuickShareInteropTest {
                         .performScrollTo().assertIsDisplayed()
                 }
                 if (route == Route.LAN) {
-                    rule.onNode(hasText(peer.alias) and hasText("${peer.address}:${peer.port}", substring = true))
+                    rule.onNode(hasText(peer.alias) and hasText(app.getString(peer.labelRes)))
                         .performScrollTo().assertIsDisplayed()
+                    rule.onNodeWithText(peer.address, substring = true).assertDoesNotExist()
                 }
                 rule.onNodeWithText(peer.alias).performScrollTo().performClick()
                 if (route == Route.LAN) {
@@ -770,6 +771,22 @@ class QuickShareInteropTest {
                     assertEquals(sizes.size, offer.names.size)
                     assertTrue("Select different files with the same name",
                         offer.names.distinct().size < offer.names.size)
+                }
+                if (args.getString("checkDetails") == "true") {
+                    assertEquals(1, offer.names.size)
+                    assertEquals(sizes.size, offer.originalNames.size)
+                    val count = app.resources.getQuantityString(R.plurals.file_count, sizes.size, sizes.size)
+                    rule.onNodeWithContentDescription(app.getString(R.string.incoming_details)).performClick()
+                    rule.onNodeWithText(count, substring = true).performScrollTo().assertIsDisplayed()
+                    rule.onNodeWithText(offer.names.single()).assertDoesNotExist()
+                    offer.originalNames.forEachIndexed { index, name ->
+                        if (sizes.size > 1) assertTrue(name.endsWith("-資料 ${index + 1}.bin"))
+                        rule.onNodeWithText(name).assertExists()
+                    }
+                    rule.onNodeWithText(offer.originalNames.last()).performScrollTo().assertIsDisplayed()
+                    rule.onNodeWithContentDescription(app.getString(R.string.hide_details)).performClick()
+                    rule.onNodeWithText(offer.originalNames.last()).assertDoesNotExist()
+                    status("details verified for ${sizes.size} file(s) on $route")
                 }
                 verifiedOffer = true
                 if (route == Route.LAN) {

@@ -416,7 +416,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         incoming?.takeUnless { current?.awaitingCopy == true }?.let { offer ->
             key(offer) {
                 Approval(offer.peer.alias, offer.digits, offer.names, offer.size, stringResource(offer.peer.labelRes),
-                    { app.accept(offer) }, { app.hub.dismiss(offer) }, clipboard = offer.clipboard, yaju = offer.peer.yaju)
+                    { app.accept(offer) }, { app.hub.dismiss(offer) }, clipboard = offer.clipboard, yaju = offer.peer.yaju,
+                    originalNames = offer.originalNames, verification = offer.verification)
             }
         }
         tapped?.let { peer ->
@@ -443,7 +444,8 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
 
 @Composable
 internal fun Approval(alias: String, digits: String?, names: List<String>, size: Long?, source: String?,
-    yes: () -> Unit, no: () -> Unit, clipboard: Boolean = false, yaju: Boolean = false) {
+    yes: () -> Unit, no: () -> Unit, clipboard: Boolean = false, yaju: Boolean = false,
+    originalNames: List<String> = emptyList(), verification: String? = null) {
     var details by remember { mutableStateOf(false) }
     val hasDetails = clipboard || names.isNotEmpty() || size != null
     AlertDialog(onDismissRequest = no, title = {
@@ -460,7 +462,7 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
                 Icon(Icons.Default.Info, if (details) stringResource(R.string.hide_details) else stringResource(R.string.incoming_details))
             }
         }
-    }, text = if (digits == null && !details) null else {
+    }, text = if (digits == null && !details && verification == null) null else {
         {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (digits != null) {
@@ -477,6 +479,7 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
                     } else Modifier
                     Text(digits, modifier = trace, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp)
                 }
+                if (verification != null) VerifyDevice(verification)
                 if (details && clipboard) {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -484,6 +487,13 @@ internal fun Approval(alias: String, digits: String?, names: List<String>, size:
                         Text(stringResource(R.string.clipboard), Modifier.weight(1f))
                         size?.let { Text(amount(it)) }
                     }
+                } else if (details && originalNames.isNotEmpty()) {
+                    val count = pluralStringResource(R.plurals.file_count, originalNames.size, originalNames.size)
+                    Text(if (size == null) count else stringResource(R.string.with_size, count, amount(size)))
+                    remember(originalNames) { originalNames.map { it.displayFileName() } }.forEach { Text(it) }
+                } else if (details && yaju && names.singleOrNull()?.isTransferPngName() == true) {
+                    // Legacy bundles have no reliable count until the PNG arrives.
+                    size?.let { Text(amount(it)) }
                 } else if (details) {
                     val files = remember(names) { names.filterNot(String::isTransferPngName).map { it.displayFileName() } }
                     var expanded by remember(names) { mutableStateOf(false) }

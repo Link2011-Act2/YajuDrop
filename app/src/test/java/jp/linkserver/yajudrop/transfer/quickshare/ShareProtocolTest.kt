@@ -2,7 +2,7 @@ package jp.linkserver.yajudrop.transfer.quickshare
 
 import jp.linkserver.yajudrop.container.MAX_CONTENT
 import jp.linkserver.yajudrop.container.MAX_FILES
-import jp.linkserver.yajudrop.transfer.PeerChanged
+import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,6 +11,23 @@ import kotlin.random.Random
 
 class ShareProtocolTest {
     private fun hex(value: String) = value.replace(" ", "").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    @Test fun bundleNamesAreBoundedAndNeverSentToStock() {
+        val names = listOf("同じ.txt", "同じ.txt", "YajuDrop-01234567.png", "😀.txt")
+        val file = ShareFile(5, "YajuDrop-abcdef12.png", 500L, "image/png")
+        val payload = Outgoing(java.io.File("unused"), file.name, originalNames = names)
+        val stock = quickPeer("A", "id", "")
+        assertTrue(ShareProtocol.preview(stock, payload).isEmpty())
+        val data = ShareProtocol.preview(stock.copy(quickTarget = "target"), payload)
+        val packet = ShareProtocol.introduction(listOf(file), preview = data)
+        val intro = ShareProtocol.decode(packet) as ShareFrame.Introduction
+        assertEquals(names, intro.originalNames)
+        assertEquals(listOf(file), intro.files)
+        assertTrue(payload.namePreview(5).isEmpty())
+        for (bad in listOf("../file", "a\n\nb", "a".repeat(4097), "a\n".repeat(MAX_FILES) + "a")) {
+            assertThrows(IllegalArgumentException::class.java) { parseNames(bad) }
+        }
+    }
 
     @Test fun publicEndpointUsesUtf8ByteCountAndNeverDisplaysHiddenPeers() {
         val alias = "スマホ🌍"

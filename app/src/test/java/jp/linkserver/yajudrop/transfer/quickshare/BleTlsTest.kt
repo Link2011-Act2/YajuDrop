@@ -32,6 +32,7 @@ class BleTlsTest {
                 listener.accept().use {
                     val receiver = channel(it, false)
                     val pin = receiver.authenticate()
+                    assertTrue(receiver.previewNames)
                     val copy = ByteArray(data.size)
                     receiver.input.readFully(copy)
                     assertArrayEquals(data, copy)
@@ -43,6 +44,7 @@ class BleTlsTest {
             Socket(listener.inetAddress, listener.localPort).use {
                 val sender = channel(it, true)
                 val pin = sender.authenticate()
+                assertTrue(sender.previewNames)
                 assertTrue(pin.matches(Regex("[0-9]{4}")))
                 sender.send(data)
                 assertEquals(1, sender.input.read())

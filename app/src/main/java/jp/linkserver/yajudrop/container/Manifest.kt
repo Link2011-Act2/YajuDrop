@@ -18,6 +18,9 @@ internal fun valid(condition: Boolean) {
     if (!condition) throw InvalidContainer()
 }
 
+internal fun String.validEntryName() = isNotBlank() && this != "." && this != ".." &&
+    none { it == '/' || it == '\\' || it.isISOControl() } && toByteArray().size <= 4096
+
 data class Entry(
     val name: String,
     val mime: String,
@@ -26,8 +29,7 @@ data class Entry(
     val crc: Long,
 ) {
     init {
-        valid(name.isNotBlank() && name != "." && name != ".." &&
-            name.none { it == '/' || it == '\\' || it.isISOControl() } && name.toByteArray().size <= 4096)
+        valid(name.validEntryName())
         valid(mime.isNotBlank() && mime.none(Char::isISOControl) && mime.toByteArray().size <= 512)
         valid(size in 0..MAX_CONTENT && sha256.size == 32 && crc in 0..0xffffffffL)
     }

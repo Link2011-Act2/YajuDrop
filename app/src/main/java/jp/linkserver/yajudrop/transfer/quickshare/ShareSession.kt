@@ -89,7 +89,7 @@ internal class ShareSession(
     }
 
     suspend fun send(directory: String, name: String, size: Long,
-        names: Array<String> = emptyArray(), types: Array<String> = emptyArray(), message: Boolean = false) {
+        names: Array<String> = emptyArray(), types: Array<String> = emptyArray(), message: Boolean = false, preview: String = "") {
         val pin = withTimeout(60_000) { invited.await() }
         pair()
         val original = names.isNotEmpty()
@@ -119,7 +119,7 @@ internal class ShareSession(
             ShareFrame.Introduction(list).also { require(it.size == size) }
         }
         withTimeout(15_000) {
-            write(ShareProtocol.introduction(descriptors.files, if (text) context.getString(R.string.message) else null))
+            write(ShareProtocol.introduction(descriptors.files, if (text) context.getString(R.string.message) else null, preview))
         }
         linkTrace { "confirmation sender" }
         events.confirm(token, pin)
@@ -182,7 +182,7 @@ internal class ShareSession(
         }
         linkTrace { "confirmation receiver" }
         events.offer(token, endpoint, alias, expectedTarget.orEmpty(), pin, intro.files.map { it.name }.toTypedArray(),
-            intro.files.map { it.mime }.toTypedArray(), intro.size)
+            intro.files.map { it.mime }.toTypedArray(), intro.size, intro.originalNames.toTypedArray())
         val directory = try {
             withTimeout(60_000) { decision.await() }
         } catch (e: TimeoutCancellationException) {

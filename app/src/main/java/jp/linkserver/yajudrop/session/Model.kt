@@ -59,6 +59,7 @@ data class Frame(
     val outgoingCover: Preset? = null,
     val lanSampleNanos: Long? = null,
     val pairingCode: String? = null,
+    val verification: String? = null,
     val comparingRoutes: Boolean = false,
     val messageCopied: Boolean = false,
 ) {
@@ -119,7 +120,7 @@ internal class Meter(
 
     @Synchronized fun phase(phase: Phase, change: (Frame) -> Frame = { it }) {
         val now = clock()
-        state.update { it?.copy(pairingCode = null)?.let(change)?.copy(phase = phase, started = now, finished = false,
+        state.update { it?.copy(pairingCode = null, verification = null)?.let(change)?.copy(phase = phase, started = now, finished = false,
             bytes = 0, total = 0, speed = 0, measuredAt = 0, highBandwidth = null) }
         previous = 0
         previousTime = now

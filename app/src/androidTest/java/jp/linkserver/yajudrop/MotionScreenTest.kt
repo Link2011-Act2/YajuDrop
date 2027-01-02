@@ -114,6 +114,42 @@ class MotionScreenTest {
         rule.onNodeWithText("クリップボード").assertDoesNotExist()
     }
 
+    @Test fun verificationDefaultsToIconsAndDoesNotAcceptTheOffer() {
+        val code = "0123456789ABCDEF".repeat(8)
+        var decided = false
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                Approval("Phone", null, listOf("test.pdf"), 512L, "LocalSend", { decided = true },
+                    { decided = true }, verification = code)
+            }
+        }
+        rule.onNodeWithText("検証").performClick()
+        rule.onNodeWithText("アイコン").assertIsSelected()
+        rule.onNodeWithText(code).assertDoesNotExist()
+        rule.onNodeWithText("テキスト").performClick()
+        rule.onNodeWithText(code).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("閉じる").performClick()
+        rule.onNodeWithText("受信").assertIsDisplayed()
+        rule.runOnIdle { assertFalse(decided) }
+    }
+
+    @Test fun bundleDetailsDistinguishOriginalNamesFromTheWrapper() {
+        val wrapper = "YajuDrop-abcdef12.png"
+        var originals by mutableStateOf(emptyList<String>())
+        rule.setContent {
+            PyriteTheme(dynamicColor = false) {
+                Approval("Phone", null, listOf(wrapper), 5432L, null, {}, {}, yaju = true, originalNames = originals)
+            }
+        }
+        rule.onNodeWithContentDescription("受信内容の詳細").performClick()
+        rule.onNodeWithText("1個のファイル", substring = true).assertDoesNotExist()
+        rule.onNodeWithText(wrapper).assertDoesNotExist()
+        rule.runOnIdle { originals = listOf(wrapper, "写真.jpg", "写真.jpg") }
+        rule.onNodeWithText("3個のファイル", substring = true).assertIsDisplayed()
+        rule.onNodeWithText(wrapper).performScrollTo().assertIsDisplayed()
+        rule.onAllNodesWithText("写真.jpg").assertCountEquals(2)
+    }
+
     @Test fun inspectingDestinationDoesNotSend() {
         var sent = false
         val peer = jp.linkserver.yajudrop.transfer.Peer(Route.LAN, "Phone", "192.0.2.1", 53317)

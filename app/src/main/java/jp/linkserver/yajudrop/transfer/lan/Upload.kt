@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal class Upload(
     override val peer: Peer, private val files: List<RemoteFile>, private val clientCert: String?,
+    override val originalNames: List<String> = emptyList(),
+    override val verification: String? = null,
     private val release: (Upload) -> Unit,
 ) : Incoming {
     val id = UUID.randomUUID().toString()

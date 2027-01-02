@@ -35,6 +35,53 @@ class LocalSendTest {
 
     @After fun close() = server.close()
 
+    @Test fun iconOrderMatchesLocalSendIncludingSupplementaryGlyphs() {
+        val code = verificationCode("F".repeat(64), "0".repeat(64))
+        val expected = listOf(0xf04d9, 0xf0597, 0xe2d3, 0xe0df, 0xe5f9, 0xf04be, 0xe089, 0xe6bd,
+            0xe090, 0xe4dc, 0xe559, 0xe5b7, 0xe21a, 0xe0df, 0xf04be, 0xe4a2)
+        assertEquals(expected, verificationIcons(code).map { it.codePointAt(0) })
+    }
+
+    @Test fun verificationUsesBothCertificatesInLocalSendOrder() {
+        val a = "a1".repeat(32)
+        val b = "0B".repeat(32)
+        assertEquals(b + a.uppercase(), verificationCode(a, b))
+        assertEquals(verificationCode(b, a), verificationCode(a, b))
+    }
+
+    @Test fun showsBundleBeforeApprovalWithoutEncodingOrStartingAnUpload() = runBlocking {
+        withTimeout(10000) {
+            val target = client.register("127.0.0.1", server.me.port)
+            assertTrue(target.canPreviewNames)
+            val names = List(29) { "書類 $it 📂.bin" }
+            val payload = Outgoing(temp.newFile(), "YajuDrop-01234567.png", encodedSize = 512,
+                originalNames = names) { fail("Encoded before acceptance") }
+            launch {
+                val incoming = offer.await()
+                assertEquals(listOf(payload.name), incoming.names)
+                assertEquals(names, incoming.originalNames)
+                incoming.reject()
+            }
+            try {
+                client.send(target, payload, events)
+                fail("rejection expected")
+            } catch (_: Rejected) {}
+        }
+    }
+
+    @Test fun olderLanOfferOmitsPreviewEvenWhenSendingABundle() = runBlocking {
+        withTimeout(10000) {
+            val peer = server.me.copy(canPreviewNames = false)
+            val payload = Outgoing(temp.newFile().apply { writeText("png") }, "YajuDrop-12345678.png",
+                originalNames = listOf("private.txt"))
+            val send = async { client.send(peer, payload, events) }
+            val incoming = offer.await()
+            assertTrue(incoming.originalNames.isEmpty())
+            incoming.receive(temp.newFolder(), events)
+            send.await()
+        }
+    }
+
     @Test fun sampleUsesPinnedTlsAndCreatesNoOffer() = runBlocking {
         LocalServer(receiver, "Sample", InetAddress.getByName("127.0.0.1"), 0, {},
             { offer.complete(it) }, { throw it }, discoveryId = "a".repeat(22)).use { target ->

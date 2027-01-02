@@ -22,7 +22,11 @@ internal class BleTls(
         useClientMode = client
         enabledProtocols = arrayOf("TLSv1.3")
         if (!client) needClientAuth = true
+        // With a legacy peer TLS negotiates no ALPN and the wire format stays unchanged.
+        sslParameters = sslParameters.apply { applicationProtocols = arrayOf(NAMES_PROTOCOL) }
     }
+    private companion object { const val NAMES_PROTOCOL = "yajudrop-names/1" }
+    val previewNames get() = engine.applicationProtocol == NAMES_PROTOCOL
     private val incoming = ByteBuffer.allocate(32768).apply { limit(0) }
     private val outgoing = ByteBuffer.allocate(32768)
     private val plain = ByteBuffer.allocate(32768).apply { limit(0) }
@@ -104,7 +108,7 @@ internal class BleTls(
 
     // Both parties prove possession of their certificate in TLS. Commit to the
     // client's random contribution before learning the server's contribution.
-    // No data or network credentials are released until both users compare the SAS.
+    // No file contents or network credentials are released until both users compare the SAS.
     fun authenticate(): String {
         handshake()
         val session = engine.session

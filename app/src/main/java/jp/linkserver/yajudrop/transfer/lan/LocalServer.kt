@@ -39,7 +39,7 @@ class LocalServer(
         }
     }
     val me = Peer(Route.LAN, alias.displayName(), bind.hostAddress!!, server.localPort, identity.fingerprint,
-        yajuModel = true, discoveryId = discoveryId, canCompare = discoveryId.isNotEmpty())
+        yajuModel = true, discoveryId = discoveryId, canCompare = discoveryId.isNotEmpty(), canPreviewNames = true)
 
     fun start() {
         scope.launch {
@@ -117,7 +117,13 @@ class LocalServer(
                 "prepare-upload" -> {
                     val descriptor = req.json()
                     val peer = descriptor.getJSONObject("info").peer(ip, cert)
-                    val upload = Upload(peer, descriptor.getJSONObject("files").remoteFiles(), cert) {
+                    val files = descriptor.getJSONObject("files").remoteFiles()
+                    val names = if (descriptor.has("yajuNames") && peer.yajuModel) {
+                        requireHttp(cert != null && files.singleOrNull()?.name?.isTransferPngName() == true)
+                        parseNames(descriptor.getString("yajuNames"))
+                    } else emptyList()
+                    val code = if (!peer.yaju && cert != null) verificationCode(me.fingerprint, cert) else null
+                    val upload = Upload(peer, files, cert, names, code) {
                         if (current.compareAndSet(it, null)) withdraw(it)
                     }
                     requireHttp(current.compareAndSet(null, upload), 409)

@@ -8,6 +8,8 @@ import com.google.android.gms.nearby.connection.BandwidthInfo
 import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
 import com.google.android.gms.tasks.Task
 import jp.linkserver.yajudrop.container.Part
+import jp.linkserver.yajudrop.container.MAX_FILES
+import jp.linkserver.yajudrop.container.validEntryName
 import jp.linkserver.yajudrop.data.aliasInput
 import kotlinx.coroutines.tasks.await
 import java.io.File
@@ -37,6 +39,7 @@ data class Peer(
     val discoveryId: String = "",
     val lastSeen: Long = 0,
     val canCompare: Boolean = false,
+    val canPreviewNames: Boolean = false,
 ) {
     val yaju get() = yajuModel || direct || quickTarget.isNotEmpty()
     @get:StringRes val labelRes get() = when {
@@ -57,6 +60,7 @@ data class Outgoing(
     val encodedSize: Long = file.length(),
     val originals: List<Part> = emptyList(),
     val message: Boolean = false,
+    val originalNames: List<String> = emptyList(),
     private val prepare: (suspend () -> Unit)? = null,
 ) {
     suspend fun afterApproval() {
@@ -65,6 +69,22 @@ data class Outgoing(
             if (!file.isFile || file.length() != encodedSize) throw TransferStopped()
         } else if (originals.any { !it.file.isFile || it.file.length() != it.entry.size }) throw TransferStopped()
     }
+}
+
+// Entry names exclude control characters, so LF preserves order and duplicates.
+// An oversized preview must never block the actual transfer.
+internal const val MAX_NAMES_BYTES = 128 * 1024
+internal fun Outgoing.namePreview(limit: Int = MAX_NAMES_BYTES): String {
+    if (originals.isNotEmpty() || !name.isTransferPngName()) return ""
+    return originalNames.joinToString("\n").takeIf { it.encodeToByteArray().size <= limit }.orEmpty()
+}
+
+internal fun parseNames(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    require(text.encodeToByteArray().size <= MAX_NAMES_BYTES)
+    val names = text.split('\n', limit = MAX_FILES + 1)
+    require(names.size <= MAX_FILES && names.all { it.validEntryName() })
+    return names
 }
 
 // Sliding idle limits, never a deadline on the total duration of a transfer.
@@ -111,6 +131,7 @@ interface TransferEvents {
     /** Only after the transport has reported success for every file. */
     fun verifying(done: Long, total: Long) {}
     fun preset(id: String)
+    fun verification(code: String) {}
     fun items(first: String, count: Int) {}
     suspend fun confirm(alias: String, digits: String): Boolean
     suspend fun pin(alias: String, incorrect: Boolean): String = throw PinRequired()
@@ -119,6 +140,8 @@ interface TransferEvents {
 interface Incoming {
     val peer: Peer
     val names: List<String>
+    val originalNames: List<String> get() = emptyList()
+    val verification: String? get() = null
     val clipboard: Boolean get() = false
     val size: Long?
     val digits: String? get() = null

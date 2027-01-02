@@ -173,6 +173,7 @@ private fun Status(app: YajuDrop, frame: Frame, reduced: Boolean, compact: Boole
         else Text(stringResource(frame.statusRes), style = text.headlineSmall, fontWeight = FontWeight.Bold,
             color = if (frame.error != null) colors.error else colors.onSurface,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (frame.phase == Phase.APPROVAL) frame.verification?.let { VerifyDevice(it) }
         if (frame.title.isNotBlank() && frame.original !is jp.linkserver.yajudrop.data.FilePreview.Clipboard) {
             Text(fileSummary(frame.title, frame.count),
                 maxLines = 2, overflow = TextOverflow.Ellipsis, style = text.bodyLarge)

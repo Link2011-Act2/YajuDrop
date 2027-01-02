@@ -59,6 +59,7 @@ internal fun Peer.json() = JSONObject().put("alias", alias).put("version", "2.2"
     .apply {
         if (discoveryId.isNotEmpty()) put("yajuSession", discoveryId)
         if (canCompare) put("yajuProbe", 1)
+        if (canPreviewNames) put("yajuNames", 1)
     }
 
 internal fun JSONObject.peer(host: String, actual: String? = null, fallbackPort: Int = PORT): Peer {
@@ -72,7 +73,8 @@ internal fun JSONObject.peer(host: String, actual: String? = null, fallbackPort:
     val session = optString("yajuSession").takeIf { yaju && it.matches(Regex("[A-Za-z0-9_-]{22}")) }
     return Peer(Route.LAN, getString("alias").displayName(), host, port, fp,
         yajuModel = yaju, discoveryId = session.orEmpty(),
-        canCompare = session != null && optInt("yajuProbe") == 1)
+        canCompare = session != null && optInt("yajuProbe") == 1,
+        canPreviewNames = yaju && optInt("yajuNames") == 1)
 }
 
 internal const val MAX_PREVIEW = 16 * 1024

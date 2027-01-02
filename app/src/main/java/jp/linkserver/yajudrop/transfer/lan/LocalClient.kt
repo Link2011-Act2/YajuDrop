@@ -140,7 +140,9 @@ class LocalClient(private val me: Peer, private val identity: Identity,
 
     suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents, onRequest: (() -> Unit)? = null) {
         require(peer.fingerprint.length == 64)
-        val pinned = client(peer.fingerprint)
+        val pinned = client(peer.fingerprint) { actual ->
+            if (!peer.yaju) events.verification(verificationCode(identity.fingerprint, actual))
+        }
         val client = if (onRequest == null) pinned else pinned.newBuilder()
             .connectTimeout(1500, TimeUnit.MILLISECONDS)
             .eventListener(object : EventListener() {
@@ -158,6 +160,9 @@ class LocalClient(private val me: Peer, private val identity: Identity,
             descriptors.put(item.id, descriptor)
         }
         val offer = JSONObject().put("info", me.json()).put("files", descriptors)
+        if (peer.yajuModel && peer.canPreviewNames) {
+            payload.namePreview().takeIf { it.isNotEmpty() }?.let { offer.put("yajuNames", it) }
+        }
         var pin: String? = null
         var reply: JSONObject? = null
         while (reply == null) {

@@ -151,11 +151,14 @@ class YajuDrop : Application(), Configuration.Provider {
             frame.value = null
             return
         }
-        val names = req.incoming?.names ?: req.sources.map { it.name }
-        val first = if (req.action == Action.RECEIVE) {
-            if (req.incoming?.clipboard == true) getString(R.string.clipboard)
-            else names.firstOrNull { !it.isTransferPngName() }?.displayFileName().orEmpty()
-        } else names.firstOrNull().orEmpty()
+        val originals = req.incoming?.originalNames.orEmpty()
+        val names = originals.ifEmpty { req.incoming?.names ?: req.sources.map { it.name } }
+        val first = when {
+            req.action != Action.RECEIVE -> names.firstOrNull().orEmpty()
+            req.incoming?.clipboard == true -> getString(R.string.clipboard)
+            originals.isNotEmpty() -> originals.first().displayFileName()
+            else -> names.firstOrNull { !it.isTransferPngName() }?.displayFileName().orEmpty()
+        }
         frame.value = Frame(req.action, Phase.PREPARE, first, req.peer?.alias?.ifEmpty { getString(R.string.device_unnamed) },
             names.size.coerceAtLeast(1), req.preview, route = req.peer?.route,
             comparingRoutes = req.automaticLan,

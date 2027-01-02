@@ -131,6 +131,7 @@ internal class IndependentTransport(
         intro: ShareFrame.Introduction,
     ) : Incoming {
         override val names = intro.files.map { it.name }
+        override val originalNames = if (peer.yaju) intro.originalNames else emptyList()
         override val clipboard = intro.text
         override val size = intro.size
         val decision = CompletableDeferred<Pair<File, TransferEvents>?>()
@@ -161,7 +162,8 @@ internal class IndependentTransport(
                     val text = payload.message && originals.size == 1 && payload.encodedSize in 1..32768
                     val intro = ShareFrame.Introduction(files, text)
                     require(intro.size == payload.encodedSize)
-                    link.control(ShareProtocol.introduction(files, if (text) context.getString(R.string.message) else null))
+                    link.control(ShareProtocol.introduction(files, if (text) context.getString(R.string.message) else null,
+                        ShareProtocol.preview(peer, payload)))
                     withTimeout(60000) {
                         if (!events.confirm(peer.alias, link.pin)) {
                             link.control(ShareProtocol.cancel())

@@ -63,6 +63,10 @@ internal class Pipeline(
     }
     override suspend fun pin(alias: String, incorrect: Boolean) = requestPin(alias, incorrect)
 
+    override fun verification(code: String) {
+        frame.update { if (job.isActive && it?.phase == Phase.APPROVAL) it.copy(verification = code) else it }
+    }
+
     override fun items(first: String, count: Int) {
         if (!job.isActive) return
         frame.update { it?.copy(title = first.displayFileName(), count = count) }
@@ -140,7 +144,8 @@ internal class Pipeline(
         meter.phase(Phase.CONNECT) { it.copy(original = preview) }
         val base = request.preset.png(context).use { it.readBytes() } // bounded built-in cover only
         val size = OpenINMU.encodedSize(base.size.toLong(), request.preset.id, wrapped)
-        val payload = Outgoing(png.file, png.name, encodedSize = size) {
+        val payload = Outgoing(png.file, png.name, encodedSize = size,
+            originalNames = if (pasted) emptyList() else wrapped.map { it.entry.name }) {
             linkTrace { "approved encoding start" }
             encode(wrapped, preview, png, base)
             linkTrace { "encoding ready" }
@@ -270,6 +275,10 @@ internal class Pipeline(
                     "image/png", true, expectedSha256 = input.entry.sha256)
             } else file.delete()
             parts
+        }
+        val advertised = request.incoming?.originalNames.orEmpty()
+        if (advertised.isNotEmpty() && (firstCover == null || advertised != restored.map { it.entry.name })) {
+            throw InvalidContainer()
         }
         val preview = previews.parts(restored)
         val decoded = firstCover != null

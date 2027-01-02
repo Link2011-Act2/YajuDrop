@@ -126,6 +126,10 @@
     <string name="permission_needed">権限が必要です</string>
     <string name="disconnected">未接続</string>
     <string name="hide_details">詳細を隠す</string>
+    <string name="verify_device">検証</string>
+    <string name="verify_icons">アイコン</string>
+    <string name="verify_text">テキスト</string>
+    <string name="verify_device_hint">相手の「検証」画面と同じか確認してください。</string>
     <string name="incoming_details">受信内容の詳細</string>
     <string name="collapse">折りたたむ</string>
     <string name="enter_pin">PINを入力</string>
