@@ -19,8 +19,9 @@ class MeterTest {
         for (route in listOf(Route.LAN, Route.NEARBY)) {
             val probing = pending.copy(phase = Phase.CONNECT, route = route)
             for (candidate in Route.entries) {
-                assertEquals(candidate != Route.QUICK_SHARE, pending.needsTransport(candidate))
-                assertEquals(candidate != Route.QUICK_SHARE, probing.needsTransport(candidate))
+                val compared = candidate == Route.LAN || candidate == Route.NEARBY
+                assertEquals(compared, pending.needsTransport(candidate))
+                assertEquals(compared, probing.needsTransport(candidate))
                 assertEquals(candidate == route, probing.copy(comparingRoutes = false).needsTransport(candidate))
                 assertFalse(probing.copy(phase = Phase.FAILED).needsTransport(candidate))
             }

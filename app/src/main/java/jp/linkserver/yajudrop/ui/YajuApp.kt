@@ -108,6 +108,32 @@ private fun quickShareIssue(activity: MainActivity): String? {
 @Composable
 fun YajuApp(app: YajuDrop, activity: MainActivity) {
     val options by app.prefs.options.collectAsStateWithLifecycle()
+    val dark = when (options.theme) {
+        Appearance.SYSTEM -> isSystemInDarkTheme()
+        Appearance.LIGHT -> false
+        Appearance.DARK -> true
+    }
+    SideEffect {
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+    val asked = remember(activity) { activity.getPreferences(0) }
+    var setup by remember(activity) {
+        @Suppress("DEPRECATION")
+        val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
+        mutableStateOf(info.firstInstallTime == info.lastUpdateTime && !asked.getBoolean("setupComplete", false))
+    }
+    if (setup) {
+        PyriteTheme(PyriteStyle.Material3Expressive, dark, options.dynamic) {
+            FirstRun {
+                asked.edit { putBoolean("setupComplete", true) }
+                setup = false
+            }
+        }
+        return
+    }
     val frame by app.frame.collectAsStateWithLifecycle()
     val lan by app.hub.lanState.collectAsStateWithLifecycle()
     val nearby by app.hub.nearbyState.collectAsStateWithLifecycle()
@@ -163,18 +189,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
             app.logo.compareAndSet(logo, fix)
         }
     }
-    val dark = when (options.theme) {
-        Appearance.SYSTEM -> isSystemInDarkTheme()
-        Appearance.LIGHT -> false
-        Appearance.DARK -> true
-    }
-    SideEffect {
-        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
-        }
-    }
-    val asked = remember(activity) { activity.getPreferences(0) }
+
     val requirements = remember { Route.entries.associateWith(::permissions) }
     var issue by remember { mutableStateOf<String?>(null) }
     var needsBluetooth by remember { mutableStateOf(false) }

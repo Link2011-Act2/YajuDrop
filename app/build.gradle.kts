@@ -58,6 +58,8 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.coroutines.play)
     implementation(libs.okhttp)
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation(libs.okhttp.tls)
     testImplementation(libs.json)
     testImplementation(libs.junit)
@@ -104,6 +106,7 @@ abstract class GenerateOssLicenses : DefaultTask() {
                 group == "com.android.tools.build" && module == "apksig" ->
                     library("Android apksig", "https://android.googlesource.com/platform/tools/apksig/")
                 group == "com.google.guava" -> library("Guava · $module", github + "google/guava")
+                group == "dev.rikka.shizuku" -> library("Shizuku API", github + "RikkaApps/Shizuku-API", "MIT")
                 group == "com.squareup.okhttp3" -> library("OkHttp", github + "square/okhttp")
                 group == "com.squareup.okio" -> library("Okio", github + "square/okio")
                 group == "io.noties.markwon" -> library("Markwon · $module", github + "noties/Markwon")

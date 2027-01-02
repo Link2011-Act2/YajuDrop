@@ -50,7 +50,8 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
     val convert = tab == Tab.CONVERT
     val restore = convert && extract
     val empty = selection.sources.isEmpty()
-    val receivers = listOf(lan, nearby, quick)
+    val mta by app.hub.mtaState.collectAsStateWithLifecycle()
+    val receivers = listOf(lan, nearby, quick, mta)
     val filter = options.route.takeUnless { options.automatic }
     val states = receivers.filter { filter == null || it.route == filter }
     val warning = states.firstOrNull { it.ready && it.warning != null }?.warning
@@ -119,7 +120,7 @@ fun Home(app: YajuDrop, options: Options, tab: Tab, selection: Selection, lan: D
                 }
                 val actions: @Composable () -> Unit = {
                     if (!convert && !empty && (access == null || states.any { it.ready })) {
-                        Destinations(app, filter, states, destinations(lan, quick, filter, nearby), tap, search)
+                        Destinations(app, filter, states, destinations(lan, quick, filter, nearby, mta), tap, search)
                     }
                     if (!restore && !selection.loading) {
                         PresetStrip(options.preset, rail, split) { app.prefs.update(options.copy(preset = it)) }
@@ -235,10 +236,11 @@ internal fun PairButtons(labels: List<String>, selected: Int, reduced: Boolean, 
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val scale = LocalDensity.current.fontScale
-        val icons = network && maxWidth.value >= (if (labels.size == 3) 420 else 308) * scale
-        val stacked = network && maxWidth.value < (if (labels.size == 3) 313 else 262) * scale
+        val icons = network && maxWidth.value >= (if (labels.size >= 4) 560 else 420) * scale
+        val stacked = network && maxWidth.value < 300 * scale
+        val twoColumns = network && labels.size == 4 && !stacked && maxWidth.value < 416 * scale
         FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = if (stacked) 1 else labels.size) {
+            verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = if (stacked) 1 else if (twoColumns) 2 else labels.size) {
             labels.forEachIndexed { i, label ->
                 val checked = i == selected
                 val growth by animateFloatAsState(if (checked) 1f else 0f,
@@ -247,7 +249,7 @@ internal fun PairButtons(labels: List<String>, selected: Int, reduced: Boolean, 
                 val fraction = growth.coerceIn(0f, 1f)
                 val inside = (12 + 38 * fraction).roundToInt()
                 val shape = when {
-                    stacked -> RoundedCornerShape(inside)
+                    stacked || twoColumns -> RoundedCornerShape(inside)
                     i == 0 -> RoundedCornerShape(50, inside, inside, 50)
                     i == labels.lastIndex -> RoundedCornerShape(inside, 50, 50, inside)
                     else -> RoundedCornerShape(inside)
@@ -263,6 +265,7 @@ internal fun PairButtons(labels: List<String>, selected: Int, reduced: Boolean, 
                             Glyph(when (Route.entries[i]) {
                                 Route.LAN -> Symbol.WIFI
                                 Route.NEARBY -> Symbol.YAJUDROP
+                                Route.MTA -> Symbol.SHARE
                                 Route.QUICK_SHARE -> Symbol.QUICK_SHARE
                             }, Modifier.size(21.dp))
                             Spacer(Modifier.width(7.dp))
@@ -497,6 +500,7 @@ private fun Destinations(app: YajuDrop, filter: Route?, states: List<Discovery>,
                 null -> stringResource(R.string.search_hint)
                 Route.LAN -> stringResource(R.string.search_lan_hint)
                 Route.NEARBY -> stringResource(R.string.search_nearby_hint)
+                Route.MTA -> stringResource(R.string.search_mta_hint)
                 Route.QUICK_SHARE -> stringResource(R.string.search_quick_hint)
             })
         }

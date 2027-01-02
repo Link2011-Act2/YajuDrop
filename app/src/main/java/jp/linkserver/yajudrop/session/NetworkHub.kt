@@ -84,6 +84,8 @@ class NetworkHub(
     private val nearby = receivers.getValue(Route.NEARBY)
     val nearbyState = nearby.state.asStateFlow()
     val lanState = lan.state.asStateFlow()
+    private val mta = receivers.getValue(Route.MTA)
+    val mtaState = mta.state.asStateFlow()
     val quickState = quick.state.asStateFlow()
     private var searching = emptySet<Route>()
     private var advertisement: Pair<String, ByteArray>? = null
@@ -235,6 +237,7 @@ class NetworkHub(
         searching = if (keepNearby) setOf(Route.NEARBY) else emptySet()
         if (keepNearby) nearby.syncScan() else nearby.stopScan()
         quick.stopScan()
+        mta.stopScan()
     }
 
     internal fun endTransferScan() {
@@ -251,6 +254,7 @@ class NetworkHub(
     private fun syncDiscovery() {
         nearby.syncScan()
         quick.syncScan()
+        mta.syncScan()
     }
 
     /** A route can be restarted without cancelling an offer or discarding peers on the other route. */
@@ -400,7 +404,10 @@ class NetworkHub(
                             }
                         }
                         val stopped = { if (token == generation.get()) quickShareStopped() }
-                        val listener: RadioTransport = if (route == Route.NEARBY) {
+                        val listener: RadioTransport = if (route == Route.MTA) {
+                            jp.linkserver.yajudrop.transfer.mta.MtaTransport(context, name, ::found, ::lost,
+                                ::pending, { claim(it) }, { warn(context.getString(R.string.discovery_failed)) })
+                        } else if (route == Route.NEARBY) {
                             OpenYjtnpTransport(context, name, info, ::found, ::lost, ::pending, { claim(it) }, stopped,
                                 playback = { signal, scanned ->
                                     if (token == generation.get() && visible() && !busy()) playback.tryEmit(signal to scanned)

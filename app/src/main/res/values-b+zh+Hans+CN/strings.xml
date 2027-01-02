@@ -359,4 +359,11 @@
     </plurals>
     <string name="width_scan">估算 Wi-Fi 信道带宽</string>
     <string name="width_scan_summary">扫描需要精确位置权限</string>
+    <string name="route_mta">MTA</string>
+    <string name="search_mta_hint">请在对方设备上开启 OPPO 互传或小米互传等功能</string>
+    <string name="setup_title">欢迎使用 YajuDrop</string>
+    <string name="setup_description">授权 Shizuku 后，你可以通过 OPPO 互传、小米互传等功能向这些设备发送文件。</string>
+    <string name="setup_unavailable">请安装并启动 Shizuku。</string>
+    <string name="setup_allow">授权 Shizuku</string>
+    <string name="setup_later">暂不设置</string>
 </resources>

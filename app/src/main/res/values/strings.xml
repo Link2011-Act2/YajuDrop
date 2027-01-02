@@ -371,4 +371,11 @@
     </plurals>
     <string name="width_scan">Wi-Fiの帯域幅を推定</string>
     <string name="width_scan_summary">スキャンには正確な位置情報の許可が必要です</string>
+    <string name="route_mta">MTA</string>
+    <string name="search_mta_hint">相手の端末でOPPO ShareやMi Shareなどをオンにしてください</string>
+    <string name="setup_title">YajuDropへようこそ</string>
+    <string name="setup_description">Shizukuの使用を許可すると、OPPO ShareやMi Shareなどを使って、OPPOやXiaomiの端末にファイルを送れます。</string>
+    <string name="setup_unavailable">Shizukuをインストールして起動してください。</string>
+    <string name="setup_allow">Shizukuの使用を許可</string>
+    <string name="setup_later">今はしない</string>
 </resources>

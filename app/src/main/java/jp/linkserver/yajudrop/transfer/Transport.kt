@@ -18,7 +18,7 @@ import java.net.SocketTimeoutException
 import java.util.UUID
 
 enum class Route(@get:StringRes val titleRes: Int) {
-    LAN(R.string.route_lan), NEARBY(R.string.route_nearby), QUICK_SHARE(R.string.route_quick);
+    LAN(R.string.route_lan), NEARBY(R.string.route_nearby), QUICK_SHARE(R.string.route_quick), MTA(R.string.route_mta);
 
     // A Connections endpoint ID can change when the advertiser restarts.
     val needsRediscovery get() = this != LAN

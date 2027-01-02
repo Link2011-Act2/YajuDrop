@@ -493,6 +493,7 @@ class QuickShareInteropTest {
         val hub = app.hub
         val selected = when (route) {
             Route.QUICK_SHARE -> hub.quickState
+            Route.MTA -> hub.mtaState
             Route.NEARBY -> hub.nearbyState
             Route.LAN -> hub.lanState
         }
