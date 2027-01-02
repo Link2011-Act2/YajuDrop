@@ -29,7 +29,7 @@ internal class OpenYjtnpTransport(
     private val prefix = java.util.UUID.fromString("f422c519-e47a-4ae9-9100-000000000000")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val busy = AtomicBoolean()
-    private val id = LinkRoles.discoveryId(LinkRoles.target(local))
+    val id = LinkRoles.discoveryId(LinkRoles.target(local))
     private val extras = NearbyExtras(id, alias.displayName())
     private val extended get() = adapter.isLeExtendedAdvertisingSupported
     private val adapter get() = context.getSystemService(BluetoothManager::class.java).adapter

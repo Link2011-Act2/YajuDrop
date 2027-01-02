@@ -319,6 +319,15 @@ class AutoSendTest {
         assertEquals(2, quickOffers)
     }
 
+    @Test fun tapFollowsOnlyThePinnedDeviceWhenTheRouteChanges() {
+        val target = lan.copy(canCompare = true, fingerprint = "A".repeat(64))
+        val radio = Discovery(Route.NEARBY, peers = listOf(peer)).alternativeFor(target)!!
+        assertEquals(target.fingerprint, radio.fingerprint)
+        val state = Discovery(Route.LAN, peers = listOf(target))
+        assertEquals(target, state.lanForRadio(radio))
+        assertNull(state.lanForRadio(radio.copy(fingerprint = "C".repeat(64))))
+    }
+
     @Test fun reverseFallbackRequiresUniquePinnedSession() {
         val candidate = lan.copy(canCompare = true, fingerprint = "A".repeat(64))
         val state = Discovery(Route.LAN, peers = listOf(candidate))

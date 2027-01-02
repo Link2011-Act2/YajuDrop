@@ -188,6 +188,7 @@ internal class BleSession(private val context: Context, private val alias: Strin
     }
 
     suspend fun send(peer: Peer, payload: Outgoing, events: TransferEvents, trial: QuickTrial?, pin: String) {
+        if (peer.fingerprint.isNotEmpty() && tls.peerFingerprint != peer.fingerprint) throw PeerChanged()
         val target = parse(read().decodeToString(throwOnInvalidSequence = true))
         if (peer.discoveryId != target.discoveryId || (peer.alias != target.alias && peer.alias != target.alias.utf8Prefix(13).trim())) throw PeerChanged()
         if (payload.encodedSize >= DIRECT_MIN && capability != null) {

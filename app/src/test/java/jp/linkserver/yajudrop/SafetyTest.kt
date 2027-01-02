@@ -76,12 +76,21 @@ class SafetyTest {
         val select = byteArrayOf(0, 0xa4.toByte(), 4, 0, 10, 0xf0.toByte(), 89, 65, 74, 85, 68, 82, 79, 80, 1, 0)
         val peer = Peer(Route.LAN, "YajuDrop", "192.168.1.1", 53317, "ABCDEF01".repeat(8))
         assertEquals(2, Tap.respond(select).size)
-        Tap.receiver = peer
+        val id = "A".repeat(22)
+        val radio = Peer(Route.NEARBY, "device", "ble-$id", direct = true, discoveryId = id)
         try {
-            assertEquals(peer, Tap.parse(Tap.respond(select)))
+            for (lan in listOf(peer, null)) {
+                Tap.listen(Tap.Target(lan, id, peer.fingerprint))
+                val target = Tap.parse(Tap.respond(select))
+                assertEquals(lan, target.lan)
+                assertEquals(peer.fingerprint, target.nearby(listOf(radio))?.fingerprint)
+                assertNull(target.nearby(listOf(radio.copy(discoveryId = "B".repeat(22)))))
+            }
+            Tap.listen(Tap.Target(peer, null, peer.fingerprint))
+            assertEquals(peer, Tap.parse(Tap.respond(select)).lan)
             assertEquals(2, Tap.respond(select.copyOf(7)).size)
             assertThrows(IllegalArgumentException::class.java) { Tap.parse(ByteArray(41)) }
-        } finally { Tap.receiver = null }
+        } finally { Tap.listen(null) }
     }
 
     @Test fun movementAndMosaicOrder() {

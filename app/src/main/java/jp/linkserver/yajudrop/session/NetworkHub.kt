@@ -37,10 +37,11 @@ internal fun Peer.canUseNearby() = route == Route.LAN && yaju && discoveryId.isN
 
 internal fun Discovery.alternativeFor(peer: Peer): Peer? {
     if (!peer.canUseNearby()) return null
-    return peers.singleOrNull {
+    val target = peers.singleOrNull {
         it.route == Route.NEARBY && it.direct && it.discoveryId == peer.discoveryId &&
             (it.alias == peer.alias || it.alias == peer.alias.utf8Prefix(13).trim())
-    }
+    } ?: return null
+    return target.copy(fingerprint = peer.fingerprint)
 }
 
 // Only a unique, pinned YajuDrop LAN endpoint can replace an unavailable
@@ -48,6 +49,7 @@ internal fun Discovery.alternativeFor(peer: Peer): Peer? {
 internal fun Discovery.lanForRadio(peer: Peer): Peer? {
     if (peer.route != Route.NEARBY || !peer.direct || peer.discoveryId.isEmpty()) return null
     val target = peers.singleOrNull { it.route == Route.LAN && it.discoveryId == peer.discoveryId } ?: return null
+    if (peer.fingerprint.isNotEmpty() && target.fingerprint != peer.fingerprint) return null
     return target.takeIf {
         it.yaju && it.canCompare && it.fingerprint.length == 64 &&
             (peer.alias == it.alias || peer.alias == it.alias.utf8Prefix(13).trim())

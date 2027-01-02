@@ -54,6 +54,8 @@ import jp.linkserver.yajudrop.session.*
 import jp.linkserver.yajudrop.transfer.*
 import jp.linkserver.yajudrop.transfer.tap.Tap
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import jp.linkserver.yajudrop.transfer.lan.androidIdentity
 
 enum class Page { HOME, SETTINGS, CALIBRATION, ABOUT, UPDATES, LICENSES }
 class AccessPrompt(val message: String, val label: String, val open: () -> Unit)
@@ -265,9 +267,23 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         if (uri != null) app.select(listOf(uri))
     }
     val tap = remember { NfcAdapter.getDefaultAdapter(activity) }
-    val tapActive = idle && incoming == null && lan.local != null && tap?.isEnabled == true
-    val canRead = tapActive && Route.LAN in searchRoutes
-    var tapError by remember { mutableStateOf(false) }
+    val tapActive = page == Page.HOME && frame == null && incoming == null && tap?.isEnabled == true
+    val nearbyId = if (nearby.ready) (app.hub.connection(Route.NEARBY) as? OpenYjtnpTransport)?.id else null
+    val readNearby = Route.NEARBY in searchRoutes && nearbyId != null
+    val readLan = Route.LAN in searchRoutes && lan.local != null
+    val canRead = tapActive && (readNearby || readLan)
+    var tapError by remember(canRead) { mutableStateOf(false) }
+    val listen = tapActive && !searching && selection.sources.isEmpty() && !choosing
+    val target by produceState<Tap.Target?>(null, listen, lan.local, nearbyId) {
+        value = null
+        if (listen) {
+            val local = lan.local
+            val fingerprint = local?.fingerprint ?: if (nearbyId != null) withContext(Dispatchers.IO) {
+                runCatching { androidIdentity().fingerprint }.getOrNull()
+            } else null
+            if (fingerprint != null) value = Tap.Target(local, nearbyId, fingerprint)
+        }
+    }
     if (activity.openUpdate.value && frame == null && incoming == null) LaunchedEffect(Unit) {
         activity.openUpdate.value = false
         choosing = false
@@ -281,24 +297,35 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
         choosing = false
         activity.openSend.value = false
     }
-    var tapped by remember(canRead) { mutableStateOf<Peer?>(null) }
-    LifecycleResumeEffect(canRead, lan.local, tapActive) {
-        if (tapActive && !canRead) Tap.receiver = lan.local
+    LifecycleResumeEffect(canRead, readNearby to readLan, target to selection.sources) {
+        val session = SupervisorJob(app.scope.coroutineContext[Job])
+        if (listen) Tap.listen(target)
         if (canRead) {
             runCatching {
                 tap?.enableReaderMode(activity, { tag ->
-                    val peer = runCatching { Tap.read(IsoDep.get(tag) ?: error("NFC")) }.getOrNull()
-                    app.scope.launch {
-                        if (peer != null) app.hub.connect(peer.address, peer.port, peer.fingerprint) {
-                            tapped = it
+                    val result = runCatching { Tap.read(IsoDep.get(tag) ?: error("NFC")) }.getOrNull()
+                    CoroutineScope(app.scope.coroutineContext + session).launch {
+                        val radio = if (readNearby && result?.nearbyId != null) {
+                            withTimeoutOrNull(3500) {
+                                val found = app.hub.nearbyState.first { result.nearby(it.peers) != null }
+                                result.nearby(found.peers)
+                            }
+                        } else null
+                        val endpoint = result?.lan
+                        if (radio != null) app.begin(Action.SEND, radio)
+                        else if (readLan && endpoint != null) {
+                            app.hub.connect(endpoint.address, endpoint.port, endpoint.fingerprint) {
+                                if (session.isActive) app.begin(Action.SEND, it)
+                            }
                         } else tapError = true
                     }
                 }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null)
             }.onFailure { tapError = true }
         }
         onPauseOrDispose {
+            session.cancel()
             if (canRead) runCatching { tap?.disableReaderMode(activity) }
-            Tap.receiver = null
+            Tap.listen(null)
         }
     }
 
@@ -382,7 +409,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                 }
             }
         }
-        if (current == null && page == Page.HOME && incoming == null && !choosing && tapped == null) {
+        if (current == null && page == Page.HOME && incoming == null && !choosing) {
             val labels = goldyNotificationStrings()
             if (showUpdatePrompt) {
                 UpdateCheckDialog(updateState, { updates.check() }, { openUpdates() },
@@ -406,7 +433,7 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                     calibration = null
                 }
             } else LaunchedEffect(request) { calibration = null }
-        } else if (calibrationUnlocked && (seekLogo || calibrationPage) && nearby.ready && !selection.loading && !choosing && tapped == null &&
+        } else if (calibrationUnlocked && (seekLogo || calibrationPage) && nearby.ready && !selection.loading && !choosing &&
             !showUpdatePrompt && pin == null && !needsBluetooth && issue == null) {
             (app.hub.connection(Route.NEARBY) as? OpenYjtnpTransport)?.let { link ->
                 CalibrationInvitations(link.calibration, dismissedInvites) { calibration = it }
@@ -419,9 +446,6 @@ fun YajuApp(app: YajuDrop, activity: MainActivity) {
                     { app.accept(offer) }, { app.hub.dismiss(offer) }, clipboard = offer.clipboard, yaju = offer.peer.yaju,
                     originalNames = offer.originalNames, verification = offer.verification)
             }
-        }
-        tapped?.let { peer ->
-            SendConfirm(peer, { tapped = null; app.begin(Action.SEND, peer) }, { tapped = null })
         }
         pin?.let { prompt ->
             var value by remember(prompt) { mutableStateOf("") }
