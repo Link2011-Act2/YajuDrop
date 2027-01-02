@@ -55,7 +55,14 @@ internal fun OssLicensesScreen(back: () -> Unit) {
     val entries by produceState<List<OssEntry>?>(null, context) {
         value = withContext(Dispatchers.IO) {
             try {
-                loadOssEntries(context.assets)
+                val credit = OssEntry(
+                    title = "sm27392251",
+                    coordinate = "",
+                    license = "",
+                    url = "https://commons.nicovideo.jp/works/sm27392251",
+                    body = ""
+                )
+                listOf(credit) + loadOssEntries(context.assets)
             } catch (_: java.io.IOException) {
                 emptyList()
             } catch (_: org.json.JSONException) {
@@ -114,8 +121,10 @@ private fun OssEntryCard(entry: OssEntry, onShowText: () -> Unit, onOpenUrl: () 
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(2.dp))
-            Text(entry.license, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (entry.license.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(entry.license, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (entry.coordinate.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(entry.coordinate, style = MaterialTheme.typography.labelSmall,
@@ -126,8 +135,10 @@ private fun OssEntryCard(entry: OssEntry, onShowText: () -> Unit, onOpenUrl: () 
                 OutlinedButton(onClick = onOpenUrl, modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.oss_button_open_url))
                 }
-                OutlinedButton(onClick = onShowText, modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.oss_button_show_text))
+                if (entry.body.isNotBlank()) {
+                    OutlinedButton(onClick = onShowText, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.oss_button_show_text))
+                    }
                 }
             }
         }

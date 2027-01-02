@@ -1,24 +1,37 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="2000" android:viewportHeight="2000">
-    <!-- Match the scale and offset of launcher_art. -->
-    <group android:scaleX="0.96" android:scaleY="0.96"
-        android:translateX="-200" android:translateY="0">
+    <!-- Map the central 72dp of the 108dp artwork to the themed icon bounds. -->
+    <group android:scaleX="1.44" android:scaleY="1.44"
+        android:translateX="-800" android:translateY="-500">
         <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
-            android:pathData="M362,1460 Q372,1445 493,1410 L653,1321 Q690,1295 827,1298
-                L867,1190 Q835,1119 895,993 Q914,853 1005,784
-                Q1020,683 1100,720 L1186,740 C1190,568 1417,581 1378,718
-                L1303,824 L1272,844 L1304,920 Q1438,946 1502,886
-                Q1557,852 1515,916 C1553,929 1568,1057 1523,1026
-                L1497,972 Q1472,957 1345,995 Q1414,1154 1379,1206
-                Q1373,1266 1309,1291 L1143,1386 Q1107,1418 1170,1491
-                Q1180,1529 1115,1497 Q1094,1425 1026,1385
-                C1018,1349 1144,1338 1157,1264 L1014,1255
-                Q964,1393 901,1398 Q795,1392 687,1432
-                Q507,1451 435,1538 Q402,1572 362,1460 Z
-                M1095,1086 Q1103,1042 1160,985 L1253,1006 L1289,1130
-                Q1210,1072 1095,1086 Z" />
+            android:pathData="M363,1460 C438,1417 518,1419 604,1344 Q695,1280 827,1302
+                L861,1195 Q839,1120 879,1030 Q945,812 1000,792
+                Q1020,703 1059,712 C1143,733 1131,710 1177,738 Q1194,742 1193,713
+                C1216,554 1422,611 1377,718 Q1348,795 1270,842 L1296,918
+                Q1431,954 1510,879 Q1556,861 1514,916 C1554,944 1571,1043 1523,1029
+                Q1514,1018 1507,982 Q1496,946 1340,996 Q1378,1052 1372,1125
+                C1372,1170 1431,1191 1342,1279 C1252,1311 1131,1356 1134,1410
+                C1132,1456 1217,1520 1140,1510 Q1107,1505 1100,1476
+                Q1088,1431 1027,1381 Q1023,1350 1072,1339 Q1120,1330 1157,1261
+                L1018,1252 Q963,1414 882,1401 Q674,1392 468,1497
+                Q420,1568 397,1537 Q367,1493 363,1460 Z
+                M1095,1085 Q1120,984 1188,980 Q1220,1008 1264,1000
+                Q1278,1070 1315,1121 Q1224,1083 1095,1085 Z
+                M1284,699 Q1330,731 1360,737 Q1342,794 1260,826
+                L1302,782 L1241,747 Q1265,740 1284,699 Z
+                M1012,774 Q1054,892 1208,961 Q1097,936 1034,855 Z
+                M1190,782 Q1234,835 1272,850 L1287,911 L1239,906 Z
+                M865,1130 Q938,1070 1039,1183 Q946,1127 865,1130 Z
+                M1140,1244 Q1294,1235 1334,1171 Q1321,1248 1140,1244 Z" />
+        <!-- The three sectors and hub use the launcher's tint at different opacities. -->
+        <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.48"
+            android:pathData="M1646,769 A142,142 0,0 1,1848 903 L1777,901 A71,71 0,0 0,1676 834 Z" />
+        <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.68"
+            android:pathData="M1617,1009 A142,142 0,0 1,1646 769 L1676,834 A71,71 0,0 0,1661 953 Z" />
         <path android:fillColor="#FFFFFFFF"
-            android:pathData="M1564,898 a142,142 0,1 0,284 0 a142,142 0,1 0,-284 0" />
+            android:pathData="M1848,903 A142,142 0,0 1,1617 1009 L1661,953 A71,71 0,0 0,1777 901 Z" />
+        <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.82"
+            android:pathData="M1635,898 a71,71 0,1 0,142 0 a71,71 0,1 0,-142 0" />
     </group>
 </vector>
