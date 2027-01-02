@@ -32,7 +32,7 @@ YajuDropは、ファイルを野獣先輩のPNG画像に変換してから送信
 - **Quick Share** Quick Share機器との通信に使用
 - **MTA（互伝連盟）**　OPPO Shareやvivo Shareなどの中華系シェアとの通信に使用
 
-このアプリだけで**LocalSend**、**Quick Share**、**MTA**の3プラットフォームに対応できます　これって...勲章ですよ。
+このアプリだけで**LocalSend**、**Quick Share**、**MTA**の3プラットフォームに対応できます　これって...勲章ですよ？
 
 ### OpenYJTNP
 
