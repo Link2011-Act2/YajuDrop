@@ -35,7 +35,7 @@ class NearbyPairTest {
         val radio = OpenYjtnpTransport(context, alias, LinkRoles.advertise(Endpoint.encode(alias), false),
             { if (it.alias == if (full) partner else "Nothing Phone") peers.trySend(it) }, {},
             { it.peer.alias == partner && it.names == listOf(fileName) && it.size == file.length() && offers.trySend(it).isSuccess },
-            {}, { peers.close(IllegalStateException("scan failed")) }) { motion.trySend(it) }
+            {}, { peers.close(IllegalStateException("scan failed")) }) { motion.trySend(it.packet) }
         fun report(message: String) = InstrumentationRegistry.getInstrumentation().sendStatus(2,
             android.os.Bundle().apply { putString("sample", message) })
         var start = 0L
@@ -72,7 +72,8 @@ class NearbyPairTest {
                                     val sample = motion.receive()
                                     check(sample.alias == partner)
                                     if (sample.released) {
-                                        check(sample.angle == 180f)
+                                        // A later release packet includes the rotation since finger-up.
+                                        check(checkNotNull(sample.angle) in 180f..207f)
                                         break
                                     }
                                     updates++

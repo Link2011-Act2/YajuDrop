@@ -39,10 +39,11 @@ internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifie
         LaunchedEffect(app) {
             app?.hub?.rotations?.collect { sample ->
                 if (held.value) return@collect
-                val value = sample.angle ?: return@collect
+                val value = sample.packet.angle ?: return@collect
                 val now = SystemClock.elapsedRealtime()
+                val age = sample.age(now) ?: return@collect
                 val motion = follower ?: LogoFollower(angle.floatValue, now).also { follower = it }
-                motion.update(value, sample.released, now, sample.releaseDelay(System.currentTimeMillis()))
+                motion.update(value, sample.packet.released, now, age)
             }
         }
         LaunchedEffect(follower) {
@@ -62,7 +63,8 @@ internal fun ReceiverMark(spinning: Boolean, dynamic: Boolean, modifier: Modifie
         if (held.value) LaunchedEffect(app) {
             while (true) {
                 delay(600)
-                app?.hub?.rotate(angle.floatValue, false)
+                // A finger-up can precede cancellation of this effect by a frame.
+                if (held.value) app?.hub?.rotate(angle.floatValue, false)
             }
         }
         LaunchedEffect(follower, held.value) {

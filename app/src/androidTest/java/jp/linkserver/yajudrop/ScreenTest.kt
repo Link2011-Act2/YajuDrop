@@ -68,35 +68,44 @@ class ScreenTest {
 
     @Test fun pairedLogoGesture() {
         val registry = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-        val side = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("logoSide")
+        val args = androidx.test.platform.app.InstrumentationRegistry.getArguments()
+        val side = args.getString("logoSide")
         Assume.assumeTrue(side == "drive" || side == "follow")
         rule.waitUntil(20_000) { app.logo.value.synced }
-        val before = app.logo.value
-        val mark = rule.onNodeWithTag("receiver-mark").assertIsDisplayed()
-        if (side == "drive") {
-            Thread.sleep(3200)
-            mark.performTouchInput {
-                down(centerRight - androidx.compose.ui.geometry.Offset(width * .12f, 0f))
-                advanceEventTime(800)
-                moveTo(centerRight - androidx.compose.ui.geometry.Offset(width * .12f, 0f))
-            }
-            repeat(24) { step ->
-                val theta = Math.PI * (step + 1) / 24
+        val turns = args.getString("logoTurns", "1").toInt()
+        repeat(turns) { turn ->
+            val before = app.logo.value
+            val mark = rule.onNodeWithTag("receiver-mark").assertIsDisplayed()
+            if (side == "drive") {
+                Thread.sleep(3200)
                 mark.performTouchInput {
-                    moveTo(center + androidx.compose.ui.geometry.Offset(kotlin.math.cos(theta).toFloat(),
-                        kotlin.math.sin(theta).toFloat()) * (width * .38f), 60)
+                    down(centerRight - androidx.compose.ui.geometry.Offset(width * .12f, 0f))
+                    advanceEventTime(800)
+                    moveTo(centerRight - androidx.compose.ui.geometry.Offset(width * .12f, 0f))
                 }
-                // Let the real BLE controller transmit between batches of simulated events.
-                Thread.sleep(60)
+                repeat(24) { step ->
+                    val theta = (if (turn % 2 == 0) Math.PI else -Math.PI) * (step + 1) / 24
+                    mark.performTouchInput {
+                        moveTo(center + androidx.compose.ui.geometry.Offset(kotlin.math.cos(theta).toFloat(),
+                            kotlin.math.sin(theta).toFloat()) * (width * .38f), 60)
+                    }
+                    // Let the real BLE controller transmit between batches of simulated events.
+                    Thread.sleep(60)
+                }
+                mark.performTouchInput { up() }
             }
-            mark.performTouchInput { up() }
+            rule.waitUntil(15000) { app.logo.value != before }
+            val now = android.os.SystemClock.elapsedRealtime()
+            val change = (app.logo.value.degrees(now) - before.degrees(now)).mod(360f)
+            // Allow late advertisements and the follower animation to settle. Compare
+            // the resulting monotonic phase across devices, independent of reporting time.
+            rule.waitUntil(3500) { android.os.SystemClock.elapsedRealtime() - now >= 2400 }
+            val origin = app.logo.value.origin.mod(LogoPhase.PERIOD)
+            registry.sendStatus(2, android.os.Bundle().apply {
+                putString("sample", "angleChange=$change turn=$turn originMs=$origin")
+            })
+            assertTrue(change in 110f..200f)
         }
-        rule.waitUntil(15000) { app.logo.value != before }
-        val now = android.os.SystemClock.elapsedRealtime()
-        val change = (app.logo.value.degrees(now) - before.degrees(now)).mod(360f)
-        registry.sendStatus(2, android.os.Bundle().apply { putString("sample", "angleChange=$change") })
-        Thread.sleep(2000)
-        assertTrue(change in 110f..200f)
     }
 
     @Test fun coverStripFollowsEachImageWithNoSpacersInsideTheFrame() {

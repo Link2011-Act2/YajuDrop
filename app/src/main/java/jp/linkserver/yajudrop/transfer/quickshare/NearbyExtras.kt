@@ -5,6 +5,7 @@ import android.bluetooth.le.*
 import android.os.ParcelUuid
 import android.os.SystemClock
 import jp.linkserver.yajudrop.data.utf8Prefix
+import jp.linkserver.yajudrop.session.LogoPhase
 import jp.linkserver.yajudrop.transfer.displayName
 import java.nio.ByteBuffer
 import java.util.Base64
@@ -16,12 +17,6 @@ internal data class NearbyExtra(
     val id: String, val alias: String, val sequence: Int, val angle: Float?,
     val released: Boolean = false, val tick: Int = 0,
 ) {
-    // Only use clock differences compatible with a recently broadcast release.
-    fun releaseDelay(now: Long): Int {
-        val elapsed = (now - tick).mod(24000)
-        return if (released && elapsed <= 2200) elapsed else 0
-    }
-
     fun encode(): ByteArray {
         val name = alias.utf8Prefix(96).encodeToByteArray()
         val flags = (sequence and 32767) or if (released) 32768 else 0
@@ -46,6 +41,25 @@ internal data class NearbyExtra(
             return NearbyExtra(id, name, seq and 32767, if (angle == 65535) null else angle / 100f, seq >= 32768, tick)
         }
     }
+}
+
+/** Scan timestamps and the animation clock share the receiving device's elapsedRealtime. */
+internal data class NearbyHint(val packet: NearbyExtra, val scanned: Long) {
+    fun replaces(previous: NearbyHint): Boolean {
+        val seq = (packet.sequence - previous.packet.sequence).mod(32768)
+        if (seq != 0) return seq <= 16384
+        // Each release has one sequence. The sender advances its angle while
+        // repeating it. A later scan can only improve our estimate if it is
+        // ahead of the previous trajectory (less time spent in transit).
+        val angle = packet.angle ?: return false
+        val last = previous.packet.angle ?: return false
+        val elapsed = scanned - previous.scanned
+        if (!packet.released || !previous.packet.released || elapsed !in 1..2200) return false
+        val lead = (angle - last - elapsed * LogoPhase.SPEED + 180f).mod(360f) - 180f
+        return lead > 0.01f
+    }
+
+    fun age(now: Long) = (now - scanned).takeIf { it in 0..2200 }?.toInt()
 }
 
 @SuppressLint("MissingPermission")
@@ -82,13 +96,14 @@ internal class NearbyExtras(private val id: String, private val alias: String) {
         ble.startAdvertisingSet(parameters, data(null), null, null, null, callback)
     }
 
-    fun publish(angle: Float?, force: Boolean) {
-        val set = active ?: return
+    fun publish(angle: Float?, released: Boolean, repeatRelease: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
-        if (!force && now - last < 80) return
+        if (!released && now - last < 80) return
         last = now
-        sequence++
-        runCatching { set.setAdvertisingData(data(angle, force)) }
+        if (!repeatRelease) sequence++
+        val set = active ?: return
+        // Keep the wall-clock tick on the wire for older versions only.
+        runCatching { set.setAdvertisingData(data(angle, released)) }
     }
 
     private var countdown: Countdown? = null

@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.ParcelUuid
 import android.os.SystemClock
 import jp.linkserver.yajudrop.data.utf8Prefix
+import jp.linkserver.yajudrop.session.LogoPhase
 import jp.linkserver.yajudrop.transfer.*
 import kotlinx.coroutines.*
 import java.io.IOException
@@ -20,7 +21,7 @@ internal class OpenYjtnpTransport(
     private val offer: (Incoming) -> Boolean, private val withdraw: (Incoming) -> Unit,
     private val failed: () -> Unit,
     private val playback: (LogoSignal, Long) -> Unit = { _, _ -> },
-    private val rotation: (NearbyExtra) -> Unit = {},
+    private val rotation: (NearbyHint) -> Unit = {},
 ) : RadioTransport {
     private val service = DiscoveryScan.nearby
     // Reserve the low 56 bits of the response UUID for the rest of the
@@ -141,12 +142,37 @@ internal class OpenYjtnpTransport(
         if (signal != null) extras.show(signal, advertiser) else extras.endShow()
     }
 
+    private var rotationSource: String? = null
+    private var lastRotation = 0L
+
+    private fun follow(hint: NearbyHint, repeatRelease: Boolean = false) {
+        val packet = hint.packet
+        if (packet.angle == null || hint.scanned < lastRotation || hint.age(SystemClock.elapsedRealtime()) == null) return
+        // An old release must not take control back from the next drag.
+        if (repeatRelease && rotationSource != packet.id) return
+        lastRotation = hint.scanned
+        rotationSource = packet.id
+        rotation(hint)
+    }
+
     fun rotate(angle: Float, released: Boolean) {
         if (showing) return
+        rotationSource = id
         clear?.cancel()
+        val start = SystemClock.elapsedRealtime()
+        lastRotation = start
         extras.publish(angle, released)
         clear = scope.launch(Dispatchers.Main) {
-            delay(if (released) 1800 else 1500)
+            if (released) {
+                // Refresh the existing advertising set. A lost last drag update
+                // or a slow first scan must not leave everyone at the old angle.
+                while (true) {
+                    delay(120)
+                    val elapsed = SystemClock.elapsedRealtime() - start
+                    if (elapsed >= 1800 || rotationSource != id) break
+                    extras.publish((angle + elapsed * LogoPhase.SPEED).mod(360f), true, repeatRelease = true)
+                }
+            } else delay(1500)
             extras.publish(null, true)
         }
     }
@@ -159,7 +185,7 @@ internal class OpenYjtnpTransport(
     override suspend fun discover() {
         if (scanning) return
         targets.clear()
-        val hints = linkedMapOf<String, NearbyExtra>()
+        val hints = linkedMapOf<String, NearbyHint>()
         // A controller may suppress duplicate legacy packets for longer than the
         // transfer target timeout. Keep only the IDs seen during this scan for playback.
         val logoPeers = linkedSetOf<String>()
@@ -189,11 +215,12 @@ internal class OpenYjtnpTransport(
                     if (extra.id == id) return
                     val prior = hints[key]
                     if (prior == null && hints.size >= 64) hints.remove(hints.keys.first())
-                    if (prior != null && (extra.sequence - prior.sequence).mod(32768) > 16384) return
-                    hints[key] = extra
+                    val hint = NearbyHint(extra, result.timestampNanos / 1_000_000)
+                    if (prior != null && !hint.replaces(prior)) return
+                    hints[key] = hint
                     val current = targets[key] ?: return
                     if (extra.alias.utf8Prefix(13).trim() != current.short) return
-                    if (extra.angle != null && prior != extra) rotation(extra)
+                    follow(hint, repeatRelease = prior?.packet?.sequence == extra.sequence)
                     if (current.label != extra.alias) {
                         current.label = extra.alias
                         found(Peer(Route.NEARBY, extra.alias, key, quickTarget = key, direct = true, discoveryId = extra.id))
@@ -224,10 +251,10 @@ internal class OpenYjtnpTransport(
                     targets[key] = previous.copy(seen = now)
                     return
                 }
-                val hint = hints[key]?.takeIf { it.alias.utf8Prefix(13).trim() == label }
-                val display = hint?.alias ?: label
+                val hint = hints[key]?.takeIf { it.packet.alias.utf8Prefix(13).trim() == label }
+                val display = hint?.packet?.alias ?: label
                 targets[key] = Target(result.device, psm, now, label, display)
-                if (hint?.angle != null) rotation(hint)
+                if (hint != null && previous == null) follow(hint)
                 linkTrace { "discovery found private=true ble" }
                 found(Peer(Route.NEARBY, display, key, quickTarget = key, direct = true, discoveryId = target))
             }
@@ -262,6 +289,7 @@ internal class OpenYjtnpTransport(
     }
 
     override fun stopAdvertising() {
+        clear?.cancel()
         stopDiscovery()
         val server = listener
         listener = null

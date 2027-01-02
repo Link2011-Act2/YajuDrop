@@ -14,7 +14,7 @@ internal class LogoFollower(initial: Float, now: Long) {
     fun update(degrees: Float, release: Boolean, now: Long, ageMs: Int) {
         advance(now)
         // Unwrap relative to the previous target, not the lagging image on screen.
-        val next = degrees + if (release) ageMs * AUTO_SPEED else 0f
+        val next = degrees + if (release) ageMs * LogoPhase.SPEED else 0f
         target += (next - target + 180f).mod(360f) - 180f
         sampled = now
         released = release
@@ -24,7 +24,7 @@ internal class LogoFollower(initial: Float, now: Long) {
 
     fun advance(now: Long): Float {
         val dt = (now - updated).coerceAtLeast(0).toFloat()
-        val speed = if (released) AUTO_SPEED else 0f
+        val speed = if (released) LogoPhase.SPEED else 0f
         val offset = position - target
         // Exact critically damped response, independent of frame rate. Once released,
         // follow a moving target so the handoff to the 24-second clock keeps its speed.
@@ -38,7 +38,6 @@ internal class LogoFollower(initial: Float, now: Long) {
     }
 
     private companion object {
-        const val AUTO_SPEED = 360f / LogoPhase.PERIOD
         const val RATE = 0.015f // about 260 ms to reach 90% of a step
     }
 }

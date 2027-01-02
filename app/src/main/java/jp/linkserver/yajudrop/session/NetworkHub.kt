@@ -61,7 +61,7 @@ class NetworkHub(
     private val busy: () -> Boolean,
     private val visible: () -> Boolean,
 ) {
-    internal val rotations = MutableSharedFlow<NearbyExtra>(extraBufferCapacity = 1,
+    internal val rotations = MutableSharedFlow<NearbyHint>(extraBufferCapacity = 1,
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
 
     internal fun rotate(angle: Float, released: Boolean) {

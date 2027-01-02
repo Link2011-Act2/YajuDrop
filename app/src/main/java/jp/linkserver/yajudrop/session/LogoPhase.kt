@@ -22,6 +22,7 @@ internal data class LogoPhase(
 
     companion object {
         const val PERIOD = 24_000L
+        const val SPEED = 360f / PERIOD
         fun resume(now: Long, angle: Float) = LogoPhase(now - (angle.mod(360f) * PERIOD / 360).toLong(), now)
     }
 }
